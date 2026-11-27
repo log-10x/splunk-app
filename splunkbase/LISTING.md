@@ -51,11 +51,22 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >   time terms, as in ``index=my_index earliest=-4h `tx` "payment failed" NOT retry``. The words
 >   after `tx` are the search, written as it would be on the original data.
 >
-> **Dashboards**
+> **Pages**
 >
-> Analytics shows compact event counts, active templates, compression ratio and storage
-> saved. Diagnostics checks each stage from template arrival to expansion. Both find compact
-> events through the `tenx-events` macro.
+> Overview shows the compact events of the chosen time range, the event text volume they save
+> and the reduction, per index and source type; a row opens a `tx` search of that source.
+> Health runs six checks, from compact events arriving to every event expanding. Alerts
+> compiles a search on the original text into a native saved search. Overview and Health find
+> compact events through the `tenx-events` macro.
+>
+> **Data models**
+>
+> - For a source with a Receiver field profile, such as Windows Security and FortiGate, one
+>   `props.conf` line indexes each compact event under its original sourcetype with the fields
+>   the add-on's data models read, so `tstats` and accelerated data models need no macro. This
+>   needs the Receiver at release 1.1.183 or later.
+> - Tested with the CIM Authentication, Change, Endpoint and Network_Traffic models, against
+>   the same events indexed raw.
 >
 > **Search coverage**
 >
@@ -126,7 +137,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - **A search is refused.** The message names the cause; the detail is in
 >   `$SPLUNK_HOME/var/log/splunk/tenx_search_command.log` or `tenx_search_handler.log`.
 > - **Events show as `~hash,value,...`.** The template has not reached the KV Store yet. The
->   Consume KV saved search runs every five minutes; the Diagnostics dashboard shows its runs.
+>   Consume KV saved search runs every five minutes; Health counts the templates received and
+>   not yet stored.
 >   Templates indexed before the app was installed need one run of
 >   `index=tenx_dml sourcetype=tenx_dml_raw_json earliest=-30d | sendalert tenx_dml_to_kv`.
 > - **An event stays compact and carries `tenx_expand_refused`.** Its template cannot be
