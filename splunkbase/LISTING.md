@@ -53,22 +53,23 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >
 > **Pages**
 >
-> Overview shows the compact events of the chosen time range, the event text volume they save
-> and the reduction, per index and source type. A row opens a `tx` search of that source.
-> Health runs six checks that compact events arrive, their templates are stored and events
-> expand to their original text.
+> Overview shows, per index and sourcetype, the compact events in the chosen time range and
+> how much event text volume they save. Clicking a row opens a `tx` search of that index and
+> sourcetype. Health checks that compact events arrive, that their templates are stored and
+> that each event expands to its original text.
 >
-> Search is Splunk's search bar, where `tx` goes in front of the search terms. Alerts compiles
-> a search on the original text into a native saved search. Overview and Health find compact
-> events through the `tenx-events` macro.
+> The Search page is Splunk's search bar, and the Alerts page saves a search on the original
+> text as a native saved search. Overview and Health find compact events through the
+> `tenx-events` macro, set in installation step 5.
 >
 > **Data models**
 >
-> For Windows Security and FortiGate events, the Receiver's field profile attaches the fields
-> that the CIM Authentication, Change, Endpoint and Network_Traffic models read. One
-> `props.conf` line indexes each compact event under its original sourcetype. Those models,
-> accelerated or not, and `tstats` searches run as written and return the same results as on
-> the same events indexed raw.
+> For Windows Security and FortiGate events, the Receiver attaches the fields that the CIM
+> Authentication, Change, Endpoint Processes and Network_Traffic models read. Adding
+> `TRANSFORMS-tenx_type = tenx-original-sourcetype` to a local `props.conf` stanza for
+> `tenx_encoded`, where events are parsed, indexes each compact event under its original
+> sourcetype. Searches on those models, accelerated or not and through `tstats`, then return
+> what the same events return indexed raw.
 >
 > **Search coverage**
 >
@@ -119,7 +120,9 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >    both tokens, started with the arguments `receiverOptimize true`, `varMaxRecurIndexes 0`,
 >    `timestampZone UTC`, `timestampMaxPerObject 1` and `groupJoinLines false`.
 > 5. Set the `tenx-events` macro to your compact index: Settings > Advanced search > Search
->    macros, for example `index=my_compact_index (sourcetype::tenx_encoded OR tenx_sourcetype::*)` (the indexed form `sourcetype::`, as every `tx` search starts with this macro).
+>    macros, for example `index=my_compact_index (sourcetype::tenx_encoded OR tenx_sourcetype::*)`.
+>    The `::` form matches indexed fields, and `tenx_sourcetype::*` finds compact events indexed
+>    under their original sourcetype.
 > 6. If templates were indexed before the app was installed, run this search once:
 >    `index=tenx_dml sourcetype=tenx_dml_raw_json earliest=-30d | sendalert tenx_dml_to_kv`
 >
@@ -129,8 +132,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 
 **Troubleshooting**
 
-> - **Overview shows zero events.** Set the `tenx-events` macro to the index and sourcetype
->   your compact events use, keeping `tenx_sourcetype::*` in its sourcetype clause.
+> - **Overview and Health show zero events.** Set the `tenx-events` macro to your compact index
+>   and sourcetype, keeping `OR tenx_sourcetype::*` as in step 5.
 > - **A search returns zero events.** Write `tx` in front of the search terms, with `earliest=`
 >   and `latest=` before it, or run it from a classic dashboard in an app that carries
 >   `dashboard.js`.
