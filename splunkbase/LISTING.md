@@ -157,15 +157,15 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 ## Media
 
 Upload in this order, from `splunkbase/screenshots/`. All are 1200 by 900, taken on Splunk
-Enterprise 10.4.3 against 20,000 compact events from the OpenTelemetry demo.
+Cloud Platform 10.7 against 2.3 million compact Windows Security and FortiGate events.
 
 | File | Caption |
 |---|---|
-| `1_before_after.png` | One log line: 354 bytes stored in Splunk, and the original 1,065-byte line users search and see |
-| `2_search_bar.png` | The search bar with `tenxsearch`: 438 matching events, expanded to their original lines |
-| `3_dashboard.png` | A user's own classic dashboard in plain SPL: counts and events come back expanded with no changes to the panels |
-| `4_analytics.png` | Analytics: compact events, templates, compression ratio and storage saved |
-| `5_compile_alert.png` | Compile Alert: alert on the original log text; Splunk runs it on its schedule, and new log statements join it automatically |
+| `1_overview.png` | Overview: compact events per index and source type, the event text they save and the reduction |
+| `2_health.png` | Health: six checks, from compact events arriving to every event expanding to its original text |
+| `3_tx_search.png` | A `tx` search on a compact FortiGate index returns the original events with the add-on's fields |
+| `4_data_model.png` | The Authentication data model counts the same events on the raw and the compact Windows index |
+| `5_compile_alert.png` | Compile Alert: an alert on the original event text runs as an ordinary scheduled search |
 
 Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10x/splunk-app
 
@@ -180,8 +180,8 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.3.1, read from the package |
-| Splunk platform compatibility | Splunk Enterprise 9.4, 10.0, 10.2, 10.4, 10.6 |
+| Version | 1.3.2, read from the package |
+| Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7 |
 | CIM | None |
 
 Each line is tested: 9.4.15, 10.0.12, 10.2.9, 10.4.3 and 10.6.0.5 for 1.3.0 and 1.2.x, and 9.4.15, 10.0.10, 10.2.7 and 10.4.3, each a fresh install of 1.1.2. 1.1.3
@@ -191,13 +191,18 @@ upgrade over 1.1.3. 1.1.5 changes the compact sourcetype's event time and the ex
 checked on 9.4.15, 10.4.3 and 10.6.0.5, each a fresh install. 1.1.6 adds the `tx` macro and
 its command and replicates the template collection; it is checked on 10.4.3 as an upgrade over
 1.1.5, and on 9.4.15 and 10.6.0.5 as a fresh install. 1.1.7 changes how fields and dates come out of an expanded event; it is checked on 10.4.3 as an upgrade over 1.1.6, and on 9.4.15 and 10.6.0.5 as a fresh install. 1.2.1 adds the `txf` macro and the field map tool, and changes when template records are stored and how a template whose hash contains `*` is selected. Splunk
-ships on-premises releases every other minor, so 10.1 and 10.3 exist only on Splunk Cloud
-Platform, where compatibility is set by cloud vetting after upload rather than selected here.
+ships on-premises releases every other minor; the odd minors, such as 10.7, run only on Splunk
+Cloud Platform. 1.3.2 is checked on Splunk Cloud Platform 10.7.0.5 as an upgrade over 1.3.1.
 Splunkbase requires a release to run on every version it names.
 
 **Release notes**
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
+
+1.3.2:
+
+> - Overview and Health run with the default `tenx-events` macro, which names compact events by their indexed source type.
+> - `tx` reads its stored search plans with a new internal command instead of `map`, which Splunk flags as a risk in a search opened from a link.
 
 1.3.1:
 
