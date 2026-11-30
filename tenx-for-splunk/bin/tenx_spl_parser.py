@@ -448,6 +448,37 @@ class SpecifierFinder:
 		return []
 
 
+class FieldValueFinder(SpecifierFinder):
+	"""
+	SpecifierFinder for a field the grammar reads as a plain term: an indexed-field term
+	(sourcetype::x, tenx_sourcetype::x) or a comparison (tenx_sourcetype=x, tenx_sourcetype IN (x, y)).
+	"""
+	def __init__(self, field):
+		SpecifierFinder.__init__(self, None)
+		self.field = field
+
+	def _internal_process(self, node, fail_on_contact):
+		if node.rule_type == "index_expression":
+			prefix = self.field + "::"
+			if not node.text.startswith(prefix):
+				return []
+			return None if fail_on_contact else [tenx_util.strip_string(node.text[len(prefix):])]
+
+		if node.rule_type == "field_modifier" and len(node.children) == 1:
+			child = node.children[0]
+			if not child.children or child.children[0].text != self.field:
+				return []
+			if fail_on_contact:
+				return None
+			if child.rule_type == "field_in_list":
+				return [tenx_util.strip_string(c.text) for c in child.children[1:]]
+			if len(child.children) == 3 and child.children[1].text == "=":
+				return [tenx_util.strip_string(child.children[2].text)]
+			return None
+
+		return SpecifierFinder._internal_process(self, node, fail_on_contact)
+
+
 class TenxSearchAstNode(TenxAstNode):
 	def __init__(self, rule_type, text, start=-1, end=-1, children=None, debug=False):
 		TenxAstNode.__init__(self, rule_type, text, start, end, children, debug)
@@ -501,6 +532,12 @@ class TenxSearchAstNode(TenxAstNode):
 		finder = SpecifierFinder(specifier)
 
 		return finder.process(self)
+
+	def get_passing_values(self, field):
+		"""
+		Like get_passing_specifiers, for a field written as field::value or field=value (see FieldValueFinder).
+		"""
+		return FieldValueFinder(field).process(self)
 
 
 class TenxSearchAstNodeFactory(TenxAstNodeFactory):
