@@ -1,5 +1,5 @@
 """
-The chunked protocol (version 2) of a generating search command, for tenxprefilter.
+The chunked protocol (version 2) of a generating search command, for tenxprefilter and tenxjobfield.
 
 Splunk Enterprise 10.4.3 starts such a command in a subsearch three times for one search, twice
 only to ask for its settings (getinfo). Starting the Python SDK costs more than the prefilter's own

@@ -651,27 +651,26 @@ class TestTheMacros:
 		d = macros().get('tenx-replay-plan', 'definition')
 		wild = macros().get('tenx-wild', 'definition')
 		# a field is always named: with no name, fillnull would fill every field of every event
-		assert d.startswith('fillnull [| makeresults | addinfo | eval p=') and d.endswith('] tenx_ndnone tenx_wild')
-		head = wild[wild.index('[| makeresults'):wild.index('| fields custom.tenx_wild_marks')]
-		assert head in d and ('| fields custom.tenx_replay_plan custom.tenx_wild_marks" | appendpipe [stats count | '
-							  'where count=0] |') in d
+		assert d == 'fillnull [| tenxjobfield plan] tenx_ndnone tenx_wild'
+		assert wild.startswith('fillnull [| tenxjobfield marks] tenx_wild | ')
 		# the marks as tenx-wild reads them; only field names go into fillnull, anything else is the whole replay
-		assert ('eval search="value=\\"" . coalesce(\'custom.tenx_wild_marks\', "-") . "\\" " . if(match('
-				'\'custom.tenx_replay_plan\', "^tenx_nd[A-Za-z0-9_ ]+$"), \'custom.tenx_replay_plan\', "tenx_ndnoplan")') in d
-		assert ('eval search="value=\\"" . coalesce(\'custom.tenx_wild_marks\', "-") . "\\""') in wild
+		import tenx_job_field as jf
+		marks = {'tenx_wild_marks': '0:Se%5Cw%2A'}
+		assert jf.row('plan', marks)['search'].startswith(jf.row('marks', marks)['search'] + ' ')
 		planned = macros().get('tenx-wild-planned', 'definition')
 		assert wild.endswith('] tenx_wild | ' + planned)
-		import re
 		for value, ok in (('tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_', True), ('value=x tenx_ndm1', False), ('', False),
 						  ('tenx_ndm1 | delete', False), ('tenx_nd1 [x]', False)):
-			assert bool(re.match(r"^tenx_nd[A-Za-z0-9_ ]+$", value)) == ok, value
+			got = jf.row('plan', {'tenx_replay_plan': value})['search']
+			assert got == 'value="-" ' + (value if ok else 'tenx_ndnoplan'), value
 
 	def test_fillnull_never_gets_a_name_twice(self):
 		# Splunk refuses the search ("Field 'tenx_ndnone' cannot be specified multiple times"): with no plan
 		# stored, every txf search failed in a first build (Splunk Enterprise 10.4.3)
 		d = macros().get('tenx-replay-plan', 'definition')
 		literal = d[d.rindex(']') + 1:].split()
-		default = d[d.rindex('"tenx_nd'):].split('"')[1]
+		import tenx_job_field as jf
+		default = jf.row('plan', {})['search'].split()[-1]
 		assert literal == ['tenx_ndnone', 'tenx_wild'] and default not in literal
 		for generation, ids in (('0a1b2c3d', {1}), ('00000000', set())):
 			assert not set(plan.flags(generation, ids).split()) & set(literal)
