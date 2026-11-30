@@ -105,8 +105,8 @@ class TestTheMacroStep:
 
 	def test_the_marks_come_through_fillnull(self):
 		step = self.definitions().get('tenx-wild', 'definition')
-		head, rest = step.split('| fields search] tenx_wild | ', 1)
-		assert head.startswith('fillnull [| makeresults | addinfo |') and 'fields custom.tenx_wild_marks' in head
+		head, rest = step.split('] tenx_wild | ', 1)
+		assert head == 'fillnull [| tenxjobfield marks'
 		assert rest.startswith('eval tenx_wild=if(tenx_wild=="-", null(), split(tenx_wild, ",")), tenx_w=mvmap(tenx_wild, '
 							   'if(match(_raw, urldecode(replace(tenx_wild, "^\\d+:", ""))), replace(tenx_wild, ":[\\s\\S]*$", ""), null()))')
 		# the eval holds no subsearch; the search step still reads the words

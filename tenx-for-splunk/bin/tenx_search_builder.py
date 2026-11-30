@@ -540,7 +540,8 @@ class BuildResult:
 		# validation fails, an unknown command), for the caller to pass on.
 		self.parse_error = parse_error
 		# indexes: the index values the leading search names ([] for none, None when it cannot
-		# tell); names_source: whether it names a sourcetype or a source at all. Read by
+		# tell); names_source: whether it names a sourcetype, an original sourcetype (tenx_sourcetype)
+		# or a source at all, in either the sourcetype= or the sourcetype:: form. Read by
 		# unnamed_compact_probe().
 		self.indexes = indexes
 		self.names_source = names_source
@@ -1488,8 +1489,9 @@ class TenxSearchBuilder:
 		if parsed is not None:
 			indexes = parsed.get_passing_specifiers('index_specifier')
 			names = [parsed.get_passing_specifiers(k) for k in ('sourcetype_specifier', 'source_specifier')]
-			names_source = any(n is None or len(n) > 0 for n in names)
 			sourcetypes = names[0]
+			names += [parsed.get_passing_values(f) for f in ('sourcetype', 'source', 'tenx_sourcetype')]
+			names_source = any(n is None or len(n) > 0 for n in names)
 
 		return BuildResult(
 			spl_commands.resolved_state(),

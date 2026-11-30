@@ -167,6 +167,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 |---------|---------|
 | `` `tx` <search> `` | Macro: searches compact events by what the original lines say, from the search bar, Dashboard Studio, saved searches and alerts (see Usage) |
 | `tenxprefilter` | Generating command the `tx` macro runs once per search, in its subsearch, to select the compact events to expand; not typed |
+| `tenxjobfield` | Generating command the `tx` and `txf` macros run in their last steps' subsearches, to read back what `tenxprefilter` stored on the search; not typed |
 | `\| tx <search>`, `\| tenxsearch searchstring="..."` | Generating commands that run a rewritten search and write every event out through Python; kept so saved searches written with them keep working |
 | `appserver/static/dashboard.js` + `javascript/search/tenx_search_hook.js` | Loaded on every classic dashboard in an app that carries `dashboard.js`; routes panel searches through `/tenx-search` |
 | `/tenx-search` REST endpoint | Rewrites a search and returns an ordinary job id; what the dashboard hook calls |
@@ -186,6 +187,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 | Script | Purpose |
 |--------|---------|
 | `tenx_prefilter.py` | The `tenxprefilter` command the `tx` macro runs |
+| `tenx_job_field.py` | The `tenxjobfield` command the `tx` and `txf` macros run |
 | `tenx_prefilter_parser.py` | Reads the words after `tx` as a search and builds the prefilter from them |
 | `tenxsearch.py` | The `tenxsearch` generating command, and the search rewrite the `tx` command shares |
 | `tx.py` | The `tx` generating command |
@@ -283,7 +285,7 @@ tenx-for-splunk/
 │   ├── alert_actions.conf       # Alert action definition
 │   ├── app.conf                 # App metadata
 │   ├── collections.conf         # KV store schema
-│   ├── commands.conf            # The tenxprefilter, tx, tenxsearch, tenxrecompile and tenxreplay commands
+│   ├── commands.conf            # The tenxprefilter, tenxjobfield, tx, tenxsearch, tenxrecompile and tenxreplay commands
 │   ├── macros.conf              # SPL macros, including tx
 │   ├── props.conf               # Sourcetype definitions
 │   ├── restmap.conf, web.conf   # The /tenx-search and /tenx-alert endpoints

@@ -40,6 +40,19 @@ class TestTheProbe:
 			assert sb.unnamed_compact_probe(result(search), make_config()) is None, search
 		assert sb.unnamed_compact_probe(result('index=a error'), make_config(source_types=())) is None
 
+	def test_not_probed_when_it_names_them_by_indexed_field_or_original_sourcetype(self):
+		for search in ('index=* (sourcetype::tenx_encoded OR tenx_sourcetype::*) | eval c=len(_raw)',
+					   'index=a sourcetype::tenx_encoded', 'index=a source::/var/log/a.log',
+					   'index=a tenx_sourcetype::*', 'index=a tenx_sourcetype::WinEventLog',
+					   'index=a tenx_sourcetype=*', 'index=a tenx_sourcetype="WinEventLog"',
+					   'index=a tenx_sourcetype IN (WinEventLog, XmlWinEventLog)',
+					   'index=a (tenx_sourcetype=a OR tenx_sourcetype::b)'):
+			assert sb.unnamed_compact_probe(result(search), make_config()) is None, search
+
+	def test_probed_when_the_name_is_only_a_word(self):
+		for search in ('index=a "tenx_sourcetype::x"', 'index=a my_sourcetype::x', 'index=a x_tenx_sourcetype=y'):
+			assert sb.unnamed_compact_probe(result(search), make_config()) is not None, search
+
 	def test_the_message_says_what_is_missing(self):
 		msg = sb.unnamed_compact_message([{'index': 'sr_compact', 'sourcetype': 'tenx_encoded', 'source': 'a', 'count': '102'}])
 		assert msg == ("10x: the search was not run. Add the sourcetype to it, for example sourcetype=tenx_encoded: it "
