@@ -29,7 +29,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 
 > With the Log10x App, Splunk can index compact log events and still search, chart and alert on the original lines. The 10x Receiver stores each event as a template hash plus the values that change, so a stream of repeated patterns takes less of the license. On the OpenTelemetry demo, Splunk's license meter counted 63.91% fewer bytes, encoded events and templates included, and every line expanded back byte-identical with the Receiver settings in the installation steps (measurement: https://github.com/log-10x/benchmarks/tree/main/splunk-license). The same license then holds more: sources that were sampled, filtered or kept out of Splunk to stay under the limit can come back, or the license can be smaller.
 >
-> To search by what the lines say, write the tx macro in front of an ordinary search: index=my_index `tx` "payment failed" NOT retry. It runs as native SPL in the search bar, Dashboard Studio, saved searches and alerts, and NOT, OR, groups, phrases, field conditions, and values such as IP addresses and hostnames behave as they do on the original data. Classic dashboards keep their SPL: the browser sends each panel's search to the app, which rewrites it on the server. An alert created in the app's Compile Alert view is compiled once into a native saved search.
+> To search by what the lines say, write the tx macro in front of an ordinary search: index=my_index `tx` "payment failed" NOT retry. It runs as native SPL in the search bar, Dashboard Studio, saved searches and alerts, and NOT, OR, groups, phrases, field conditions, and values such as IP addresses and hostnames behave as they do on the original data. Classic dashboards keep their SPL: the browser sends each panel's search to the app, which rewrites it on the server. An alert created on the app's Alerts page is compiled once into a native saved search.
 >
 > The 10x Receiver produces compact events, and it is free on up to 10 nodes (https://www.log10x.com/pricing). No sign-up is required: with no license token it runs the full product on up to 10 nodes, air-gapped, with no expiry (https://doc.log10x.com/manage/license/). The app itself is open source under the MIT license.
 
@@ -51,11 +51,25 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >   time terms, as in ``index=my_index earliest=-4h `tx` "payment failed" NOT retry``. The words
 >   after `tx` are the search, written as it would be on the original data.
 >
-> **Dashboards**
+> **Pages**
 >
-> Analytics shows compact event counts, active templates, compression ratio and storage
-> saved. Diagnostics checks each stage from template arrival to expansion. Both find compact
-> events through the `tenx-events` macro.
+> Overview shows, per index and sourcetype, the compact events in the chosen time range and
+> how much event text volume they save. Clicking a row opens a `tx` search of that index and
+> sourcetype. Health checks that compact events arrive, that their templates are stored and
+> that each event expands to its original text.
+>
+> The Search page is Splunk's search bar, and the Alerts page saves a search on the original
+> text as a native saved search. Overview and Health find compact events through the
+> `tenx-events` macro, set in installation step 5.
+>
+> **Data models**
+>
+> For Windows Security and FortiGate events, the Receiver attaches the fields that the CIM
+> Authentication, Change, Endpoint Processes and Network_Traffic models read. Adding
+> `TRANSFORMS-tenx_type = tenx-original-sourcetype` to a local `props.conf` stanza for
+> `tenx_encoded`, where events are parsed, indexes each compact event under its original
+> sourcetype. Searches on those models, accelerated or not and through `tstats`, then return
+> what the same events return indexed raw.
 >
 > **Search coverage**
 >
@@ -106,7 +120,9 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >    both tokens, started with the arguments `receiverOptimize true`, `varMaxRecurIndexes 0`,
 >    `timestampZone UTC`, `timestampMaxPerObject 1` and `groupJoinLines false`.
 > 5. Set the `tenx-events` macro to your compact index: Settings > Advanced search > Search
->    macros, for example `index=my_compact_index sourcetype::tenx_encoded` (the indexed form `sourcetype::`, as every `tx` search starts with this macro).
+>    macros, for example `index=my_compact_index (sourcetype::tenx_encoded OR tenx_sourcetype::*)`.
+>    The `::` form matches indexed fields, and `tenx_sourcetype::*` finds compact events indexed
+>    under their original sourcetype.
 > 6. If templates were indexed before the app was installed, run this search once:
 >    `index=tenx_dml sourcetype=tenx_dml_raw_json earliest=-30d | sendalert tenx_dml_to_kv`
 >
@@ -116,8 +132,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 
 **Troubleshooting**
 
-> - **Dashboards show zero events.** Set the `tenx-events` macro to the index and sourcetype
->   your compact events use.
+> - **Overview and Health show zero events.** Set the `tenx-events` macro to your compact index
+>   and sourcetype, keeping `OR tenx_sourcetype::*` as in step 5.
 > - **A search returns zero events.** Write `tx` in front of the search terms, with `earliest=`
 >   and `latest=` before it, or run it from a classic dashboard in an app that carries
 >   `dashboard.js`.
@@ -126,7 +142,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - **A search is refused.** The message names the cause; the detail is in
 >   `$SPLUNK_HOME/var/log/splunk/tenx_search_command.log` or `tenx_search_handler.log`.
 > - **Events show as `~hash,value,...`.** The template has not reached the KV Store yet. The
->   Consume KV saved search runs every five minutes; the Diagnostics dashboard shows its runs.
+>   Consume KV saved search runs every five minutes; Health counts the templates received and
+>   not yet stored.
 >   Templates indexed before the app was installed need one run of
 >   `index=tenx_dml sourcetype=tenx_dml_raw_json earliest=-30d | sendalert tenx_dml_to_kv`.
 > - **An event stays compact and carries `tenx_expand_refused`.** Its template cannot be
@@ -140,15 +157,15 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 ## Media
 
 Upload in this order, from `splunkbase/screenshots/`. All are 1200 by 900, taken on Splunk
-Enterprise 10.4.3 against 20,000 compact events from the OpenTelemetry demo.
+Cloud Platform 10.7 against 2.3 million compact Windows Security and FortiGate events.
 
 | File | Caption |
 |---|---|
-| `1_before_after.png` | One log line: 354 bytes stored in Splunk, and the original 1,065-byte line users search and see |
-| `2_search_bar.png` | The search bar with `tenxsearch`: 438 matching events, expanded to their original lines |
-| `3_dashboard.png` | A user's own classic dashboard in plain SPL: counts and events come back expanded with no changes to the panels |
-| `4_analytics.png` | Analytics: compact events, templates, compression ratio and storage saved |
-| `5_compile_alert.png` | Compile Alert: alert on the original log text; Splunk runs it on its schedule, and new log statements join it automatically |
+| `1_overview.png` | Overview: compact events per index and source type, the event text they save and the reduction |
+| `2_health.png` | Health: six checks, from compact events arriving to every event expanding to its original text |
+| `3_tx_search.png` | A `tx` search on a compact FortiGate index returns the original events with the add-on's fields |
+| `4_data_model.png` | The Authentication data model counts the same events on the raw and the compact Windows index |
+| `5_compile_alert.png` | Compile Alert: an alert on the original event text runs as an ordinary scheduled search |
 
 Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10x/splunk-app
 
@@ -163,8 +180,8 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.3.1, read from the package |
-| Splunk platform compatibility | Splunk Enterprise 9.4, 10.0, 10.2, 10.4, 10.6 |
+| Version | 1.3.2, read from the package |
+| Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7 |
 | CIM | None |
 
 Each line is tested: 9.4.15, 10.0.12, 10.2.9, 10.4.3 and 10.6.0.5 for 1.3.0 and 1.2.x, and 9.4.15, 10.0.10, 10.2.7 and 10.4.3, each a fresh install of 1.1.2. 1.1.3
@@ -174,13 +191,18 @@ upgrade over 1.1.3. 1.1.5 changes the compact sourcetype's event time and the ex
 checked on 9.4.15, 10.4.3 and 10.6.0.5, each a fresh install. 1.1.6 adds the `tx` macro and
 its command and replicates the template collection; it is checked on 10.4.3 as an upgrade over
 1.1.5, and on 9.4.15 and 10.6.0.5 as a fresh install. 1.1.7 changes how fields and dates come out of an expanded event; it is checked on 10.4.3 as an upgrade over 1.1.6, and on 9.4.15 and 10.6.0.5 as a fresh install. 1.2.1 adds the `txf` macro and the field map tool, and changes when template records are stored and how a template whose hash contains `*` is selected. Splunk
-ships on-premises releases every other minor, so 10.1 and 10.3 exist only on Splunk Cloud
-Platform, where compatibility is set by cloud vetting after upload rather than selected here.
+ships on-premises releases every other minor; the odd minors, such as 10.7, run only on Splunk
+Cloud Platform. 1.3.2 is checked on Splunk Cloud Platform 10.7.0.5 as an upgrade over 1.3.1.
 Splunkbase requires a release to run on every version it names.
 
 **Release notes**
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
+
+1.3.2:
+
+> - Overview and Health run with the default `tenx-events` macro, which names compact events by their indexed source type.
+> - `tx` reads its stored search plans with a new internal command instead of `map`, which Splunk flags as a risk in a search opened from a link.
 
 1.3.1:
 
@@ -372,7 +394,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.0.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.1.tar.gz tenx-for-splunk
 ```
 
 ## Submitting
