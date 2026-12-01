@@ -156,16 +156,15 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 
 ## Media
 
-Upload in this order, from `splunkbase/screenshots/`. All are 1200 by 900, taken on Splunk
-Cloud Platform 10.7 against 2.3 million compact Windows Security and FortiGate events.
+Upload in this order, from `splunkbase/screenshots/`; Splunkbase takes up to five images at 1200 by
+900 and no captions. They were taken on Splunk Cloud Platform 10.7 against 2.3 million compact
+Windows Security and FortiGate events.
 
-| File | Caption |
-|---|---|
-| `1_overview.png` | Overview: compact events per index and source type, the event text they save and the reduction |
-| `2_health.png` | Health: six checks, from compact events arriving to every event expanding to its original text |
-| `3_tx_search.png` | A `tx` search on a compact FortiGate index returns the original events with the add-on's fields |
-| `4_data_model.png` | The Authentication data model counts the same events on the raw and the compact Windows index |
-| `5_compile_alert.png` | Compile Alert: an alert on the original event text runs as an ordinary scheduled search |
+1. `1_overview.png`: Overview, compact events per index and source type and the reduction
+2. `2_health.png`: Health, six checks from compact events arriving to every event expanding
+3. `3_tx_search.png`: a `tx` search on a compact FortiGate index
+4. `4_data_model.png`: the Authentication data model on the raw and the compact Windows index
+5. `5_compile_alert.png`: Compile Alert
 
 Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10x/splunk-app
 
