@@ -1,12 +1,11 @@
 """
-tenxjobfield: what the tx macros read back from the job that runs the search. Not meant to be typed.
+tenxjobfield: what the `tx` macro reads back from the job that runs the search. Not meant to be typed.
 
 tenxprefilter stores the word marks (custom.tenx_wild_marks, custom.tenx_wild_search) and the replay
-plan (custom.tenx_replay_plan) on the running job. The subsearches of macros.conf [tenx-wild],
-[tenx-wild-planned] and [tenx-replay-plan] run this command, which reads them from that job and
-returns one row whose `search` field is what the step needs:
+plan (custom.tenx_replay_plan) on the running job. The subsearches of macros.conf [tenx-wild] and
+[tenx-replay-plan] run this command, which reads them from that job and returns one row whose `search`
+field is what the step needs:
 
-	marks   value="<marks>", or value="-" when none are stored
 	words   the words with each mark in place, or *
 	plan    value="<marks>" and the plan's field names, or tenx_ndnoplan for the whole replay
 
@@ -34,7 +33,7 @@ import urllib.parse
 
 SUBSEARCH_SID = re.compile(r"^subsearch_(.+)_\d+\.\d+$")
 PLAN_FIELDS = re.compile(r"^tenx_nd[A-Za-z0-9_ ]+$")
-KINDS = ("marks", "words", "plan")
+KINDS = ("words", "plan")
 
 
 def parent_sid(sid):
@@ -58,8 +57,6 @@ def row(kind, fields):
 	if kind == "words":
 		return {"search": fields.get("tenx_wild_search") or "*"}
 	marks = 'value="%s"' % (fields.get("tenx_wild_marks") or "-")
-	if kind == "marks":
-		return {"search": marks}
 	plan = fields.get("tenx_replay_plan") or ""
 	return {"search": marks + " " + (plan if PLAN_FIELDS.match(plan) else "tenx_ndnoplan")}
 

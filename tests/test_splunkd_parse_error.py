@@ -1,6 +1,5 @@
 """
-A search splunkd itself refuses to parse (a macro whose validation fails, such as txf(<sourcetype>)
-for a sourcetype without a field replay unit, or an unknown command) reaches the rewrite paths as an
+A search splunkd itself refuses to parse (a macro whose validation fails, or an unknown command) reaches the rewrite paths as an
 HTTP 400 from the search parser endpoint. Before this, the search manager returned None, the builder
 read `'commands' in None`, and the dashboard hook answered HTTP 500 "argument of type 'NoneType' is
 not iterable" (Splunk Enterprise 10.4.3): the panel showed that instead of Splunk's own message.
@@ -16,8 +15,8 @@ from support.local_search_manager import CsvTemplateStore, LocalSearchManager
 from tenx_alert_compiler import AlertStrategy, TenxAlertCompiler
 from test_tenx_alert_compiler import CONTROLLED_TEMPLATES, make_config
 
-TEXT = ("Error in 'SearchParser': Encountered the following error while validating macro 'txf(fr:none)': no field "
-		"replay is written yet for this sourcetype, so the search was not run.")
+TEXT = ("Error in 'SearchParser': Encountered the following error while validating macro 'lookback(fr:none)': not a "
+		"time range, so the search was not run.")
 
 
 def refused(body=b'{"messages":[{"type":"ERROR","text":"%s","help":""}]}' % TEXT.encode()):
@@ -45,7 +44,7 @@ class RefusingManager(LocalSearchManager):
 
 def test_the_manager_keeps_splunkds_message():
 	manager = sm.TenxSearchManager(RefusingConnection(), make_config())
-	assert manager.parse_search_string('search index=fr_j `txf(fr:none)`') is None
+	assert manager.parse_search_string('search index=fr_j `lookback(fr:none)`') is None
 	assert manager.last_parse_error == TEXT
 	# a reply without messages: nothing to pass on
 	manager = sm.TenxSearchManager(RefusingConnection(b'not json'), make_config())
@@ -58,13 +57,13 @@ def builder():
 
 
 def test_the_builder_passes_it_on():
-	got = builder().build('search index=fr_j `txf(fr:none)` | stats count')
+	got = builder().build('search index=fr_j `lookback(fr:none)` | stats count')
 	assert got.state == sb.ResolvedState.FAILURE and not got.retryable
 	assert got.parse_error == TEXT
 
 
 def test_a_compiled_alert_is_rejected_with_it():
-	got = TenxAlertCompiler(builder()).compile('index=fr_j `txf(fr:none)` | stats count')
+	got = TenxAlertCompiler(builder()).compile('index=fr_j `lookback(fr:none)` | stats count')
 	assert got.strategy == AlertStrategy.REJECTED and got.reason == TEXT
 
 

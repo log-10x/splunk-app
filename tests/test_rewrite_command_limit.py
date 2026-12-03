@@ -42,9 +42,9 @@ class TestTheRecordReachesTheRewrite:
 	def test_left_out_and_the_command_count_are_read(self):
 		import tenx_util
 		conf = {'a': {'indexes': 'x', 'unit': b.unit_macro('a'), 'left_out': '', b.COMMANDS_KEY: '40', 'sources': 's'},
-				'b': {'indexes': 'x', 'unit': b.unit_macro('b'), 'left_out': 'txf', b.COMMANDS_KEY: '30'}}
+				'b': {'indexes': 'x', 'unit': b.unit_macro('b'), 'left_out': 'tx', b.COMMANDS_KEY: '30'}}
 		covered = tenx_util.get_replay_coverage(service(conf))
-		assert covered['b']['left_out'] == 'txf' and covered['a'][b.COMMANDS_KEY] == '40'
+		assert covered['b']['left_out'] == 'tx' and covered['a'][b.COMMANDS_KEY] == '40'
 		# every sourcetype of the index is chosen, and the macro leaves b out: its unit replays it
 		assert b.rewrite_replay(covered, ['x']) == b.compose_units(['a', 'b'])
 		json.dumps(covered)
@@ -63,7 +63,7 @@ class TestTheChainKeepsToTheCommandLimit:
 
 	def test_a_chain_past_the_limit_runs_the_macro(self):
 		covered = record(a=500, b=500)
-		covered['b']['left_out'] = 'txf'
+		covered['b']['left_out'] = 'tx'
 		assert b.rewrite_replay(covered, ['x']) == b.FULL
 
 	def test_a_chain_of_some_sourcetypes_past_the_limit_runs_the_macro(self):
@@ -76,7 +76,7 @@ class TestTheChainKeepsToTheCommandLimit:
 	def test_a_chain_at_the_limit_is_composed(self):
 		n = b.REPLAY_MAX_COMMANDS - b.chained_commands([0, 0])
 		covered = record(a=n // 2, b=n - n // 2)
-		covered['b']['left_out'] = 'txf'
+		covered['b']['left_out'] = 'tx'
 		assert b.chained_commands([n // 2, n - n // 2]) == b.REPLAY_MAX_COMMANDS
 		assert b.rewrite_replay(covered, ['x']) == b.compose_units(['a', 'b'])
 		covered['a'][b.COMMANDS_KEY] = str(n // 2 + 1)
@@ -84,7 +84,7 @@ class TestTheChainKeepsToTheCommandLimit:
 
 	def test_a_unit_the_record_does_not_size_runs_the_macro(self):
 		covered = record(a=10, b=10)
-		covered['b']['left_out'] = 'txf'
+		covered['b']['left_out'] = 'tx'
 		for value in (None, '', 'many'):
 			if value is None:
 				del covered['a'][b.COMMANDS_KEY]

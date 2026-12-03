@@ -46,7 +46,7 @@ replay_expire_days = <non-negative integer>
 * Default: 400
 
 field_narrowing = splunk|<boolean>
-* How a field comparison after `tx` or `txf` (field=value, field IN (...)) narrows which compact
+* How a field comparison after `tx` (field=value, field IN (...)) narrows which compact
   events are expanded.
 * splunk: the compact events must hold the index terms Splunk requires of raw events for the
   comparison, read from a probe search over a time range that holds no event. When they cannot

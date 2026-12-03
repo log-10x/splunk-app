@@ -1,10 +1,10 @@
 """
 The field replay must leave the search rewrite's extraction of compact events WITHOUT
-tenx_sourcetype exactly as it is with no replay, and `txf` must leave them as `tx` does.
+tenx_sourcetype exactly as it is with no replay, and `tx` must leave them as its extraction alone does.
 
 Without replay, the rewrite after the prefilter is `| tenx-inflate | extract | spath | fields -
 tenx_hash, tenx_var_0, tenx_vars`, plus `| extract kvdelim="=" pairdelim=" "` when the search has
-a field term; `tx` is `| tenx-inflate | fields - _kv | extract | fields - ...`. These tests run
+a field term; without replay `tx` is `| tenx-inflate | fields - _kv | extract | fields - ...`. These tests run
 that text and the text with the replay through the SPL model in tests/support/spl_model.py with
 stand-ins for extract, spath and the key=value pass that log every call with the text and
 metadata it saw, and compare, event by event, the fields at the end and the calls that could
@@ -58,7 +58,7 @@ def model(definition):
 				  'inflatemodel': lambda e, _: e.__setitem__('_raw', e['__exp']),
 				  'typer': lambda e, _: e.__setitem__('eventtype', 'et_%s' % e.get('sourcetype')),
 				  'tags': lambda e, _: None},
-		macros=dict({'tenx-inflate': 'inflatemodel', 'tenx-replay': definition}, **guard_macros()))
+		macros=dict({'tenx-inflate': 'inflatemodel', 'tenx-replay': definition, 'tenx-extract': 'extract'}, **guard_macros()))
 
 
 def compact(raw, exp, carrier=None, **read_time):
@@ -137,14 +137,13 @@ class TestRewriteWithoutCarrierIsUnchanged:
 			assert changing_calls(o) == changing_calls(m)
 
 
-class TestTxfWithoutCarrierIsTx:
+class TestTxWithoutCarrierIsItsExtraction:
 	def test_tx_macro(self):
 		import configparser
 		import os
 		conf = configparser.RawConfigParser(strict=False)
 		conf.read(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk', 'default', 'macros.conf'))
-		# tests/test_replay_units.py pins `tx`; the replay is `txf`.
-		tx = conf.get('txf', 'definition')
+		tx = conf.get('tx', 'definition')
 		tail = tx[tx.index('eval tenx_compact_raw=_raw'):tx.rindex(' | search *')]
 		for definition in (' | '.join(b.UNCHANGED), GENERATED):
 			ours = model(definition).run(tail, events()[:2])

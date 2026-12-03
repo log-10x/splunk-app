@@ -1,7 +1,7 @@
 """
 Field narrowing from Splunk's own index terms (tenx_config.conf field_narrowing = splunk; off by default).
 
-A field comparison after `tx` or `txf` narrows the compact events by the index terms Splunk requires of raw
+A field comparison after `tx` narrows the compact events by the index terms Splunk requires of raw
 events for it, read from a probe job's search.log. Each term is required as the same text written as a word,
 so the guarantees of word search carry over.
 
@@ -77,15 +77,11 @@ class TestTheSetting:
 class TestTheProbe:
 
 	def test_the_words_alone(self):
-		assert p.lispy_probe("EventCode=4625 user=bob", "`txf`") == "search EventCode=4625 user=bob | head 1"
-		assert p.lispy_probe(" tag=authentication ", "`tx`") == "search tag=authentication | head 1"
-
-	def test_txf_of_a_sourcetype_names_it(self):
-		assert p.lispy_probe("EventCode=4625", "`txf(XmlWinEventLog)`") == 'search sourcetype="XmlWinEventLog" EventCode=4625 | head 1'
-		assert p.lispy_probe("x=1", '`txf(a"b)`') == 'search sourcetype="a\\"b" x=1 | head 1'
+		assert p.lispy_probe("EventCode=4625 user=bob") == "search EventCode=4625 user=bob | head 1"
+		assert p.lispy_probe(" tag=authentication ") == "search tag=authentication | head 1"
 
 	def test_a_subsearch_is_never_run_by_the_probe(self):
-		assert p.lispy_probe("user=[| inputlookup users | return user]", "`txf`") is None
+		assert p.lispy_probe("user=[| inputlookup users | return user]") is None
 
 
 class TestReadingTheLispy:
@@ -231,7 +227,7 @@ print(json.dumps({'terms': terms, 'calls': calls}))
 
 class TestTheCommand:
 
-	def run(self, text, macro='`txf`', log=LOG, fail=''):
+	def run(self, text, macro='`tx`', log=LOG, fail=''):
 		import json
 		import subprocess
 		import sys
@@ -243,10 +239,10 @@ class TestTheCommand:
 		return json.loads(proc.stdout.strip().splitlines()[-1])
 
 	def test_one_probe_in_the_searchs_app_over_no_event_then_removed(self):
-		out = self.run('EventCode=4625', macro='`txf(XmlWinEventLog)`')
+		out = self.run('EventCode=4625')
 		post, read, delete = out['calls']
 		assert post[0] == '/servicesNS/u/search/search/jobs'
-		assert post[1] == {'search': 'search sourcetype="XmlWinEventLog" EventCode=4625 | head 1', 'exec_mode': 'blocking',
+		assert post[1] == {'search': 'search EventCode=4625 | head 1', 'exec_mode': 'blocking',
 						   'earliest_time': '1', 'latest_time': '2', 'output_mode': 'json'}
 		assert read[0] == '/services/search/jobs/probe_1/search.log' and read[2] == 'text'
 		assert delete[0] == '/services/search/jobs/probe_1' and delete[3] == 'DELETE'
@@ -284,7 +280,7 @@ warnings, probes, looked = [], [], []
 cmd._store_check = lambda: True
 cmd._search_text = lambda: text
 cmd._store_plans = lambda t: None
-cmd._original_sourcetype_rows = lambda tree: ([], '`txf`')
+cmd._original_sourcetype_rows = lambda: ([], '`tx`')
 cmd._record_checks = lambda macro: None
 cmd._text_field = lambda: None
 def splunk_terms(t):

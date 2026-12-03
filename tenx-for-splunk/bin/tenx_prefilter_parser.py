@@ -6,8 +6,7 @@ Its subsearch runs the tenxprefilter command once per search. The command reads 
 own search text, and this module
 
 1. takes the text after the first `tx` that is outside quotes, up to the first pipe that is
-   outside quotes and brackets (`txf` and `txf(<sourcetype>)`, the same search with the
-   original sourcetype's fields replayed, are read the same way);
+   outside quotes and brackets;
 2. parses it as Splunk search terms: quoted phrases (with backslash escapes), parentheses,
    NOT, OR and AND with Splunk's precedence (NOT, then OR, then the implied AND), field
    comparisons (a quoted or unquoted name, spaces or none around the operator), field IN (...),
@@ -91,8 +90,8 @@ import time
 import urllib.parse
 
 MACRO = "`tx`"
-# The macros whose subsearch runs tenxprefilter: `tx`, `txf` and `txf(<sourcetype>)`.
-MACRO_CALL = re.compile(r"`(?:tx|txf|txf\([^`()]*\))`")
+# The macro whose subsearch runs tenxprefilter.
+MACRO_CALL = re.compile(r"`tx`")
 MAX_TEMPLATES = 5000
 TIME_FIELDS = frozenset(("earliest", "latest", "earliest_time", "latest_time", "starttime", "endtime",
                          "starttimeu", "endtimeu"))
@@ -155,7 +154,7 @@ class Unparsed(Exception):
 
 
 def text_after_macro(search):
-	"""The text after the first `tx` (or `txf`, `txf(...)`) outside quotes, up to the first top-level pipe; None if absent."""
+	"""The text after the first `tx` outside quotes, up to the first top-level pipe; None if absent."""
 	i, n, quoted, start = 0, len(search), False, -1
 	while i < n:
 		c = search[i]
@@ -206,7 +205,7 @@ class Tokens(list):
 
 
 def macro_call(search):
-	"""(the text before the first `tx`, `txf` or `txf(...)` outside quotes, the macro call written), or None."""
+	"""(the text before the first `tx` outside quotes, the macro call written), or None."""
 	i, n, quoted = 0, len(search), False
 	while i < n:
 		c = search[i]
@@ -225,7 +224,7 @@ def macro_call(search):
 
 
 def macro_calls(search):
-	"""How many `tx`, `txf` or `txf(...)` calls `search` holds outside quotes."""
+	"""How many `tx` calls `search` holds outside quotes."""
 	i, n, quoted, count = 0, len(search), False, 0
 	while i < n:
 		c = search[i]
@@ -277,28 +276,14 @@ def _specifiers(before, name):
 	return [v for v in dict.fromkeys(found) if v]
 
 
-def named_sourcetypes(before, tree, after_counts):
+def named_sourcetypes(before):
 	"""
-	The sourcetypes a `tx` search names: written before the macro (sourcetype=x, sourcetype::x),
-	and, when `after_counts`, compared after it (sourcetype=x, sourcetype IN (...)), not under NOT.
-	A compact event is indexed as the compact sourcetype, and `tx` leaves that on the expanded
-	event (`txf` gives it its original sourcetype), so a search that names the ORIGINAL sourcetype
-	in those places matches none of its compact events. Wildcards are kept: the probe tells a
-	value that selects the compact sourcetype itself (tenx*, *) from one that does not (fr:*).
+	The sourcetypes a `tx` search names before the macro (sourcetype=x, sourcetype::x). A compact event
+	is indexed as the compact sourcetype, so naming its ORIGINAL sourcetype there matches none of its
+	compact events. Wildcards are kept: the probe tells a value that selects the compact sourcetype
+	itself (tenx*, *) from one that does not (fr:*).
 	"""
-	found = _specifiers(before, "sourcetype")
-
-	def walk(node):
-		if node[0] == "field" and node[1].lower() == "sourcetype" and node[2] in ("=", "::"):
-			found.append(node[3])
-		elif node[0] == "in" and node[1].lower() == "sourcetype":
-			found.extend(v for v in node[2] if v)
-		elif node[0] in ("and", "or"):
-			for child in node[1]:
-				walk(child)
-	if after_counts and tree is not None:
-		walk(tree)
-	return [v for v in dict.fromkeys(found) if v and v.strip("*")]
+	return [v for v in dict.fromkeys(_specifiers(before, "sourcetype")) if v and v.strip("*")]
 
 
 def named_indexes(before):
@@ -322,31 +307,22 @@ def original_sourcetype_probe(sourcetypes, indexes):
 		" OR ".join("sourcetype=%s" % quote(v) for v in sorted(sourcetypes)))
 
 
-def original_sourcetype_message(rows, macro):
+def original_sourcetype_message(rows):
 	"""
-	The message that stops a `tx` or `txf` search naming the original sourcetype of compact events (`rows` of the
-	probe). Splunk keeps the first 256 characters of a search command's message, so the message says what to write
-	first and stays within that length for sourcetype names of common length.
+	The message that stops a `tx` search naming the original sourcetype of compact events before the macro
+	(`rows` of the probe). Splunk keeps the first 256 characters of a search command's message, so the message
+	says what to write first and stays within that length for sourcetype names of common length.
 	"""
 	sts = sorted(set(r.get("tenx_sourcetype", "") for r in rows if r.get("tenx_sourcetype"))) or ["<sourcetype>"]
-	name = macro.strip("`").split("(")[0]
 	named = " and ".join("sourcetype=%s" % st for st in sts)
 	write = " OR ".join("tenx_sourcetype=%s" % st for st in sts)
 	write = write if len(sts) == 1 else "(%s)" % write
-	if name == "tx":
-		# `txf` first: `tx` gives only the fields in an event's text, so a field an add-on defines matches
-		# nothing after `tx` (tenx_sourcetype=XmlWinEventLog `tx` EventCode=4624: 0 events, raw 21).
-		original = " OR ".join("sourcetype=%s" % st for st in sts)
-		original = original if len(sts) == 1 else "(%s)" % original
-		return ("tx: the search was not run. Write %s after `txf` for the %s fields; %s before `tx` gives only the "
-				"fields in their text. %s %s no compact event."
-				% (original, "add-on's" if len(sts) == 1 else "add-ons'", write, named, "matches" if len(sts) == 1 else "match"))
-	do = "Write %s before `%s`, or the sourcetype after it: `txf` gives each event its original sourcetype." % (write, name)
+	do = "Write %s before `tx`, or the sourcetype after it: `tx` gives each event its original sourcetype." % write
 	if len(sts) == 1:
 		why = "%s selects no compact events: they carry it in tenx_sourcetype." % named
 	else:
 		why = "%s select no compact events: they carry them in tenx_sourcetype." % named
-	return "%s: the search was not run. %s %s" % (name, do, why)
+	return "tx: the search was not run. %s %s" % (do, why)
 
 
 def tokenize(text):
@@ -593,7 +569,7 @@ class Parser(object):
 			# The operator ends the word and the value follows after a space: `SignatureStatus!= Valid`,
 			# `count>= 5`, `user= "a b"`. Read as a comparison with no value, the next word was required
 			# text, and for != that is the value the search excludes (Splunk Enterprise 10.4.3, Sysmon,
-			# `SignatureStatus!= Valid`: 108 events through `txf` against 259). The next word or phrase is
+			# `SignatureStatus!= Valid`: 108 events through the macro against 259). The next word or phrase is
 			# the value. Anything else after the operator is not read with certainty, so the search is not
 			# narrowed at all (Unparsed: every compact event in range is expanded).
 			kind_, rest = self._peek()
@@ -787,20 +763,15 @@ def compares_fields(node):
 	return False
 
 
-def lispy_probe(text, macro):
+def lispy_probe(text):
 	"""
-	The probe whose search.log holds Splunk's index terms for `text` (the words after the macro):
-	the words as a search of their own, with sourcetype="<st>" for txf(<st>), which says which
-	sourcetype's aliases and rules apply. Its caller runs it over a time range that holds no event.
-	None when the words hold a subsearch, which the probe would run.
+	The probe whose search.log holds Splunk's index terms for `text` (the words after the macro): the words
+	as a search of their own. Its caller runs it over a time range that holds no event. None when the words
+	hold a subsearch, which the probe would run.
 	"""
 	if any(kind == "subsearch" for kind, _ in tokenize(text or "")):
 		return None
-	clause = ""
-	m = re.match(r"^`txf\((.*)\)`$", macro or "")
-	if m and m.group(1).strip():
-		clause = 'sourcetype="%s" ' % m.group(1).strip().replace("\\", "\\\\").replace('"', '\\"')
-	return "search %s%s | head 1" % (clause, (text or "").strip())
+	return "search %s | head 1" % (text or "").strip()
 
 
 def lispy_from_log(log):
@@ -1997,7 +1968,7 @@ STORE_STALE_SECONDS = 900
 
 def store_warning(state, now):
 	"""
-	The warning `tx` and `txf` show when the template store can lack templates their events
+	The warning `tx` shows when the template store can lack templates their events
 	need, from the Consume KV record, or None. Events whose template is not stored stay compact.
 	"""
 	if not isinstance(state, dict) or not state:
@@ -2087,29 +2058,24 @@ def _names(values, n=3):
 	return ", ".join(values[:n]) + " and %d more" % (len(values) - n)
 
 
+# The left_out value of a sourcetype the `tenx-replay` macro leaves out (tenx_replay_builder.left_out_value).
+LEFT_OUT_MACRO = "tx"
+
+
 def replay_left_out(record, macro, indexes):
 	"""
-	The warning of `txf` or txf(<sourcetype>) whose field replay leaves events of a covered sourcetype
-	without its rules, or None. `txf`: the `tenx-replay` macro holds the busiest sourcetypes that fit in
-	its limits (replay_max_macro_chars when set, and the commands of one search), and the record marks the
-	others left_out=txf; only those recorded in the indexes the search names count. txf(<sourcetype>): that
-	sourcetype's unit is over the same limits and replays nothing (left_out has unit). Either way such
-	events get only the fields in their text.
+	The warning of a `tx` search whose field replay leaves events of a covered sourcetype without its rules,
+	or None: the `tenx-replay` macro holds the busiest sourcetypes that fit in its limits
+	(replay_max_macro_chars when set, and the commands of one search), and the record marks the others
+	left_out=tx; only those recorded in the indexes the search names count. Such events get only the
+	fields in their text.
 	"""
-	name = (macro or "").strip("`")
-	if name == "txf":
-		left = [st for st, kv in record.items() if "txf" in str(kv.get("left_out") or "").split(",")
-				and _in_indexes(_listed(kv.get("indexes")), indexes)]
-		if left:
-			return ("txf: the field replay of txf leaves out %s (over its size limits), so %s events get only "
-					"the fields in their text; txf(<sourcetype>) gives them all their fields."
-					% (_names(left), "their" if len(left) > 1 else "its"))
-	elif name.startswith("txf(") and name.endswith(")"):
-		st = name[4:-1].strip()
-		if "unit" in str((record.get(st) or {}).get("left_out") or "").split(","):
-			return ("txf(%s): this sourcetype's field replay is over its size limits and replays nothing, so its "
-					"events get only the fields in their text." % st)
-	return None
+	left = [st for st, kv in record.items() if LEFT_OUT_MACRO in str(kv.get("left_out") or "").split(",")
+			and _in_indexes(_listed(kv.get("indexes")), indexes)]
+	if not left:
+		return None
+	return ("tx: the field replay leaves out %s (over its size limits), so %s events get only the fields in "
+			"their text." % (_names(left), "their" if len(left) > 1 else "its"))
 
 
 def raw_history_probe(record, before):
@@ -2118,7 +2084,7 @@ def raw_history_probe(record, before):
 	that are not compact, in the indexes their compact events were seen in and those written before the
 	macro (`before`), over the search's time range (with the earliest= and latest= written there), that
 	the tenx-raw-events macro does not name: raw events of the same sources, typically indexed before the
-	Receiver was installed, which `tx` and `txf` would leave out. None when there is nothing to count, or
+	Receiver was installed, which `tx` would leave out. None when there is nothing to count, or
 	when the search names a sourcetype before the macro (it chose the events it reads).
 	"""
 	if not record or _specifiers(before, "sourcetype"):
@@ -2239,7 +2205,7 @@ def check_rows(record, earliest, latest, now):
 
 def raw_history_message(rows, macro):
 	"""
-	The warning of a `tx` or `txf` search whose indexes hold, in its time range, events of the original
+	The warning of a `tx` search whose indexes hold, in its time range, events of the original
 	sourcetypes of its compact events that are not compact (`rows` of raw_history_probe). Splunk keeps the
 	first 256 characters of a search command's message.
 	"""
@@ -2391,7 +2357,7 @@ def proves(node, skeleton_text):
 def needs_no_text(tree, reads, job):
 	"""
 	Whether a `tx` search's result is the same with its certain candidates left compact: its words are provable(),
-	the rest of the search reads no field but _time (`reads`, tenx_replay_plan.tx_reads()), and Splunk keeps none of
+	the rest of the search reads no field but _time (`reads`, tenx_replay_plan.needed_fields()), and Splunk keeps none of
 	its events (statusBuckets 0, not verbose mode).
 	"""
 	request = (job or {}).get("request") or {}

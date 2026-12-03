@@ -31,23 +31,23 @@ inside a word (Se*Privilege is matched as its prefix alone), and TERM() or CASE(
 (tenx_prefilter_parser.wild_plan). For those, this command also stores on the running job two
 custom fields, custom.tenx_wild_marks and custom.tenx_wild_search: the regular expressions that
 find each such word as the index does (tenx_prefilter_parser.wild_marks), and the words with each
-such word replaced by its mark. `tx` and `txf` read them back in the step before their final
-search (macros.conf [tenx-wild]).
+such word replaced by its mark. `tx` reads them back in the step before its final search
+(macros.conf [tenx-wild]).
 
-For a search that runs plain `txf` once, it also stores custom.tenx_replay_plan: the rules of the field
-replay that feed the fields the rest of the search reads, which `txf` reads back right before the replay
-(macros.conf [tenx-replay-plan]; tenx_replay_plan.py says when the whole replay runs instead).
+For a search that runs plain `tx` once, it also stores custom.tenx_replay_plan: the rules of the field
+replay the search needs, which `tx` reads back right before the replay (macros.conf [tenx-replay-plan];
+tenx_replay_plan.py says which rules, and when the whole replay runs instead).
 
 It also warns, from the record tenxreplay keeps of the original sourcetypes (tenx_replay.conf), when
-the search reads compact events whose original sourcetype the field replay of `txf` leaves out, and
-when its indexes hold raw events of those sourcetypes, in its time range, that the tenx-raw-events
-macro does not name (`tx` and `txf` then leave them out).
+the search reads compact events whose original sourcetype the field replay leaves out, and when its
+indexes hold raw events of those sourcetypes, in its time range, that the tenx-raw-events macro does
+not name (`tx` then leaves them out).
 
 In the minutes after an install or an upgrade, on a search head with search peers, it first checks that
 the template lookup runs on the indexers; until the knowledge bundle that carries it has reached them it
 keeps the search on the search head and says so, where the search otherwise failed with a lookup error.
 
-Every `tx` and `txf` of a search runs this command and reads the same search text. When the text
+Every `tx` of a search runs this command and reads the same search text. When the text
 holds more than one, the words after the first would choose the compact events of every other one
 (the second arm of a multisearch or union kept too few events), so this command then selects every
 compact event in range and stores no word plan: each one's own words are applied to the expanded
@@ -203,14 +203,13 @@ class TenxPrefilterCommand(tenx_chunked.GeneratingCommand):
 		self.calls = parser.macro_calls(search)
 		return parser.text_after_macro(search)
 
-	def _original_sourcetype_rows(self, tree):
+	def _original_sourcetype_rows(self):
 		"""
-		Compact events whose original sourcetype the search names where it can
-		match none of them: before `tx` or `txf`, or after `tx`. None when it names none, or when the
-		check could not run.
+		Compact events whose original sourcetype the search names before `tx`, where it can match none of
+		them. None when it names none, or when the check could not run.
 		"""
 		before, macro = self.before if getattr(self, "before", None) else ("", "`tx`")
-		sourcetypes = parser.named_sourcetypes(before, tree, after_counts=(macro == "`tx`"))
+		sourcetypes = parser.named_sourcetypes(before)
 		probe = parser.original_sourcetype_probe(sourcetypes, parser.named_indexes(before))
 		if probe is None:
 			return None, macro
@@ -228,10 +227,10 @@ class TenxPrefilterCommand(tenx_chunked.GeneratingCommand):
 	def _record_checks(self, macro):
 		"""
 		Two warnings from tenxreplay's record of the original sourcetypes (tenx_replay.conf on disk, no
-		REST read): `txf` or txf(<sourcetype>) whose field replay leaves events of a covered sourcetype
-		without its rules (tenx_prefilter_parser.replay_left_out); and indexes that hold, in the search's
-		time range, raw events of the original sourcetypes of its compact events that the tenx-raw-events
-		macro does not name, which `tx` and `txf` leave out (one tstats, raw_history_probe, whose answer is
+		REST read): a field replay that leaves events of a covered sourcetype without its rules
+		(tenx_prefilter_parser.replay_left_out); and indexes that hold, in the search's time range, raw
+		events of the original sourcetypes of its compact events that the tenx-raw-events macro does not
+		name, which `tx` leaves out (one tstats, raw_history_probe, whose answer is
 		kept in tenx_dict_cache: check_rows). Nothing when no compact event carries tenx_sourcetype, or when
 		a check cannot run.
 		"""
@@ -277,8 +276,7 @@ class TenxPrefilterCommand(tenx_chunked.GeneratingCommand):
 		before. One probe job over a time range that holds no event, in the app the search runs from;
 		its search.log holds the base lispy. The job is removed afterwards.
 		"""
-		macro = self.before[1] if getattr(self, "before", None) else "`tx`"
-		probe = parser.lispy_probe(text, macro)
+		probe = parser.lispy_probe(text)
 		if probe is None:
 			return None
 		info = self._metadata.searchinfo
@@ -360,30 +358,30 @@ class TenxPrefilterCommand(tenx_chunked.GeneratingCommand):
 
 	def _replay_plan(self):
 		"""
-		For a search running plain `txf` once: which rules of the field replay it reads, as the fields the
-		replay step puts on its events (tenx_replay_plan.plan_value), from the rule table tenxreplay wrote
-		with the macro ([tenx:plan] in tenx_replay.conf, read from disk), and NOTAGS; NOTAGS alone, and the
-		whole replay runs, when no table or rule set applies. None, and the whole replay runs with event
-		types and tags, when what the search reads cannot be told (tenx_replay_plan.needed_fields) or when
-		Splunk keeps the search's events (statusBuckets above 0, verbose mode: every field is shown).
+		For a search running plain `tx` once: which rules of the field replay it runs, as the fields the replay
+		step puts on its events, from the rule table tenxreplay wrote with the macro ([tenx:plan] in
+		tenx_replay.conf, read from disk). When what the search reads can be told (tenx_replay_plan.needed_fields)
+		and Splunk keeps none of its events, the rules that feed those fields, without event types and tags
+		(NOTAGS); otherwise the rules of the original sourcetypes in the indexes it names, with event types and
+		tags (tenx_replay_plan.index_plan). None, and the whole replay runs, when neither applies.
 		"""
 		try:
 			job = getattr(self, "job", None) or {}
+			if "statusBuckets" not in job:
+				return None
+			search = getattr(self, "search", None)
+			before = replay_plan.plain_before(search, parser)
+			if before is None:
+				return None
 			level = str((job.get("request") or {}).get("adhoc_search_level", "") or "").lower()
-			if "statusBuckets" not in job or float(job.get("statusBuckets") or 0) > 0 or level == "verbose":
-				return None
-			macro = self.before[1] if getattr(self, "before", None) else ""
-			if replay_plan.TXF_UNIT.match(macro):
-				# txf(<sourcetype>): its unit runs whole; event types and tags are left out when nothing reads them
-				return replay_plan.NOTAGS if replay_plan.tags_skipped(getattr(self, "search", None), parser) else None
-			needed = replay_plan.needed_fields(getattr(self, "search", None), parser)
-			if needed is None:
-				return None
+			kept = float(job.get("statusBuckets") or 0) > 0 or level == "verbose"
 			stanzas = parser.conf_stanzas([os.path.join(apphome, d, "tenx_replay.conf") for d in ("default", "local")])
-			before = self.before[0] if getattr(self, "before", None) else None
+			table = replay_plan.read_table(stanzas.get(PLAN_STANZA) or {})
 			present = replay_plan.searched_sourcetypes(stanzas, replay_plan.bounding_indexes(before, parser))
-			value = replay_plan.plan_value(replay_plan.read_table(stanzas.get(PLAN_STANZA) or {}), needed, present)
-			# needed_fields() is None for a search that reads an event type or a tag
+			needed = None if kept else replay_plan.needed_fields(search, parser)
+			if needed is None:
+				return replay_plan.index_plan(table, present)
+			value = replay_plan.plan_value(table, needed, present) or replay_plan.index_plan(table, present, tags=False)
 			return replay_plan.NOTAGS if value is None else value + " " + replay_plan.NOTAGS
 		except Exception as e:
 			self.logger.info("tx: no replay plan: %s", e)
@@ -393,7 +391,7 @@ class TenxPrefilterCommand(tenx_chunked.GeneratingCommand):
 		"""
 		Stores on the running job what the tx macros read back before their last steps: for words that need
 		it, the step before the final search (macros.conf [tenx-wild]: custom.tenx_wild_marks and
-		custom.tenx_wild_search); for plain `txf`, the replay plan (macros.conf [tenx-replay-plan]:
+		custom.tenx_wild_search); for plain `tx`, the replay plan (macros.conf [tenx-replay-plan]:
 		custom.tenx_replay_plan). One request, none when neither applies. If the word plan cannot be stored,
 		such a word is matched as after any pipe; without a replay plan the whole replay runs.
 		"""
@@ -575,12 +573,12 @@ class TenxPrefilterCommand(tenx_chunked.GeneratingCommand):
 		several = getattr(self, "calls", 1) > 1
 		if not several:
 			self._store_plans(text)
-		rows, macro = self._original_sourcetype_rows(tree)
+		rows, macro = self._original_sourcetype_rows()
 		if rows:
-			self.error_exit(RuntimeError("original sourcetype"), parser.original_sourcetype_message(rows, macro))
+			self.error_exit(RuntimeError("original sourcetype"), parser.original_sourcetype_message(rows))
 		self._record_checks(macro)
 		if several:
-			self.write_warning("tx: this search holds more than one tx or txf; every compact event in range is expanded.")
+			self.write_warning("tx: this search holds more than one tx; every compact event in range is expanded.")
 			yield {"search": EVERY_EVENT}
 			return
 		# The setting is read only when it can change the prefilter (see narrowing_matters).

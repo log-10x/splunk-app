@@ -6,8 +6,8 @@ search after a pipe Splunk cannot fold, and there a word with a `*` after its fi
 matched as its prefix alone (Windows 662 sample, `Se*Privilege`: 3 on the index, 662 through `tx`;
 `le*FO` 0 and 662). TERM() and CASE() of some words differ the same way (TERM(10.2.236.94): 0 on the
 index, 1 after a pipe). wild_plan() replaces each such word by a field that an eval sets from
-term_regex(); `tx` and `txf` apply that eval and search before their final search (macros.conf
-[tenx-wild], the plan stored on the job by the prefilter), the search rewrite applies them as its
+term_regex(); `tx` applies that eval and search before its final search (macros.conf [tenx-wild],
+the plan stored on the job by the prefilter), the search rewrite applies them as its
 final search. searchmatch() is not used: it does not let `*` cross a minor breaker (Se:Privilege) or
 stand for nothing (SePrivilege) as the index does.
 
@@ -249,8 +249,9 @@ class TestOnTheIndex:
 
 
 class TestTheMacroStep:
-	"""macros.conf [tenx-wild] reads back what the prefilter stores on the job: the same two custom fields, the same
-	rule from a subsearch's name to the job's, and a default that marks nothing and keeps every event."""
+	"""macros.conf [tenx-wild] reads back what the prefilter stores on the job (the marks through tenx-replay-plan): the
+	same two custom fields, the same rule from a subsearch's name to the job's, and a default that marks nothing and
+	keeps every event."""
 
 	def definition(self):
 		import configparser
@@ -267,12 +268,12 @@ class TestTheMacroStep:
 		assert 'custom.tenx_wild_eval' not in step and 'custom.tenx_wild_eval' not in prefilter
 		pattern = 'SUBSEARCH_SID = re.compile(r"^subsearch_(.+)_\\d+\\.\\d+$")'
 		assert pattern in prefilter and pattern in reader
-		assert step.startswith('fillnull [| tenxjobfield marks] tenx_wild | ') and '| search [| tenxjobfield words] |' in step
+		assert step.startswith('eval tenx_wild=if(') and '| search [| tenxjobfield words] |' in step
 		assert step.endswith('| fields - tenx_w*')
 
 	def test_no_subsearch_inside_eval_where_or_rex(self):
 		# Splunk's union checks each dataset's commands before it runs the subsearches in them, and there eval, where
-		# and rex refuse a subsearch argument ("The expression is malformed", Splunk Enterprise 10.4.3): `tx` and `txf`
+		# and rex refuse a subsearch argument ("The expression is malformed", Splunk Enterprise 10.4.3): the macros
 		# inside | union [...] failed on 1.2.2. search and fillnull accept one.
 		import configparser
 		conf = configparser.RawConfigParser(strict=False)
@@ -287,17 +288,15 @@ class TestTheMacroStep:
 	def test_nothing_stored_marks_nothing(self):
 		import tenx_job_field
 		step = self.definition()
-		assert tenx_job_field.row('marks', {}) == {'search': 'value="-"'}
+		assert tenx_job_field.row('plan', {}) == {'search': 'value="-" tenx_ndnoplan'}
 		assert tenx_job_field.row('words', {}) == {'search': '*'}
 		assert 'tenx_wild=if(tenx_wild=="-", null(), split(tenx_wild, ","))' in step
 
-	def test_every_tx_macro_runs_it_before_the_final_search(self):
+	def test_tx_runs_it_before_the_final_search(self):
 		import configparser
 		conf = configparser.RawConfigParser(strict=False)
 		conf.read(os.path.join(APP, 'default', 'macros.conf'))
-		assert conf.get('tx', 'definition').endswith(' | `tenx-wild` | search *')
-		# txf and txf(<sourcetype>) put the marks on the events in their plan step (tenx-replay-plan)
-		for name in ('txf', 'txf(1)'):
-			assert conf.get(name, 'definition').rstrip('"').endswith(' | `tenx-wild-planned` | search *'), name
-		wild, planned = conf.get('tenx-wild', 'definition'), conf.get('tenx-wild-planned', 'definition')
-		assert wild.endswith('] tenx_wild | ' + planned)
+		tx = conf.get('tx', 'definition')
+		assert tx.endswith(' | `tenx-wild` | search *')
+		# the plan step puts the marks on the events first
+		assert tx.index('`tenx-replay-plan`') < tx.index('`tenx-wild`')

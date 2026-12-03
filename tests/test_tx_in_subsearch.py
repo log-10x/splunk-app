@@ -1,15 +1,15 @@
 """
-`tx` and `txf` inside another search's subsearch, and more than one of them in one search (Splunk
-Enterprise 10.4.3, measured on the Windows 662 sample).
+`tx` inside another search's subsearch, and more than one in one search (Splunk Enterprise 10.4.3,
+measured on the Windows 662 sample).
 
 1. Splunk's union checks the commands of each of its datasets before it runs the subsearches inside
    them, and there eval, where, rex and typer refuse a subsearch as their argument ("Error in
    'EvalCommand': The expression is malformed"); search and fillnull accept one. The step before
-   the final search of the tx macros (macros.conf [tenx-wild]) therefore takes its marks through
-   fillnull, as one percent-encoded value (tenx_prefilter_parser.wild_marks), and computes them in
-   an eval that holds no subsearch. 1.2.2 read them with `eval [subsearch]`, and every `tx` and
-   `txf` inside `| union [...]` failed.
-2. Every `tx` and `txf` of a search runs the prefilter, which reads the whole search and took the
+   the final search of `tx` (macros.conf [tenx-wild]) therefore takes its marks through fillnull
+   (macros.conf [tenx-replay-plan]), as one percent-encoded value (tenx_prefilter_parser.wild_marks),
+   and computes them in an eval that holds no subsearch. 1.2.2 read them with `eval [subsearch]`,
+   and every macro inside `| union [...]` failed.
+2. Every `tx` of a search runs the prefilter, which reads the whole search and took the
    words after the first one: the second arm of a multisearch or union kept too few events (NTLM:
    0 of 50). With more than one in the search, the prefilter selects every compact event and stores
    no word plan.
@@ -104,9 +104,8 @@ class TestTheMacroStep:
 		return conf
 
 	def test_the_marks_come_through_fillnull(self):
-		step = self.definitions().get('tenx-wild', 'definition')
-		head, rest = step.split('] tenx_wild | ', 1)
-		assert head == 'fillnull [| tenxjobfield marks'
+		assert self.definitions().get('tenx-replay-plan', 'definition') == 'fillnull [| tenxjobfield plan] tenx_ndnone tenx_wild'
+		rest = self.definitions().get('tenx-wild', 'definition')
 		assert rest.startswith('eval tenx_wild=if(tenx_wild=="-", null(), split(tenx_wild, ",")), tenx_w=mvmap(tenx_wild, '
 							   'if(match(_raw, urldecode(replace(tenx_wild, "^\\d+:", ""))), replace(tenx_wild, ":[\\s\\S]*$", ""), null()))')
 		# the eval holds no subsearch; the search step still reads the words
@@ -174,9 +173,9 @@ def prefilter(search):
 
 out = {
 	'one': prefilter('search index=c `tx` Se*Privilege | stats count'),
-	'one_txf': prefilter('| union [search index=r 4625] [search index=c `txf(XmlWinEventLog)` Kerberos | eval a=1]'),
+	'one_union': prefilter('| union [search index=r 4625] [search index=c `tx` Kerberos | eval a=1]'),
 	'two': prefilter('| multisearch [search index=c `tx` Kerberos | eval a=1] [search index=c `tx` NTLM | eval a=2]'),
-	'three': prefilter('search index=c `tx` 4625 | append [search index=c `txf` 4624] | append [search index=c `txf(XmlWinEventLog)` 4672]'),
+	'three': prefilter('search index=c `tx` 4625 | append [search index=c `tx` 4624] | append [search index=c `tx` 4672]'),
 	'quoted': prefilter('search index=c `tx` Kerberos | eval note="`tx` NTLM"'),
 }
 
@@ -266,8 +265,8 @@ class TestSeveralInOneSearch:
 
 	def test_counted_outside_quotes(self):
 		for search, n in (('index=c `tx` a', 1), ('| union [search i `tx` a] [search j `tx` b]', 2),
-						  ('index=w `txf(XmlWinEventLog)` x | append [search `txf` y]', 2), ('`tx` "`tx`"', 1),
-						  ('| makeresults | map search="search `tx` $w$"', 0), ('`tx` a | eval s="x `txf` y"', 1),
+						  ('index=w `tx` x | append [search `tx` y]', 2), ('`tx` "`tx`"', 1), ('index=w `txf` x', 0),
+						  ('| makeresults | map search="search `tx` $w$"', 0), ('`tx` a | eval s="x `tx` y"', 1),
 						  ('`tenx-inflate` | `tx-other`', 0), ('', 0)):
 			assert p.macro_calls(search) == n, search
 
@@ -277,7 +276,7 @@ class TestSeveralInOneSearch:
 		assert one['stored'] == [['/services/search/jobs/1794937815.59', ['custom.tenx_wild_marks', 'custom.tenx_wild_search']]]
 
 	def test_one_call_in_a_union_is_read_as_before(self):
-		one = child()['one_txf']
+		one = child()['one_union']
 		assert one['warnings'] == [] and one['lookups'] == 1 and one['stored'] == []
 		# a prefilter of terms is checked against compact events indexed without words, once
 		assert one['word_checks'] == 1
@@ -286,7 +285,7 @@ class TestSeveralInOneSearch:
 	def test_more_than_one_selects_every_compact_event_and_stores_no_plan(self, name):
 		got = child()[name]
 		assert got['rows'] == [{'search': '(*)'}]
-		assert got['warnings'] == ['tx: this search holds more than one tx or txf; every compact event in range is expanded.']
+		assert got['warnings'] == ['tx: this search holds more than one tx; every compact event in range is expanded.']
 		assert got['stored'] == [] and got['lookups'] == 0 and got['word_checks'] == 0
 
 	def test_a_call_inside_quotes_is_not_counted(self):

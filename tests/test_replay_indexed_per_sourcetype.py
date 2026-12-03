@@ -31,10 +31,10 @@ def macros_conf():
 	return conf
 
 
-def txf_steps(replay_call):
-	"""The shipped `txf` definition between its prefilter and its final search, with `replay_call` in
-	place of `tenx-replay` (a unit and the tags macro, for txf(<sourcetype>))."""
-	text = macros_conf().get('txf', 'definition')
+def tx_steps(replay_call):
+	"""The shipped `tx` definition between its prefilter and its final search, with `replay_call` in
+	place of `tenx-replay`."""
+	text = macros_conf().get('tx', 'definition')
 	text = text[text.index('eval tenx_compact_raw=_raw'):text.rindex(' | search *')]
 	return text.replace('`tenx-replay`', replay_call)
 
@@ -75,7 +75,8 @@ PRESENT = [('win', 'XmlWinEventLog:Security', 'dc01'), ('fgt', 'fgt.log', 'fw1')
 def model(full, units=None):
 	conf = macros_conf()
 	macros = dict((n, conf.get(n, 'definition')) for n in ('tenx-whole-hide', 'tenx-whole-restore'))
-	macros.update({'tenx-inflate': 'inflatemodel', 'tenx-replay': full, 'tenx-replay-tags': ' | '.join(b.TAGS_STEPS)})
+	macros.update({'tenx-inflate': 'inflatemodel', 'tenx-replay': full, 'tenx-replay-tags': ' | '.join(b.TAGS_STEPS),
+				   'tenx-extract': 'extract'})
 	macros.update(units or {})
 	return Model(commands={'extract': extract, 'typer': typer, 'tags': lambda e, _: None,
 						   'inflatemodel': lambda e, _: e.__setitem__('_raw', e['__exp']) if '__exp' in e else None},
@@ -100,7 +101,7 @@ def run(keep=(), by_st=None, evs=None, replay='`tenx-replay`'):
 	units = dict((b.unit_macro(st), b.build_unit(STANZAS, st, {'sources': {src}, 'hosts': {host}, 'indexes': set()},
 												 LOOKUP_FIELDS, keep, keep_by_sourcetype=by_st).spl())
 				 for st, src, host in PRESENT)
-	return [visible(e) for e in model(full, units).run(txf_steps(replay), evs)]
+	return [visible(e) for e in model(full, units).run(tx_steps(replay), evs)]
 
 
 def unit_call(st):
