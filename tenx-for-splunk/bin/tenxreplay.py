@@ -875,9 +875,15 @@ class TenxReplayCommand(GeneratingCommand):
 		self.sampled_pairs, self.tx_extract_failed = None, False
 		earliest, latest = self._time_range()
 		self.index_range = None
+		first = False
 		if self.by_index_time:
 			# The time range selects by index time; every event date is read.
 			self.index_range, (earliest, latest) = (earliest, latest), ALL_TIME
+			# No replay recorded yet (a new install, or one that replaced the app's local files): the rebuild reads
+			# every compact event, whenever it was indexed, so those indexed before the range get fields too.
+			first = not self._covered()
+			if first and not self.only_new:
+				self.index_range = None
 		if self.only_new:
 			try:
 				rows = self._present(earliest, latest)
@@ -891,13 +897,15 @@ class TenxReplayCommand(GeneratingCommand):
 				self.logger.exception("tenxreplay: the coverage check failed")
 				self.error_exit(e, "tenxreplay: could not check what the replay covers (%s); nothing was written." % e)
 				return
-			if not new:
+			if not new and not first:
 				yield {'sourcetype': '', 'written': 'indexes recorded' if self.dispatched else 'no change',
 					   'checked': len(seen), 'recompile_dispatched': 'yes' if self.dispatched else 'no',
 					   'warnings': ['every original sourcetype and source in this time range is covered']}
 				return
-			self.logger.info("tenxreplay: not covered %s; rebuilding over %s", new[:20], self.lookback)
-			if self.index_range is not None:
+			self.logger.info("tenxreplay: not covered %s; rebuilding over %s", new[:20], 'all time' if first else self.lookback)
+			if first:
+				self.index_range = None
+			elif self.index_range is not None:
 				self.index_range = (self.lookback, None)
 			else:
 				earliest, latest = self.lookback, None

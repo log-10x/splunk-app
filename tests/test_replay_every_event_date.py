@@ -108,6 +108,10 @@ fake.rows = fake.rows + [('fr:new', '/var/app/n.log', 'web-4', 1, 'fr_j', False,
 go(fake, True, only_new=True, earliest='-10m')
 out['new_jobs'] = fake.jobs
 out['new_conf'] = sorted(fake.conf)
+# a new install over compact events none of which was indexed in the last ten minutes or seven days
+fresh = IndexTimeSplunk([r[:5] + (False, False) for r in ROWS])
+go(fresh, True, only_new=True, earliest='-10m')
+out['fresh_conf'] = sorted(n for n in fresh.conf if not n.startswith('tenx:'))
 print(json.dumps(out))
 '''
 
@@ -122,12 +126,15 @@ def test_the_rebuilds_find_every_event_date_and_keep_what_still_has_events():
 	assert out['event_time'] == ['app:kv']
 	assert out['index_time'] == ['app:kv', 'fr:future', 'fr:old']
 	assert out['units'] == sorted([old, future, kv])
-	# every read is over every event date (from 0, no end), held to the index-time range, except
-	# the all-time read of a new sourcetype's sources, hosts and indexes, and the indexed field names (lexicon
-	# and count), which a covered sourcetype needs for as long as it is kept
+	# with no replay recorded yet, every read is over every compact event, whenever it was indexed
 	for search, earliest, latest in out['jobs']:
+		assert (earliest, latest) == ('0', 'none') and '_index_earliest' not in search, search
+	# once one is recorded, every read is over every event date, held to the index-time range, except
+	# the all-time read of a sourcetype whose stanza expired, and the indexed field names (lexicon
+	# and count), which a covered sourcetype needs for as long as it is kept
+	for search, earliest, latest in out['kept_jobs']:
 		assert (earliest, latest) == ('0', 'none'), search
-		assert ('_index_earliest=-7d' in search or 'tenx_sourcetype="fr:future" OR ' in search
+		assert ('_index_earliest=-7d' in search or 'tenx_sourcetype="fr:old")' in search
 				or search.startswith(('| walklex type=field ', '| tstats dc('))), search
 	# fr:old expired by last_seen but still has events: kept, last_seen today, its unit unchanged
 	assert ['conf-', 'fr:old'] not in out['kept_writes'] and ['macro~', old] not in out['kept_writes']
@@ -143,3 +150,5 @@ def test_the_rebuilds_find_every_event_date_and_keep_what_still_has_events():
 	assert 'fr:new' in out['new_conf']
 	assert any('_index_earliest=-7d' in j[0] for j in out['new_jobs'])
 	assert all(j[1:] == ['0', 'none'] for j in out['new_jobs'])
+	# with no replay recorded, the five-minute check rebuilds over every compact event
+	assert out['fresh_conf'] == ['app:kv', 'fr:future', 'fr:old']
