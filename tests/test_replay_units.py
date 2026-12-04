@@ -882,8 +882,10 @@ def test_the_command_writes_units_and_what_they_cover():
 	out = json.loads(proc.stdout.strip().splitlines()[-1])
 	kv, js = b.unit_macro('app:kv'), b.unit_macro('app:json')
 	assert out['rows'] == [['app:json', js, 'shared', 'yes'], ['app:kv', kv, 'app,app_old', 'yes']]
-	# both sourcetypes are new, so their sources, hosts and indexes are read over all time once
-	assert len(out['all_time']) == 1 and 'tenx_sourcetype="app:json" OR tenx_sourcetype="app:kv"' in out['all_time'][0]
+	# both sourcetypes are new, so their sources, hosts and indexes are read over all time once; the indexed
+	# field names are read over all time too
+	new_st = [s for s in out['all_time'] if not s.startswith(('| walklex type=field ', '| tstats dc('))]
+	assert len(new_st) == 1 and 'tenx_sourcetype="app:json" OR tenx_sourcetype="app:kv"' in new_st[0]
 	# the units, then the macro; every new macro shared with every app
 	writes = [w for w in out['writes_first'] if w[0].startswith('macro')]
 	assert writes == [['macro+', n] for n in sorted([js, kv])] + [['macro~', 'tenx-replay']]
