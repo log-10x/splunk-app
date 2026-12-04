@@ -40,7 +40,7 @@ class TestReadmeQuotes:
 
 	def test_reason_names_the_readme(self):
 		res = verdict('index=wineventlog NOT Se*Privilege EventCode=4672 | stats count')
-		assert 'README: "Under `NOT` through the `tx` and `txf` macros' in res.reason
+		assert 'README: "Under `NOT` through the `tx` macro, two kinds' in res.reason
 
 
 # -------------------------------------------------------------------------------------------
@@ -78,57 +78,57 @@ class TestText:
 
 class TestEdit:
 	def test_index_and_time_before_the_macro_the_rest_after(self):
-		e = r.edit_with_macro('index=w sourcetype=X earliest=-24h EventCode=4625 | stats count', 'txf')
-		assert e == 'index=w earliest=-24h `txf` sourcetype=X EventCode=4625 | stats count'
+		e = r.edit_with_macro('index=w sourcetype=X earliest=-24h EventCode=4625 | stats count')
+		assert e == 'index=w earliest=-24h `tx` sourcetype=X EventCode=4625 | stats count'
 
 	def test_host_and_source_before(self):
-		assert r.edit_with_macro('host=a source="s:1" error', 'tx') == 'host=a source="s:1" `tx` error'
+		assert r.edit_with_macro('host=a source="s:1" error') == 'host=a source="s:1" `tx` error'
 
 	def test_terms_joined_by_or_or_not_stay_after(self):
-		e = r.edit_with_macro('index=a OR index=b NOT host=c x', 'txf')
-		assert e == '`txf` index=a OR index=b NOT host=c x'
+		e = r.edit_with_macro('index=a OR index=b NOT host=c x')
+		assert e == '`tx` index=a OR index=b NOT host=c x'
 
 	def test_search_keyword_kept(self):
-		assert r.edit_with_macro('search index=w x', 'tx') == 'search index=w `tx` x'
+		assert r.edit_with_macro('search index=w x') == 'search index=w `tx` x'
 
 	def test_spaced_time_term_moves_whole(self):
-		assert r.edit_with_macro('latest = now x', 'tx') == 'latest = now `tx` x'
+		assert r.edit_with_macro('latest = now x') == 'latest = now `tx` x'
 
 	def test_macro_call_stays_after(self):
-		assert r.edit_with_macro('index=w `sec` EventCode=1', 'txf') == 'index=w `txf` `sec` EventCode=1'
+		assert r.edit_with_macro('index=w `sec` EventCode=1') == 'index=w `tx` `sec` EventCode=1'
 
 	def test_negated_index_stays_after(self):
-		assert r.edit_with_macro('index!=w x', 'tx') == '`tx` index!=w x'
+		assert r.edit_with_macro('index!=w x') == '`tx` index!=w x'
 
 	def test_generating_search_has_no_edit(self):
-		assert r.edit_with_macro('| tstats count', 'tx') is None
+		assert r.edit_with_macro('| tstats count') is None
 
 	def test_time_term_from_a_macro_moves_into_the_edit(self):
 		res = verdict('`win` EventCode=4625 | stats count by user',
 			expanded='index=wineventlog earliest=-1d EventCode=4625 | stats count by user')
-		assert res.edit == 'search index=wineventlog earliest=-1d `txf` EventCode=4625 | stats count by user'
+		assert res.edit == 'search index=wineventlog earliest=-1d `tx` EventCode=4625 | stats count by user'
 
 
 # -------------------------------------------------------------------------------------------
 # Verdicts
 
 class TestVerdicts:
-	def test_field_search_needs_txf(self):
+	def test_field_search_needs_tx(self):
 		res = verdict('index=wineventlog EventCode=4625 | stats count by user')
-		assert res.verdict == r.NEEDS_TXF
-		assert res.edit == 'index=wineventlog `txf` EventCode=4625 | stats count by user'
+		assert res.verdict == r.NEEDS_TX
+		assert res.edit == 'index=wineventlog `tx` EventCode=4625 | stats count by user'
 
-	def test_original_sourcetype_needs_txf_and_says_so(self):
+	def test_original_sourcetype_needs_tx_and_says_so(self):
 		res = verdict('index=wineventlog sourcetype=XmlWinEventLog | stats count')
-		assert res.verdict == r.NEEDS_TXF and 'tenx_sourcetype' in res.reason
+		assert res.verdict == r.NEEDS_TX and 'tenx_sourcetype' in res.reason
 
 	def test_words_only_need_tx(self):
 		res = verdict('index=wineventlog "NULL SID" | stats count by host')
 		assert res.verdict == r.NEEDS_TX
 		assert res.edit == 'index=wineventlog `tx` "NULL SID" | stats count by host'
 
-	def test_words_with_an_addon_field_later_need_txf(self):
-		assert verdict('index=wineventlog Kerberos | stats count by user').verdict == r.NEEDS_TXF
+	def test_words_with_an_addon_field_later_need_tx(self):
+		assert verdict('index=wineventlog Kerberos | stats count by user').verdict == r.NEEDS_TX
 
 	def test_metadata_counts_are_unchanged(self):
 		res = verdict('index=wineventlog | stats count by host source')
@@ -137,15 +137,15 @@ class TestVerdicts:
 	def test_events_of_metadata_only_search_need_tx(self):
 		assert verdict('index=wineventlog host=dc1').verdict == r.NEEDS_TX
 
-	def test_tag_and_eventtype_need_txf(self):
-		assert verdict('index=wineventlog tag=authentication | stats count').verdict == r.NEEDS_TXF
-		assert verdict('index=wineventlog eventtype=x | stats count').verdict == r.NEEDS_TXF
+	def test_tag_and_eventtype_need_tx(self):
+		assert verdict('index=wineventlog tag=authentication | stats count').verdict == r.NEEDS_TX
+		assert verdict('index=wineventlog eventtype=x | stats count').verdict == r.NEEDS_TX
 
 	def test_midword_wildcard_outside_not_needs_tx_under_not_is_a_limit(self):
 		res = verdict('index=wineventlog Se*Privilege | stats count')
 		assert res.verdict == r.NEEDS_TX and res.edit == 'index=wineventlog `tx` Se*Privilege | stats count'
 		res = verdict('index=wineventlog EventCode=4672 NOT Se*Privilege | stats count')
-		assert res.verdict == r.LIMIT and res.edit == 'index=wineventlog `txf` EventCode=4672 NOT Se*Privilege | stats count'
+		assert res.verdict == r.LIMIT and res.edit == 'index=wineventlog `tx` EventCode=4672 NOT Se*Privilege | stats count'
 		assert 'fewer events' in res.reason
 		assert verdict('index=wineventlog NOT (Se*Privilege OR x) | stats count').verdict == r.LIMIT
 
@@ -236,7 +236,7 @@ class TestEventTime:
 		assert res.verdict != r.LIMIT and 'another day' not in res.reason
 
 	def test_cloudtrail_counts_over_all_time_are_not(self):
-		assert verdict('index=aws sourcetype=aws:cloudtrail | stats count by eventName', CT).verdict == r.NEEDS_TXF
+		assert verdict('index=aws sourcetype=aws:cloudtrail | stats count by eventName', CT).verdict == r.NEEDS_TX
 		assert verdict('| tstats count where index=aws by host', CT).verdict == r.UNCHANGED
 
 	def test_a_time_range_is_a_limit(self):
@@ -245,15 +245,15 @@ class TestEventTime:
 		assert r.classify('index=aws sourcetype=aws:cloudtrail | stats count by eventName', CT, 'alert', None,
 			None).verdict == r.LIMIT
 		assert r.classify('index=aws sourcetype=aws:cloudtrail | stats count by eventName', CT, 'alert', None,
-			'0').verdict == r.NEEDS_TXF
+			'0').verdict == r.NEEDS_TX
 
 	def test_other_sourcetypes_of_the_index_are_not_time_limited(self):
 		move = r.Move(['aws:cloudtrail', 'XmlWinEventLog'], ['aws'])
-		assert verdict('index=aws sourcetype=XmlWinEventLog | timechart count', move).verdict == r.NEEDS_TXF
+		assert verdict('index=aws sourcetype=XmlWinEventLog | timechart count', move).verdict == r.NEEDS_TX
 		assert verdict('index=aws | timechart count', move).verdict == r.LIMIT
 
 	def test_windows_has_no_time_limit(self):
-		assert verdict('index=wineventlog EventCode=1 | timechart count').verdict == r.NEEDS_TXF
+		assert verdict('index=wineventlog EventCode=1 | timechart count').verdict == r.NEEDS_TX
 
 	def test_dashboard_windows(self):
 		xml = """<dashboard><label>t</label><search id="b"><query>index=aws sourcetype=aws:cloudtrail | fields eventName</query>
@@ -264,7 +264,7 @@ class TestEventTime:
 		  <earliest>0</earliest></search></table></panel></row></dashboard>"""
 		got = r.run(FakeSource([], r.dashboard_items('t', 'a', 'o', xml)), CT)
 		verdicts = [i.result.verdict for i in got]
-		assert verdicts == [r.NEEDS_TXF, r.NEEDS_TXF, r.LIMIT, r.NEEDS_TXF]
+		assert verdicts == [r.NEEDS_TX, r.NEEDS_TX, r.LIMIT, r.NEEDS_TX]
 
 
 # -------------------------------------------------------------------------------------------
@@ -277,21 +277,21 @@ class TestOtherVerdicts:
 		assert verdict('index=main error').verdict == r.NOT_AFFECTED
 
 	def test_wildcards_match_both_ways(self):
-		assert verdict('index=win* EventCode=1 | stats count').verdict == r.NEEDS_TXF
+		assert verdict('index=win* EventCode=1 | stats count').verdict == r.NEEDS_TX
 		move = r.Move(['Xml*'], [])
-		assert verdict('sourcetype=XmlWinEventLog EventCode=1 | stats count', move).verdict == r.NEEDS_TXF
+		assert verdict('sourcetype=XmlWinEventLog EventCode=1 | stats count', move).verdict == r.NEEDS_TX
 
 	def test_negated_sourcetype_does_not_name_it(self):
 		# it still reads the moved index; through `tx` the events would all carry the compact sourcetype
-		assert verdict('index=wineventlog NOT sourcetype=XmlWinEventLog x').verdict == r.NEEDS_TXF
-		assert verdict('index=wineventlog NOT sourcetype=a x').verdict == r.NEEDS_TXF
+		assert verdict('index=wineventlog NOT sourcetype=XmlWinEventLog x').verdict == r.NEEDS_TX
+		assert verdict('index=wineventlog NOT sourcetype=a x').verdict == r.NEEDS_TX
 
 	def test_sourcetype_in_list(self):
 		assert verdict('index=wineventlog sourcetype IN (a, b) x').verdict == r.NOT_AFFECTED
-		assert verdict('index=wineventlog sourcetype IN (a, XmlWinEventLog) x').verdict == r.NEEDS_TXF
+		assert verdict('index=wineventlog sourcetype IN (a, XmlWinEventLog) x').verdict == r.NEEDS_TX
 
 	def test_no_index_no_sourcetype_reads_the_moved_data(self):
-		assert verdict('tag=authentication | stats count').verdict == r.NEEDS_TXF
+		assert verdict('tag=authentication | stats count').verdict == r.NEEDS_TX
 
 	def test_generating_commands_without_events(self):
 		for s in ('| inputlookup x.csv', '| makeresults', '| rest /services/server/info'):
@@ -308,7 +308,7 @@ class TestOtherVerdicts:
 		assert res.verdict == r.NOT_CLASSIFIED and 'subsearch' in res.reason
 
 	def test_subsearch_of_other_data_does_not_count(self):
-		assert verdict('index=wineventlog x | append [search index=main y]').verdict == r.NEEDS_TXF
+		assert verdict('index=wineventlog x | append [search index=main y]').verdict == r.NEEDS_TX
 
 	def test_subsearch_starting_with_a_generating_command_without_a_pipe(self):
 		assert verdict('index=main x | append [rest /services/server/info | fields a]').verdict == r.NOT_AFFECTED
@@ -331,14 +331,13 @@ class TestOtherVerdicts:
 		assert res.verdict == r.NOT_CLASSIFIED and 'no definition' in res.reason
 
 	def test_app_macros_and_commands_with_limited_words(self):
-		assert verdict('index=wineventlog `txf` NOT Se*Privilege').verdict == r.LIMIT
+		assert verdict('index=wineventlog `tx` NOT Se*Privilege').verdict == r.LIMIT
 		res = verdict('| tx index=wineventlog sourcetype=tenx_encoded NOT Se*Privilege')
 		assert res.verdict == r.LIMIT and 'exact opposite' in res.reason
 		assert verdict('| tx index=wineventlog sourcetype=tenx_encoded Se*Privilege').verdict == r.UNCHANGED
 
 	def test_app_macros_and_commands_unchanged(self):
-		assert verdict('index=wineventlog `txf` EventCode=1').verdict == r.UNCHANGED
-		assert verdict('index=wineventlog `txf(XmlWinEventLog)` EventCode=1').verdict == r.UNCHANGED
+		assert verdict('index=wineventlog `tx` EventCode=1').verdict == r.UNCHANGED
 		assert verdict('| tx index=wineventlog sourcetype=tenx_encoded x').verdict == r.UNCHANGED
 
 	def test_empty_search(self):
@@ -346,7 +345,7 @@ class TestOtherVerdicts:
 
 	def test_comment_with_backticks_is_ignored(self):
 		res = verdict('index=wineventlog EventCode=1 ```note: `x` | y``` | stats count')
-		assert res.verdict == r.NEEDS_TXF
+		assert res.verdict == r.NEEDS_TX
 
 	def test_worst_keeps_edit_and_reasons(self):
 		res = r.worst([r.Result(r.NEEDS_TX, ['a'], 'e'), r.Result(r.LIMIT, ['b'])])
@@ -462,14 +461,14 @@ class TestDashboards:
 		saved = [r.Item('s1', 'app', 'nobody', 'alert', 'index=wineventlog EventCode=4625')]
 		got = by_name(r.run(FakeSource(saved, dash), MOVE))
 		assert got['d / search base'].kind == 'base search'
-		assert got['d / search base'].result.verdict == r.NEEDS_TXF
+		assert got['d / search base'].result.verdict == r.NEEDS_TX
 		assert got['d / Code'].kind == 'input' or got['d / Code'].search.endswith('stats count')
-		assert got['d / By type'].result.verdict == r.NEEDS_TXF
+		assert got['d / By type'].result.verdict == r.NEEDS_TX
 		assert got['d / Word'].result.verdict == r.NEEDS_TX
 		assert 'EventCode=4625 |' in r._shown(got['d / Code'])
 		assert r._shown(got['d / User']).startswith('index=wineventlog user=tenx_token_value')
 		assert got['d / Free'].result.verdict == r.NOT_CLASSIFIED and '$filter$' in got['d / Free'].result.reason
-		assert got['d / Saved'].result.verdict == r.NEEDS_TXF and 's1' in got['d / Saved'].result.reason
+		assert got['d / Saved'].result.verdict == r.NEEDS_TX and 's1' in got['d / Saved'].result.reason
 		assert got['d / Lost'].result.verdict == r.NOT_CLASSIFIED
 
 	def test_input_is_named_by_its_label(self):
@@ -480,8 +479,8 @@ class TestDashboards:
 		dash = r.dashboard_items('d', 'app', 'nobody', CLASSIC)
 		got = by_name(r.run(FakeSource([], dash), MOVE))
 		base = got['d / search base']
-		assert base.result.verdict == r.NEEDS_TXF
-		assert base.result.edit == 'index=wineventlog `txf` EventCode=4624 | fields user Logon_Type'
+		assert base.result.verdict == r.NEEDS_TX
+		assert base.result.edit == 'index=wineventlog `tx` EventCode=4624 | fields user Logon_Type'
 		post = got['d / By type']
 		assert post.result.edit.endswith('| fields user Logon_Type | stats count by Logon_Type')
 		assert 'base search base' in post.result.reason
@@ -492,8 +491,8 @@ class TestDashboards:
 		dash = r.dashboard_items('s', 'app', 'nobody', xml)
 		saved = [r.Item('s1', 'app', 'nobody', 'report', '| tstats count from datamodel=Authentication')]
 		got = by_name(r.run(FakeSource(saved, dash), MOVE))
-		assert got['s / b'].kind == 'base search' and got['s / b'].result.verdict == r.NEEDS_TXF
-		assert got['s / Types'].result.verdict == r.NEEDS_TXF
+		assert got['s / b'].kind == 'base search' and got['s / b'].result.verdict == r.NEEDS_TX
+		assert got['s / Types'].result.verdict == r.NEEDS_TX
 		assert got['s / term'].result.verdict == r.NEEDS_TX
 		assert got['s / s'].result.verdict == r.LIMIT
 		assert got['s / i'].kind == 'input' and got['s / i'].result.verdict == r.UNCHANGED
@@ -512,10 +511,10 @@ class TestDashboards:
 		  <panel><table><search id="y" base="x"><query>| head 2</query></search></table></panel></row></dashboard>"""
 		got = r.run(FakeSource([], r.dashboard_items('c', 'a', 'o', xml)), MOVE)
 		res = dict((i.sid or i.name, i.result) for i in got)
-		assert res['a'].verdict == r.NEEDS_TXF and res['a'].edit == 'index=wineventlog `txf` EventCode=4624'
-		assert res['b'].verdict == r.NEEDS_TXF and res['b'].edit == ''
+		assert res['a'].verdict == r.NEEDS_TX and res['a'].edit == 'index=wineventlog `tx` EventCode=4624'
+		assert res['b'].verdict == r.NEEDS_TX and res['b'].edit == ''
 		last = [i for i in got if i.sid is None][0]
-		assert last.result.edit == 'index=wineventlog `txf` EventCode=4624 | fields user | stats count by user'
+		assert last.result.edit == 'index=wineventlog `tx` EventCode=4624 | fields user | stats count by user'
 		assert res['x'].verdict == r.NOT_CLASSIFIED and res['y'].verdict == r.NOT_CLASSIFIED
 
 	def test_post_process_of_a_saved_search_base(self):
@@ -524,7 +523,7 @@ class TestDashboards:
 		saved = [r.Item('s1', 'app', 'nobody', 'report', 'index=wineventlog EventCode=4624')]
 		got = r.run(FakeSource(saved, r.dashboard_items('c', 'app', 'o', xml)), MOVE)
 		post = [i for i in got if i.base is not None][0]
-		assert post.result.verdict == r.NEEDS_TXF
+		assert post.result.verdict == r.NEEDS_TX
 		assert r._shown(post) == 'index=wineventlog EventCode=4624 | stats count by user'
 
 	def test_post_process_of_a_base_with_a_missing_token_says_why(self):
@@ -594,13 +593,13 @@ class TestCommandLine:
 		text = out.getvalue()
 		assert text.splitlines()[0].split()[:6] == ['object', 'app', 'owner', 'kind', 'verdict', 'reason']
 		summary = [l for l in text.splitlines() if ' objects: ' in l][0]
-		assert re.match(r'^\d+ objects: \d+ unchanged, \d+ needs tx, \d+ needs txf, \d+ limit, '
+		assert re.match(r'^\d+ objects: \d+ unchanged, \d+ needs tx, \d+ limit, '
 			r'\d+ not classified, \d+ not affected$', summary)
 		rows = list(csv.DictReader(open(path, encoding='utf-8')))
 		assert list(rows[0]) == ['object', 'app', 'owner', 'kind', 'verdict', 'reason', 'search', 'edit']
 		got = dict((x['object'], x) for x in rows)
-		assert got['failed']['verdict'] == r.NEEDS_TXF
-		assert got['failed']['edit'].startswith('`txf` `win` EventCode=4625')
+		assert got['failed']['verdict'] == r.NEEDS_TX
+		assert got['failed']['edit'].startswith('`tx` `win` EventCode=4625')
 		assert got['words']['verdict'] == r.NOT_AFFECTED
 		assert got['dm']['verdict'] == r.LIMIT
 		assert got['broken']['verdict'] == r.NOT_CLASSIFIED and '`nope`' in got['broken']['reason']
@@ -653,8 +652,8 @@ class TestRest:
 	def test_items_and_expansion(self):
 		fake = FakeSplunkd(self.PARSED)
 		items = by_name(r.run(r.RestSource(fake), MOVE))
-		assert items['a'].kind == 'alert' and items['a'].result.verdict == r.NEEDS_TXF
-		assert items['a'].result.edit == '`txf` `win` EventCode=1 | stats count'
+		assert items['a'].kind == 'alert' and items['a'].result.verdict == r.NEEDS_TX
+		assert items['a'].result.edit == '`tx` `win` EventCode=1 | stats count'
 		assert items['b'].result.verdict == r.NOT_AFFECTED
 		assert not any(i.startswith('h') for i in items)
 		parser_calls = [c for c in fake.calls if c[1].endswith('/search/parser')]

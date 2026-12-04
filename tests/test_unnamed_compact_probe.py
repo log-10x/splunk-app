@@ -118,30 +118,26 @@ class TestTheOriginalSourcetype:
 
 
 class TestTheMacroPath:
-	"""The same spelling through the `tx` macro: before `tx` (or `txf`) the base search selects no
-	compact event, and after `tx` the expanded event still carries the compact sourcetype (`txf`
-	gives it its original one, so after `txf` the spelling works)."""
+	"""The same spelling through the `tx` macro: before `tx` the base search selects no compact event; after
+	`tx` the spelling works, since `tx` gives each replayed event its original sourcetype."""
 
 	def named(self, search):
 		import tenx_prefilter_parser as pp
-		before, macro = pp.macro_call(search)
-		tree = pp.Parser(pp.tokenize(pp.text_after_macro(search))).parse()
-		return pp.named_sourcetypes(before, tree, after_counts=(macro == '`tx`')), pp.named_indexes(before)
+		before, _ = pp.macro_call(search)
+		return pp.named_sourcetypes(before), pp.named_indexes(before)
 
 	def test_where_the_original_sourcetype_matches_nothing(self):
 		assert self.named('index=df sourcetype=df:kv `tx` error') == (['df:kv'], ['df'])
-		assert self.named('index=df `tx` sourcetype=df:kv error') == (['df:kv'], ['df'])
-		assert self.named('index="df" sourcetype="df:kv" `txf` x') == (['df:kv'], ['df'])
+		assert self.named('index="df" sourcetype="df:kv" `tx` x') == (['df:kv'], ['df'])
 		assert self.named('index=a OR index=b sourcetype::df:kv `tx` y') == (['df:kv'], ['a', 'b'])
-		assert self.named('index=df `tx` sourcetype IN (a, b)') == (['a', 'b'], ['df'])
 		# a wildcard is probed; the probe leaves out events its sourcetype term selects (tenx* selects them all)
 		assert self.named('index=df sourcetype=df:* `tx` y') == (['df:*'], ['df'])
 
 	def test_where_it_does_not_apply(self):
-		for search in ('index=df `txf` sourcetype=df:kv', 'index=df msg="sourcetype=x" `tx` y',
-					   'index=df tenx_sourcetype=df:kv `tx` y', 'index=df NOT sourcetype=df:kv `tx` y',
-					   'index=df NOT (sourcetype=df:kv OR sourcetype=df:json) `tx` y', 'index=df sourcetype=* `tx` y',
-					   'index=df sourcetype!=df:kv `tx` y'):
+		for search in ('index=df `tx` sourcetype=df:kv', 'index=df `tx` sourcetype IN (a, b)',
+					   'index=df msg="sourcetype=x" `tx` y', 'index=df tenx_sourcetype=df:kv `tx` y',
+					   'index=df NOT sourcetype=df:kv `tx` y', 'index=df NOT (sourcetype=df:kv OR sourcetype=df:json) `tx` y',
+					   'index=df sourcetype=* `tx` y', 'index=df sourcetype!=df:kv `tx` y'):
 			assert self.named(search)[0] == [], search
 		assert self.named('index=df NOT (host=a) sourcetype=df:kv `tx` y')[0] == ['df:kv']
 
@@ -155,19 +151,15 @@ class TestTheMacroPath:
 			'| tstats count where `tenx-events` (tenx_sourcetype="df:kv" OR tenx_sourcetype="tenx*") '
 			'NOT (sourcetype="df:kv" OR sourcetype="tenx*") by tenx_sourcetype')
 		assert pp.original_sourcetype_probe([], ['df']) is None
-		assert pp.original_sourcetype_message([{'tenx_sourcetype': 'df:kv', 'count': '3'}], '`tx`') == (
-			"tx: the search was not run. Write sourcetype=df:kv after `txf` for the add-on's fields; "
-			"tenx_sourcetype=df:kv before `tx` gives only the fields in their text. sourcetype=df:kv matches no "
-			"compact event.")
-		assert pp.original_sourcetype_message([{'tenx_sourcetype': 'df:kv', 'count': '3'}], '`txf`') == (
-			"txf: the search was not run. Write tenx_sourcetype=df:kv before `txf`, or the sourcetype after it: "
-			"`txf` gives each event its original sourcetype. sourcetype=df:kv selects no compact events: "
+		assert pp.original_sourcetype_message([{'tenx_sourcetype': 'df:kv', 'count': '3'}]) == (
+			"tx: the search was not run. Write tenx_sourcetype=df:kv before `tx`, or the sourcetype after it: "
+			"`tx` gives each event its original sourcetype. sourcetype=df:kv selects no compact events: "
 			"they carry it in tenx_sourcetype.")
 		two = [{'tenx_sourcetype': 'df:kv', 'count': '3'}, {'tenx_sourcetype': 'df:json', 'count': '1'}]
-		assert pp.original_sourcetype_message(two, '`tx`') == (
-			"tx: the search was not run. Write (sourcetype=df:json OR sourcetype=df:kv) after `txf` for the add-ons' "
-			"fields; (tenx_sourcetype=df:json OR tenx_sourcetype=df:kv) before `tx` gives only the fields in their "
-			"text. sourcetype=df:json and sourcetype=df:kv match no compact event.")
+		assert pp.original_sourcetype_message(two) == (
+			"tx: the search was not run. Write (tenx_sourcetype=df:json OR tenx_sourcetype=df:kv) before `tx`, or the "
+			"sourcetype after it: `tx` gives each event its original sourcetype. sourcetype=df:json and sourcetype=df:kv "
+			"select no compact events: they carry them in tenx_sourcetype.")
 
 
 class TestTheStopsArriveWhole:
@@ -182,8 +174,7 @@ class TestTheStopsArriveWhole:
 		original = [{'index': index, 'sourcetype': 'tenx_encoded', 'tenx_sourcetype': sourcetype, 'count': '1'}]
 		return {'| tx, | tenxsearch': (sb.unnamed_compact_message(compact), 'Add the sourcetype to it, for example sourcetype=tenx_encoded'),
 				'| tx sourcetype=': (sb.original_sourcetype_message(original), 'Write sourcetype=tenx_encoded tenx_sourcetype=%s instead.' % sourcetype),
-				'`tx`': (pp.original_sourcetype_message(original, '`tx`'), "Write sourcetype=%s after `txf` for the add-on's fields;" % sourcetype),
-				'`txf`': (pp.original_sourcetype_message(original, '`txf`'), '`txf` gives each event its original sourcetype.')}
+				'`tx`': (pp.original_sourcetype_message(original), 'Write tenx_sourcetype=%s before `tx`, or the sourcetype after it' % sourcetype)}
 
 	def test_whole_with_names_of_common_length(self):
 		for st, index in (('XmlWinEventLog', 'wineventlog'), ('aws:cloudtrail', 'my_compact_index'), ('fortigate_traffic', 'fw')):

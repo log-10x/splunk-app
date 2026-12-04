@@ -28,7 +28,7 @@ sources = <comma-separated list>|*
 hosts = <comma-separated list>|*
 * The hosts of this sourcetype's compact events: every host a rebuild has seen with it (a
   sourcetype seen for the first time: over all time), or * past 200 or when a name could not be
-  listed. The sourcetype's own replay macro (txf(<sourcetype>), the search rewrite) applies the
+  listed. The sourcetype's own replay macro (the search rewrite) applies the
   host:: stanzas matching one of them, and the source:: stanzas matching one of `sources`.
   `| tenxreplay only_new=true` rebuilds the replay when a host not listed here appears.
 
@@ -38,8 +38,7 @@ indexes = <comma-separated list>|*
   names, and nothing when none is.
 
 unit = <macro name>
-* The macro that replays this sourcetype alone (tenx-replay-u<hash>); txf(<sourcetype>) reaches it
-  through tenx-replay-st-<sourcetype>.
+* The macro that replays this sourcetype alone (tenx-replay-u<hash>), for the search rewrite.
 
 commands = <integer>
 * The top-level commands of this sourcetype's unit. The search rewrite chains the units of the
@@ -47,12 +46,12 @@ commands = <integer>
   as Splunk runs no search of more than 1,000; past that, or when this is empty, it runs
   tenx-replay.
 
-left_out = txf|unit|txf,unit|<empty>
-* txf: the tenx-replay macro, which `txf` runs, leaves this sourcetype out, because the busier
+left_out = tx|unit|tx,unit|<empty>
+* tx: the tenx-replay macro, which `tx` runs, leaves this sourcetype out, because the busier
   sourcetypes fill replay_max_macro_chars (tenx_config.conf) or the 900 commands the macro may
   hold; its unit still replays it, and the search rewrite chains its unit for the indexes listed
   here, within the limit under `commands`. unit: its own unit is over those limits and replays
-  nothing. `txf` and txf(<sourcetype>) show a warning in either case. Empty: neither.
+  nothing. `tx` shows a warning when the macro leaves it out. Empty: neither.
 
 last_seen = <epoch seconds>
 * Start of the UTC day a rebuild last saw a compact event of this sourcetype. The replay of a
@@ -68,6 +67,7 @@ fields_not_in_text = <comma-separated list>
 [tenx:plan]
 generation = <8 hex digits>
 rules = <JSON list>
-* The rules of the tenx-replay macro, for `txf` to replay only those that feed the fields a search
-  reads: [id, fields written, fields read, needs the source:: and host:: stanza tests] each. Used
-  only with the macro of the same generation.
+* The rules of the tenx-replay macro, for `tx` to replay only those a search needs: [id, fields
+  written, fields read, needs the source:: and host:: stanza tests, parts] each, a part being
+  [the original sourcetypes it applies to, or *, fields written, fields read]. Used only with the
+  macro of the same generation.

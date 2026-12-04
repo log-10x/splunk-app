@@ -176,7 +176,7 @@ class TenxSearchHandler(PersistentServerConnectionApplication):
 
 			original_search = search_data.get('search')
 
-			# A search that calls `tx` or `txf` already reads compact events: it runs as typed, as
+			# A search that calls `tx` already reads compact events: it runs as typed, as
 			# from the search bar. Rewritten, the macro's prefilter could not find its own words in
 			# the job's text, so it expanded every compact event and its stops (a time modifier or a
 			# comma after `tx`, an original sourcetype named) never ran: through this endpoint a
@@ -249,8 +249,7 @@ class TenxSearchHandler(PersistentServerConnectionApplication):
 
 			if not search_job_sid:
 				if getattr(search_manager, 'last_job_error', None):
-					# splunkd refused the job (txf(<sourcetype>) without a field replay unit fails its
-					# validation, for one): its own words, as it would show them.
+					# splunkd refused the job: its own words, as it would show them.
 					return refusal(search_manager.last_job_error)
 
 				return {'payload': "Missing sid in job creation result", 'status': 500}

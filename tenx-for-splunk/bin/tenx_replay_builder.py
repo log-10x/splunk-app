@@ -12,9 +12,9 @@ sourcetype's extractions, and the add-on's aliases, calculated fields and lookup
 
 The original sourcetype travels with the compact event as the indexed field tenx_sourcetype, set
 by the sender (`fields` in an HEC event, `_meta = tenx_sourcetype::<name>` in inputs.conf). This
-module turns the rules that apply to those sourcetypes into the `tenx-replay` macro, which `txf`
-runs right after expanding (`tx` runs no replay; `txf(<sourcetype>)` and the search rewrite run
-per-sourcetype units instead, see the notes above unit_macro()):
+module turns the rules that apply to those sourcetypes into the `tenx-replay` macro, which `tx`
+runs right after expanding (the search rewrite runs per-sourcetype units instead, see the notes
+above unit_macro()):
 
 1. tenx_rst is set to the original sourcetype on every event that was expanded and carries one.
    Every later step is guarded on it, so a compact event without an original sourcetype, or one
@@ -143,14 +143,14 @@ WHOLE = 'tenx_gow'
 # events the macro did not replay. An AS_READ event must be kept from it too, so when the
 # rewrite's hide flag is on, the macro leaves this mark on it (AS_READ itself is removed with the
 # block flags): tenx_search_builder hides marked events as it hides replayed ones, and removes it.
-# Without the hide flag (`txf`) it is never set.
+# Without the hide flag (`tx`) it is never set.
 AS_IS = 'tenx_asis'
 
 
-def extract_steps(as_read=False, indexed=()):
+def extract_steps(as_read=False, indexed=(), attached=None):
 	"""
 	`extract`, with the events that are not replayed hidden from it when the caller set HIDE.
-	In `txf` (no HIDE) this is the plain `extract` that `tx` runs after `fields - _kv`.
+	In `tx` (no HIDE) this is the plain `extract`, after `fields - _kv`.
 
 	as_read: also hide the events marked AS_READ (whole events Splunk read under the sourcetype
 	whose rules they need) when HIDE is not set; with HIDE they are hidden already, as events
@@ -158,10 +158,16 @@ def extract_steps(as_read=False, indexed=()):
 
 	indexed: indexed fields of the compact events, held aside on the replayed events around
 	`extract` (held_steps()).
+
+	attached: {sourcetype flag: indexed fields its compact events carry}, held aside on that
+	sourcetype's replayed events alone (attached_steps()).
 	"""
 	hold, restore = held_steps(indexed, 'isnotnull(%s)' % RST)
-	if hold:
-		hold, restore = [block(ANY, hold)], [block(ANY, restore)]
+	more, back = attached_steps(attached or {})
+	if hold or more:
+		# Each sourcetype's block stands alone: a foreach inside another with the same placeholders has them
+		# replaced by the outer one.
+		hold, restore = ([block(ANY, hold)] if hold else []) + more, [block(ANY, restore or back)]
 	held = ('tenx_hk_raw', '_raw'), ('tenx_hk_st', 'sourcetype'), ('tenx_hk_src', 'source'), ('tenx_hk_host', 'host')
 	hide = ['eval ' + ', '.join('%s=if(isnull(%s), %s, null())' % (h, RST, f) for h, f in held),
 			'eval _raw=if(isnull(%s), "", _raw), ' % RST + ', '.join(
@@ -224,6 +230,31 @@ def held_restore():
 	return ('foreach %s_* [eval %s=%s, %s=%s, "<<MATCHSTR>>"=if(isnull(%s) OR (mvcount(%s)<mvcount(%s) AND '
 			'mvcount(mvdedup(mvappend(%s, %s)))==mvcount(mvdedup(%s)) AND mvcount(mvdedup(%s))==mvcount(mvdedup(%s))), '
 			'%s, %s)]' % (HELD, f, lines % found, h, lines % held, found, h, f, f, h, h, f, h, held, found))
+
+
+def attached_steps(by_flag):
+	"""
+	(steps before an `extract`, steps after it) that hold aside, on the events each flag of `by_flag` marks,
+	the indexed fields that sourcetype's compact events carry, and put each back as held_restore() says.
+	Held as one list on every replayed event, they cost each event the work of every sourcetype's fields.
+	"""
+	hold = []
+	for flag, names in sorted(by_flag.items()):
+		assigns = []
+		for name in sorted(set(names)):
+			try:
+				lhs, ref, copy = field_lhs(name), field_ref(name), field_lhs('%s_%s' % (HELD, name))
+			except ReplayError:
+				continue
+			# a block runs on every event of a chunk that holds one event of its sourcetype: the others keep
+			# the copy an earlier block made
+			assigns += ['%s=if(isnotnull(%s), %s, %s)' % (copy, flag, ref, field_ref('%s_%s' % (HELD, name))),
+						'%s=if(isnotnull(%s), null(), %s)' % (lhs, flag, ref)]
+		if assigns:
+			hold.append(block(flag, ['eval ' + ', '.join(assigns)]))
+	if not hold:
+		return [], []
+	return hold, [held_restore(), 'fields - %s*' % HELD]
 
 
 def held_names(names):
@@ -672,7 +703,7 @@ def block(flag, body):
 
 
 # The shipped definition of `tenx-replay`, and the macro written when no compact event carries an
-# original sourcetype: re-run the event's own extractions on the expanded text (`txf` drops the
+# original sourcetype: re-run the event's own extractions on the expanded text (`tx` drops the
 # _kv mark before calling it), and do nothing for the search rewrite, which then extracts
 # exactly as it does with no replay.
 UNCHANGED = tuple(extract_steps())
@@ -764,18 +795,22 @@ def _placed(items):
 
 class Selection(object):
 	"""
-	The rules of the `tenx-replay` macro that a `txf` search can leave out (tenx_replay_plan.py): each
+	The rules of the `tenx-replay` macro that a `tx` search can leave out (tenx_replay_plan.py): each
 	alias, calculated field and lookup class, and the source:: and host:: stanza tests, runs inside a
 	guard that passes when tenx_ndall exists or when the plan on the event names its id. `rules` is the
 	table tenxprefilter reads: [id, fields written, fields read ('*': not known), needs the stanza tests,
 	parts]. Each part is one stanza's share of the rule: [the original sourcetypes it applies to ('*' for
-	[default], source:: and host::), fields written, fields read].
+	[default]), fields written, fields read]. A source:: or host:: stanza applies to the sourcetypes with a
+	source or host in `recorded` that it matches ({original sourcetype: {'sources', 'hosts'}}, see
+	coverage()), or to every sourcetype without `recorded`. An event whose source or host is not recorded
+	yet gets that stanza's rules from the whole replay only, until the next rebuild records it.
 	The guards carry GEN until build() replaces it with the macro's generation.
 	"""
 
-	def __init__(self, owners=None):
+	def __init__(self, owners=None, recorded=None):
 		self.rules = []
 		self.owners = owners or {}
+		self.recorded = recorded
 
 	def add(self, writes, reads, shared, parts=()):
 		rid = len(self.rules) + 1
@@ -784,6 +819,8 @@ class Selection(object):
 		return rid
 
 	def owner(self, stanza):
+		if stanza.kind in ('source', 'host') and self.recorded is not None:
+			return sorted(st for st, seen in self.recorded.items() if seen_match(stanza, seen))
 		if stanza.kind != 'sourcetype':
 			return plan.ANY_SOURCETYPE
 		return sorted(self.owners.get(stanza.name) or [stanza.name])
@@ -799,8 +836,8 @@ GEN = '@@TENXGEN@@'
 
 
 def every_rule(body):
-	"""Steps that run only when the whole replay runs (tenx_ndall exists): event types and tags."""
-	return 'foreach %s* fieldstr="@@TENXN@@" matchstr="@@TENXO@@" [%s]' % (plan.ALL, ' | '.join(body))
+	"""Steps that run with the whole replay (tenx_ndall exists) or when the plan opens them: event types and tags."""
+	return 'foreach %s* %s%s* fieldstr="@@TENXN@@" matchstr="@@TENXO@@" [%s]' % (plan.ALL, plan.TAGS, GEN, ' | '.join(body))
 
 
 def _expression_reads(expr):
@@ -1374,7 +1411,7 @@ def effective_sourcetypes(stanzas, transforms, sourcetypes):
 
 
 def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True, rejected=None, bad_lookups=None,
-		  transforms=None, only=False, seen=None, with_tags=True, keep_by_sourcetype=None, select=False):
+		  transforms=None, only=False, seen=None, with_tags=True, keep_by_sourcetype=None, select=False, recorded=None):
 	"""
 	Build the replay pipeline.
 
@@ -1398,9 +1435,11 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 	               and for the fields cleared (a unit).
 	with_tags      end with event types and tags (tags_block()); a unit leaves them to the
 	               `tenx-replay-tags` macro, which runs once after every unit of a search.
-	select         each rule class in a guard a `txf` search's plan can leave closed, and its
+	select         each rule class in a guard a `tx` search's plan can leave closed, and its
 	               table in replay.selection (see Selection and tenx_replay_plan.py); event types
-	               and tags then run only with the whole replay.
+	               and tags then run with the whole replay or when the plan opens them.
+	recorded       with `select`: {original sourcetype: {'sources', 'hosts'}} (coverage()), which
+	               the table uses to tell the sourcetypes a source:: or host:: rule applies to.
 
 	Cost: every step that only replayed events need sits in a block (see block()) keyed on a
 	flag that only those events carry: tenx_go0z on every replayed event, and one flag per
@@ -1454,16 +1493,23 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 		for name in set().union(*by_st.values()) - everywhere:
 			cleared_on[name] = sorted(st for st in originals if name not in by_st[st])
 	keep_rx = '^(%s)$' % '|'.join(list(KEEP_PATTERNS) + [re.escape(f) for f in names])
-	indexed = held_names(names + list(cleared_on))
+	attached_by_st = None
+	if keep_by_sourcetype is None:
+		indexed = held_names(names + list(cleared_on))
+	else:
+		# Fields declared indexed are held on every replayed event; the others each on the events of the
+		# sourcetypes whose compact events carry them.
+		indexed = held_names(list(DEFAULT_KEEP) + keep_fields)
+		attached_by_st = dict((st, sorted(set(held_names(by_st[st])) - set(indexed))) for st in originals)
 
 	steps = replay.steps
 	owners = {}
 	for st in originals:
 		for e in effective[st]:
 			owners.setdefault(e, []).append(st)
-	sel = Selection(owners) if select else None
+	sel = Selection(owners, recorded) if select else None
 	if sel is not None:
-		# The whole replay, unless the plan txf put on the events was made for this very macro.
+		# The whole replay, unless the plan `tx` put on the events was made for this very macro.
 		steps.append('eval %s=if(isnull(%s%s), 1, null())' % (plan.ALL, plan.MARK, GEN))
 	which = ''
 	if only:
@@ -1498,7 +1544,10 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 					   + read_rule_steps(stanzas, originals + sourcetypes, lookup_fields) + [
 		'eval sourcetype=coalesce(%s, sourcetype)' % RST,
 		'eval _kv=if(isnotnull(%s), null(), _kv)' % RST]))
-	steps.extend(extract_steps(as_read=True, indexed=indexed))
+	attached = None
+	if attached_by_st is not None:
+		attached = dict((flags[st], attached_by_st.get(st, ())) for st in sourcetypes)
+	steps.extend(extract_steps(as_read=True, indexed=indexed, attached=attached))
 
 	stats = {}
 	steps.extend(_rules(chosen, flags, lookup_fields, replay.warnings, stats, rejected, bad_lookups, replay.rules, sel))
@@ -1594,9 +1643,9 @@ def tags_block():
 
 
 # The shipped `tenx-replay-tags` macro (default/macros.conf; a test keeps the two equal): event
-# types and tags of every replayed event, once, after the units of a search (txf(<sourcetype>),
-# the search rewrite). It does nothing on a chunk without a replayed event, or on events that carry
-# tenx_ndnotags (tenx_replay_plan.NOTAGS, put there by tenx-replay-plan).
+# types and tags of every replayed event, once, after the units of a search (the search rewrite). It
+# does nothing on a chunk without a replayed event, or on events that carry tenx_ndnotags
+# (tenx_replay_plan.NOTAGS, put there by tenx-replay-plan).
 TAGS_MACRO = 'tenx-replay-tags'
 TAGS_STEPS = ('eval %s=if(isnotnull(%s) AND isnull(%s),1,null())' % (ANY, RST, plan.NOTAGS), tags_block(), 'fields - %s' % ANY)
 
@@ -1608,7 +1657,7 @@ RETIRED_STANZA = 'tenx:retired'
 # carrying tenx_sourcetype (the negative record), at most MAX_NOCARRIER, busiest first.
 NOCARRIER_STANZA = 'tenx:nocarrier'
 # tenx_replay.conf stanza: the rule table of the `tenx-replay` macro (Selection), which tenxprefilter reads from
-# disk to choose the rules a `txf` search needs: generation = <the macro's>, rules = <JSON>.
+# disk to choose the rules a `tx` search needs: generation = <the macro's>, rules = <JSON>.
 PLAN_STANZA = 'tenx:plan'
 # tenx_replay.conf stanza: pairs = the '<index> <original sourcetype>' pairs whose compact events tenxreplay sampled for
 # their field names, began = when the run that last sampled began (tenxreplay._sample_fields).
@@ -1782,21 +1831,12 @@ def covered_sources(value):
 	return str((value.get('sources', '') if isinstance(value, dict) else value) or '')
 
 
-# Units: one macro per original sourcetype, for searches that need only some of them
-# ---------------------------------------------------------------------------------
-# Splunk parses a macro's whole expanded text on every search that uses it, whether or not any
-# event is replayed (observed on Splunk Enterprise 10.4.3: about 0.012 s per 1,000 characters,
-# the same on zero events). So `tx` runs no replay at all, and a search that wants the replay
-# runs only the text it needs:
-#
-#   `txf`                  the `tenx-replay` macro above: every covered sourcetype, every
-#                          source:: and host:: stanza (build_capped()).
-#   `txf(<sourcetype>)`    that sourcetype's unit and `tenx-replay-tags` (the macros.conf
-#                          stanza `txf(1)` computes the unit's name, unit_macro(), with md5() in
-#                          eval; Splunk refuses a colon in a macro name).
-#   the search rewrite     the units of the sourcetypes recorded for the indexes the search
-#                          names, composed (compose_units()), or `tenx-replay` when it names
-#                          none, or nothing at all when none is recorded (rewrite_replay()).
+# Units: one macro per original sourcetype, for the search rewrite
+# ------------------------------------------------------------------
+# `tx` runs the `tenx-replay` macro above: every covered sourcetype, every source:: and host::
+# stanza (build_capped()). The search rewrite runs the units of the sourcetypes recorded for the
+# indexes the search names, composed (compose_units()), or `tenx-replay` when it names none, or
+# nothing at all when none is recorded (rewrite_replay()).
 #
 # A unit (build_unit()) is build() with only=True, with_tags=False and the sources and hosts
 # recorded for its sourcetype: it replays the events of that sourcetype and no other, applies
@@ -1810,61 +1850,14 @@ def covered_sources(value):
 
 ALL = '*'
 UNIT_PREFIX = 'tenx-replay-u'
-ALIAS_PREFIX = 'tenx-replay-st-'
 FULL = '`tenx-replay`'
-# The sourcetype names that also get the alias `tenx-replay-st-<name>`: those that are a valid
-# macro name (Splunk Enterprise 10.4.3 refuses others: "Macro and argument names might only
-# include alphanumerics, '_' and '-'"). `txf(<name>)` does not need it: it computes the unit's
-# name with md5() in eval (macros.conf [txf(1)], iseval).
-ALIAS_NAME = re.compile(r'^[A-Za-z0-9_-]+$')
 MAX_LISTED = MAX_LISTED_SOURCES
-
-
-# `txf(<sourcetype>)` (macros.conf [txf(1)]) computes the name of that sourcetype's unit in eval. Its
-# validation, checked while Splunk parses the search, also requires that a unit is written for the
-# sourcetype, so txf(<sourcetype>) without one stops with TXF_ONE_ERROR instead of Splunk's "macro
-# cannot be found". A check there reaches every client, the REST export endpoint included (Splunk
-# Enterprise 10.4.3: HTTP 400 with the message in json, csv and xml), where a command that fails
-# while the search runs gives export in json or csv an empty body. tenxreplay rewrites the
-# validation with the units it has written (txf_one_validation()); the shipped one names none.
-# Before the final search of `tx`, `txf` and txf(<sourcetype>): the step that matches a wildcard inside a
-# word, TERM() and CASE() as a base search on the index matches them (macros.conf [tenx-wild]).
-WILD_STEP = ' | `tenx-wild`'
-# What `tx`, `txf` and txf(<sourcetype>) read (macros.conf [tenx-raw-events]): the compact events, and
-# the raw events of the same sources that the deployment names there, which are returned as they are.
-EVENTS = '((`tenx-events`) OR (`tenx-raw-events`))'
-# The same step in `txf` and txf(<sourcetype>), whose tenx-replay-plan has put the marks on the events already.
-WILD_AFTER_PLAN = ' | `tenx-wild-planned`'
-TXF_ONE_UNIT = ('"' + EVENTS + ' [| tenxprefilter] | eval tenx_compact_raw=_raw, tenx_passed=if(match(_raw, \\"^~\\") OR '
-				'isnotnull(tenx_sourcetype), null(), 1) | `tenx-inflate` | fields - _kv | '
-				'`tenx-whole-hide` | `tenx-replay-u" . substr(md5("$st$"), 1, 12) . "` | `tenx-replay-plan` | `tenx-replay-tags` | '
-				'`tenx-whole-restore` | fields - tenx_compact_raw, tenx_rst, tenx_hash, tenx_var_0, tenx_vars, tenx_nd* | '
-				'eval tenx_expand_refused=if(len(tenx_expand_refused)>0, tenx_expand_refused, null())' + WILD_AFTER_PLAN + ' | search *"')
-TXF_ONE = 'txf(1)'
-TXF_ONE_NAME = 'match(st, "^[A-Za-z0-9_.:/-]+$")'
-# Splunk prints it after "Encountered the following error while validating macro 'txf(<st>)': " and
-# adds the final period.
-TXF_ONE_ERROR = ('no field replay is written yet for this sourcetype, so the search was not run. Rebuild Field '
-				 'Replay When New writes one within five minutes of the sourcetype\'s first compact event being '
-				 'indexed; to write it now, run | tenxreplay over All time. txf takes one original sourcetype, without '
-				 'quotes (letters, digits and _ . : / -)')
-
-
-def txf_one_validation(unit_names):
-	"""The [txf(1)] validation for the units `unit_names` (tenx-replay-u<12 hex digits> names)."""
-	hashes = sorted(n[len(UNIT_PREFIX):] for n in unit_names if n.startswith(UNIT_PREFIX))
-	return '%s AND like("|%s|", "%%|" . substr(md5(st), 1, 12) . "|%%")' % (TXF_ONE_NAME, "|".join(hashes))
 
 
 def unit_macro(sourcetype):
 	"""The name of a sourcetype's unit: letters, digits and dashes whatever the sourcetype is called."""
 	import hashlib
 	return UNIT_PREFIX + hashlib.md5(sourcetype.encode('utf-8')).hexdigest()[:12]
-
-
-def alias_macro(sourcetype):
-	"""The alias `tenx-replay-st-<sourcetype>` (a direct name for the unit), or None when that is not a valid macro name."""
-	return ALIAS_PREFIX + sourcetype if ALIAS_NAME.match(sourcetype or '') else None
 
 
 def listed_value(values):
@@ -1948,8 +1941,8 @@ def uncovered_values(rows, covered):
 # ran, 1,010 were refused; 600 with a foreach of 500 commands inside ran). It sets no limit on the length of a
 # macro or of the search a macro expands to: a macro of 400,152 characters, written through REST and read back
 # after a restart, and three chained macros of 454,221 characters together ran, on a search head over two
-# indexers as well. txf holds about 40 top-level commands of its own around the replay, so the replay keeps to
-# this many, which leaves room for the commands a search adds after txf.
+# indexers as well. `tx` holds about 40 top-level commands of its own around the replay, so the replay keeps to
+# this many, which leaves room for the commands a search adds after `tx`.
 REPLAY_MAX_COMMANDS = 900
 
 
@@ -2010,10 +2003,9 @@ def build_unit(stanzas, sourcetype, seen, lookup_fields=None, keep_fields=(), re
 
 
 # The tenx_replay.conf key that says what leaves a sourcetype's events without its rules, for the
-# warning the prefilter shows on `txf` and txf(<sourcetype>) (tenx_prefilter_parser.replay_left_out):
-# 'txf' when the `tenx-replay` macro leaves it out (past replay_max_macro_chars, when set, or
-# REPLAY_MAX_COMMANDS it keeps the busiest sourcetypes), 'unit' when its own unit is over those limits and
-# replays nothing. Empty: neither.
+# warning the prefilter shows on `tx` (tenx_prefilter_parser.replay_left_out): 'tx' when the `tenx-replay`
+# macro leaves it out (past replay_max_macro_chars, when set, or REPLAY_MAX_COMMANDS it keeps the busiest
+# sourcetypes), 'unit' when its own unit is over those limits and replays nothing. Empty: neither.
 LEFT_OUT_KEY = 'left_out'
 
 # The tenx_replay.conf key that holds the top-level commands of a sourcetype's unit, for rewrite_replay() to
@@ -2027,7 +2019,7 @@ RENAMED_KEY = 'renamed'
 
 def left_out_value(in_macro, replays_nothing):
 	"""The LEFT_OUT_KEY value of a sourcetype."""
-	return ','.join(w for w, on in (('txf', not in_macro), ('unit', replays_nothing)) if on)
+	return ','.join(w for w, on in (('tx', not in_macro), ('unit', replays_nothing)) if on)
 
 
 def unit_sourcetypes(present, last_seen=None, settings=None):
@@ -2035,8 +2027,8 @@ def unit_sourcetypes(present, last_seen=None, settings=None):
 	The original sourcetypes that get a unit and a tenx_replay.conf stanza: every usable one of
 	`present`, the busiest first, held to replay_max_sourcetypes: the same sourcetypes the `tenx-replay`
 	macro holds unless its size limits leave some out (build_capped()). Each unit has its own limit
-	(build_unit()), and a sourcetype the macro leaves out keeps its unit, so txf(<sourcetype>) and the
-	search rewrite still give its events their fields.
+	(build_unit()), and a sourcetype the macro leaves out keeps its unit, so the search rewrite still gives
+	its events their fields.
 	"""
 	settings = settings or DEFAULT_SETTINGS
 	ranked = ranked_sourcetypes(present, last_seen)
@@ -2212,7 +2204,7 @@ def _rewrite_replay(covered, indexes, tags):
 	if not chosen:
 		return None
 	# `tenx-replay` leaves out the sourcetypes past its size limits; their units replay them.
-	left_out = any('txf' in str((covered[st] if isinstance(covered[st], dict) else {}).get(LEFT_OUT_KEY) or '').split(',')
+	left_out = any('tx' in str((covered[st] if isinstance(covered[st], dict) else {}).get(LEFT_OUT_KEY) or '').split(',')
 				   for st in chosen)
 	if len(chosen) == len(sts) and not left_out:
 		return FULL
@@ -2234,9 +2226,9 @@ DEFAULT_SETTINGS = {
 	'replay_max_macro_chars': 0,
 	# A sourcetype no compact event has carried for this many days loses its replay; 0 never.
 	'replay_expire_days': 400,
-	# A unit that has been the no-op unit for this many days is deleted, with its alias; 0 never.
-	# (A saved search naming txf(<sourcetype>) runs as `tx` until then, and "macro cannot be
-	# found" after.) The no-op units kept are also held to replay_max_sourcetypes, the oldest
+	# A unit that has been the no-op unit for this many days is deleted; 0 never. (A compiled alert
+	# naming the unit runs without its replay until then, and "macro cannot be found" after.) The
+	# no-op units kept are also held to replay_max_sourcetypes, the oldest
 	# deleted first. 90 days: a unit only becomes the no-op after replay_expire_days without data
 	# or when replay_max_sourcetypes pushes its sourcetype out; a quarter covers a sourcetype that
 	# comes back after a seasonal gap or a migration, and its unit is then rewritten in place.
@@ -2356,7 +2348,7 @@ def _listed(names, n=20):
 
 
 def build_capped(stanzas, present, lookup_fields=None, keep_fields=(), settings=None, last_seen=None,
-				 rejected=None, bad_lookups=None, transforms=None, keep_by_sourcetype=None, select=False):
+				 rejected=None, bad_lookups=None, transforms=None, keep_by_sourcetype=None, select=False, recorded=None):
 	"""
 	build(), held to replay_max_sourcetypes, to replay_max_macro_chars when it is set, and to
 	REPLAY_MAX_COMMANDS. Past the sourcetype cap the least busy sourcetypes are left out. Past a size
@@ -2380,7 +2372,8 @@ def build_capped(stanzas, present, lookup_fields=None, keep_fields=(), settings=
 	def attempt(names, all_shared):
 		keep = set(names)
 		return build(stanzas, [p for p in present if p[0] in keep], lookup_fields, keep_fields, all_shared,
-					 rejected, bad_lookups, transforms, keep_by_sourcetype=keep_by_sourcetype, select=select)
+					 rejected, bad_lookups, transforms, keep_by_sourcetype=keep_by_sourcetype, select=select,
+					 recorded=recorded)
 
 	replay = attempt(ranked, True)
 	limit = settings['replay_max_macro_chars']

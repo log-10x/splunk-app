@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
 """
-Live check of `tx`, `txf(<sourcetype>)`, `| tx` and `| tenxsearch` inside other searches, and of
+Live check of `tx`, `| tx` and `| tenxsearch` inside other searches, and of
 more than one of them in one search, against a running Splunk with this app installed.
 
 The instance needs the same events twice: indexed raw (--raw-index) and compact (--tx-index), and,
-for the `txf` rows, compact with their original sourcetype in tenx_sourcetype (--txf-index, may be
-the same index), with the field replay written for --sourcetype. Every row compares a count with the
-same search on the raw index. The defaults are the Windows Security sample of the release gates
+for the field rows, compact with their original sourcetype in tenx_sourcetype (--fields-index, may be
+the same index), with the field replay written. Every row compares a count with the same search on
+the raw index. The defaults are the Windows Security sample of the release gates
 (662 events of XmlWinEventLog): the word 4625, the field comparison EventCode=4625, and the word
 searches Se*Privilege and TERM(attackrange.local).
 
 The rows (Splunk Enterprise 10.4.3, app 1.2.2 to 1.2.3):
-- `tx` and `txf` inside union, multisearch, append, appendcols, join, map, a subsearch used as a
+- `tx`, with words and with a field comparison, inside union, multisearch, append, appendcols, join, map, a subsearch used as a
   filter, after a leading generating command, in a dashboard base search with a post-process (a base
   search holding a union among them), in a saved search that is saved, dispatched and run by the
   scheduler, and run by a user whose only role is `user`. On 1.2.2 every union form failed with
   "Error in 'EvalCommand': The expression is malformed", and such a saved search could not be saved.
 - `| tx` and `| tenxsearch` inside union, append and join. Up to 1.2.2 they returned nothing there.
-- Two and three `tx` arms (words and runs of digits) and two `txf` arms in one multisearch, union
+- Two and three `tx` arms (words and runs of digits) and two field comparison arms in one multisearch, union
   and append, each arm's count equal to its own words' count on the raw index. Up to 1.2.2 an arm
   after the first in a multisearch or union kept too few events.
 - The word searches outside a subsearch and inside a union, equal to raw.
 
     python3 tests/live_tx_in_subsearch.py --url https://localhost:8089 --user admin --password-file pw \\
-        --raw-index win_raw --tx-index win_compact --txf-index win_compact
+        --raw-index win_raw --tx-index win_compact --fields-index win_compact
 
 A temporary saved search and a temporary user (role `user`, a password made here and never shown)
 are created and removed. Exits non-zero on any failed check, and prints one line per check.
@@ -99,13 +99,12 @@ def main():
 	parser.add_argument('--password-file', help='read the password from this file, to keep it out of the process list')
 	parser.add_argument('--raw-index', required=True)
 	parser.add_argument('--tx-index', required=True)
-	parser.add_argument('--txf-index', required=True)
-	parser.add_argument('--sourcetype', default='XmlWinEventLog', help='the original sourcetype for txf(<sourcetype>)')
+	parser.add_argument('--fields-index', required=True)
 	parser.add_argument('--word', default='4625')
-	parser.add_argument('--field', default='EventCode=4625', help='a field comparison for txf')
+	parser.add_argument('--field', default='EventCode=4625', help='a field comparison')
 	parser.add_argument('--arms', default='Kerberos,NTLM,mvelazco', help='three words for the arms')
 	parser.add_argument('--digit-arms', default='4625,4624,4672', help='three runs of digits for the arms')
-	parser.add_argument('--field-arms', default='EventCode=4625,EventCode=4624', help='two field comparisons for txf arms')
+	parser.add_argument('--field-arms', default='EventCode=4625,EventCode=4624', help='two field comparisons for the arms')
 	parser.add_argument('--index-words', default='Se*Privilege,TERM(attackrange.local)',
 						help='words that match other events after a pipe than on the index')
 	parser.add_argument('--no-scheduler', action='store_true', help='skip waiting for the scheduler to run the saved search')
@@ -135,11 +134,11 @@ def main():
 
 	R = lambda words: 'search index=%s %s' % (args.raw_index, words)
 	TX = lambda words: 'search index=%s `tx` %s' % (args.tx_index, words)
-	TXF = lambda words: 'search index=%s `txf(%s)` %s' % (args.txf_index, args.sourcetype, words)
+	FIELDS = lambda words: 'search index=%s `tx` %s' % (args.fields_index, words)
 	user_made = False
 	try:
-		# 1. tx and txf inside other searches
-		for label, arm, raw in (('tx', TX(args.word), R(args.word)), ('txf', TXF(args.field), R(args.field))):
+		# 1. tx inside other searches
+		for label, arm, raw in (('tx', TX(args.word), R(args.word)), ('tx fields', FIELDS(args.field), R(args.field))):
 			for name, spl, raw_spl in forms(arm, raw):
 				equal('%s: %s' % (label, name), spl, raw_spl or '%s | stats count as x' % raw)
 			equal('%s: a subsearch used as a filter' % label, '%s [%s | head 1 | eval search="%s" | fields search] | stats count as x'
@@ -159,10 +158,10 @@ def main():
 							  ('join', '| makeresults | eval k=1 | join type=left k [%s | stats count as x | eval k=1] | table x' % gen)):
 				equal('%s: %s' % (label, name), spl, '%s | stats count as x' % raw)
 
-		# 3. more than one tx or txf in one search: each arm against its own words on the raw index
+		# 3. more than one tx in one search: each arm against its own words on the raw index
 		arm_sets = [('tx', TX, args.arms.split(',')[:2]), ('tx', TX, args.arms.split(',')[:3]),
 					('tx', TX, args.digit_arms.split(',')[:2]), ('tx', TX, args.digit_arms.split(',')[:3]),
-					('txf', TXF, args.field_arms.split(',')[:2])]
+					('tx fields', FIELDS, args.field_arms.split(',')[:2])]
 		for form in ('multisearch', 'union', 'append'):
 			for label, make, words in arm_sets:
 				arms = ['%s | eval tenx_arm="a%d"' % (make(w), i) for i, w in enumerate(words)]
@@ -182,7 +181,7 @@ def main():
 
 		# 4. the word searches that match other events after a pipe: outside a subsearch and inside a union
 		for word in args.index_words.split(','):
-			for label, make in (('tx', TX), ('txf', TXF)):
+			for label, make in (('tx', TX), ('tx fields', FIELDS)):
 				raw = R(word)
 				equal('%s %s: top level' % (label, word), '%s | stats count as x' % make(word), '%s | stats count as x' % raw)
 				equal('%s %s: union' % (label, word), '| union [%s | eval a="r"] [%s | eval a="x"] | stats count(eval(a="x")) as x'
@@ -233,9 +232,9 @@ def main():
 		if user_made:
 			other = Splunk(args.url, USER, password, 'search', USER)
 			for label, spl in (('tx top level', '%s | stats count as x' % TX(args.word)), ('tx in union', union),
-							   ('txf in union', '| union [%s | eval a="r"] [%s | eval a="x"] | stats count(eval(a="x")) as x' % (R(args.field), TXF(args.field))),
+							   ('tx fields in union', '| union [%s | eval a="r"] [%s | eval a="x"] | stats count(eval(a="x")) as x' % (R(args.field), FIELDS(args.field))),
 							   ('tx in append', '%s | eval a="r" | append [%s | eval a="x"] | stats count(eval(a="x")) as x' % (raw, TX(args.word)))):
-				want_raw, _ = count(splunk, '%s | stats count as x' % (R(args.field) if 'txf' in label else raw))
+				want_raw, _ = count(splunk, '%s | stats count as x' % (R(args.field) if 'fields' in label else raw))
 				got, messages = count(other, spl, owner=USER)
 				report('user with the role user: %s' % label, got == want_raw and want_raw not in (None, '0'),
 					   '%s, raw %s%s' % (got, want_raw, '' if got is not None else '; ' + '; '.join(messages)[:200]))

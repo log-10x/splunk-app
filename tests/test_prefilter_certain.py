@@ -214,7 +214,7 @@ class TestWhenTheResultNeedsNoText:
 		job = {'statusBuckets': 0, 'request': {}} if job is None else job
 		text = p.text_after_macro(search)
 		tree = p.Parser(p.tokenize(text)).parse()
-		return p.needs_no_text(tree, plan.tx_reads(search, p), job)
+		return p.needs_no_text(tree, plan.needed_fields(search, p), job)
 
 	@pytest.mark.parametrize('search', [
 		'search index=x `tx` failed | stats count',
@@ -233,7 +233,6 @@ class TestWhenTheResultNeedsNoText:
 		'search index=x `tx` fail* | stats count',
 		'search index=x `tx` failed NOT retry | stats count',
 		'search index=x `tx` failed status=500 | stats count',
-		'search index=x `txf` failed | stats count',
 		'search index=x `tx` failed | stats count | append [search index=y `tx` error | stats count]',
 	])
 	def test_what_needs_the_text(self, search):

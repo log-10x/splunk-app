@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Live check of one `tx` and `txf` search over a source's raw history and its compact events, against a
+Live check of one `tx` search over a source's raw history and its compact events, against a
 running Splunk with this app installed.
 
 The instance needs one index (--index) that holds a source's raw events (indexed before the Receiver,
@@ -9,7 +9,7 @@ carrying the original sourcetype in tenx_sourcetype with the field replay writte
 (--ref-index) holding every line of both periods raw. The rows:
 - with tenx-raw-events as shipped (it names no event), `tx` returns the compact events alone and the
   search carries the warning that the index also holds raw events of those sourcetypes;
-- with tenx-raw-events naming the raw sourcetypes, `tx` and `txf` return every event once: the count,
+- with tenx-raw-events naming the raw sourcetypes, `tx` returns every event once: the count,
   a checksum of (text, time) over every event, the count per day, and the words given (--words) equal
   the reference; the events come in time order across the boundary; no warning; nothing refused;
 - the macro is put back as it was.
@@ -107,16 +107,16 @@ def main():
 		check('shipped macro: the search warns of the raw events', bool(warned), (warned or msgs or ['no message'])[0][:200])
 
 		set_macro(splunk, arranged)
-		for macro in ('tx', 'txf'):
-			t0 = time.time()
-			rows, msgs = search(splunk, base + ' `%s` | %s' % (macro, CHECKSUM), args.earliest)
-			got = rows[0] if rows else {}
-			check('%s: every event once, text and time equal to the reference' % macro,
-				  got.get('count') == ref_sum['count'] and got.get('h') == ref_sum['h'] and got.get('d') == ref_sum['d'],
-				  'count %s of %s, checksum %s, %.1f s' % (got.get('count'), ref_sum['count'],
-														   'equal' if got.get('h') == ref_sum['h'] else 'differs', time.time() - t0))
-			check('%s: no raw events warning' % macro, not [m for m in msgs if WARNING in m and 'tenx-raw-events' in m],
-				  '; '.join(m[:80] for m in msgs) or 'no message')
+		macro = 'tx'
+		t0 = time.time()
+		rows, msgs = search(splunk, base + ' `%s` | %s' % (macro, CHECKSUM), args.earliest)
+		got = rows[0] if rows else {}
+		check('%s: every event once, text and time equal to the reference' % macro,
+			  got.get('count') == ref_sum['count'] and got.get('h') == ref_sum['h'] and got.get('d') == ref_sum['d'],
+			  'count %s of %s, checksum %s, %.1f s' % (got.get('count'), ref_sum['count'],
+													   'equal' if got.get('h') == ref_sum['h'] else 'differs', time.time() - t0))
+		check('%s: no raw events warning' % macro, not [m for m in msgs if WARNING in m and 'tenx-raw-events' in m],
+			  '; '.join(m[:80] for m in msgs) or 'no message')
 		days = dict((r['_time'], r['count']) for r in search(splunk, base + ' `tx` | timechart span=1d count', args.earliest)[0])
 		differ = sorted(d for d in set(days) | set(ref_days) if days.get(d, '0') != ref_days.get(d, '0'))
 		check('tx: count per day equal to the reference', not differ, '%d days, %d differ' % (len(ref_days), len(differ)))

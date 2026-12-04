@@ -8,14 +8,13 @@ events sent as text together, under the compact sourcetype with tenx_sourcetype 
 holding every line of those sources indexed raw, with the same host and source. The rows:
 - the stream holds both kinds;
 - with --cmp-index (the same lines through a Receiver without the option, all compact), through `tx` every event of
-  either kind has the text, _time to the millisecond, host and source of the same line sent compact, and through
-  `txf` the same fields;
-- through `tx` and through `txf`, every event once: its text, host, source and original sourcetype (the sender's
+  either kind has the text, _time to the millisecond, host, source and fields of the same line sent compact;
+- through `tx`, every event once: its text, host, source and original sourcetype (the sender's
   tenx_sourcetype against the raw event's sourcetype) equal the raw event's, by kind, or, for a line whose text
   arrived changed (a control character through Fluent Bit and HEC), the same line's text in --cmp-index; its _time equal to the
   millisecond on the sources named in --time-sources (a raw event without a timestamp, timestamp=none, is left
   out: it has the time it was indexed); no event carries tenx_expand_refused;
-- through `txf`, every field of the raw event on every event, by kind (fields equal on every event, of the fields
+- through `tx`, every field of the raw event on every event, by kind (fields equal on every event, of the fields
   the raw events have);
 - for each word (--words), the `| tx` command, a compiled alert (the tenx-alert endpoint's compile, run) and the
   dashboard hook (the tenx-search endpoint) count as many events as the raw index;
@@ -38,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from live_endpoints import CheckFailed, Splunk, json_or_fail, results_of, wait_for_job  # noqa: E402
 from live_raw_history import search  # noqa: E402
-from live_txf_left_out import SKIP, export  # noqa: E402
+from live_replay_left_out import SKIP, export  # noqa: E402
 
 KEYS = 'eval m=md5(_raw), t=printf("%.3f", _time), st=coalesce(tenx_sourcetype, sourcetype), refused=tenx_expand_refused'
 
@@ -106,9 +105,9 @@ def main():
 					'sent as text' if k == 'text' else k), by[(k, 'n')] > 0 and by[(k, 'eq')] == by[(k, 'n')],
 					'%d of %d equal (_time compared on %d, where the compact line carries its time)' % (
 						by[(k, 'eq')], by[(k, 'n')], by[(k, 'timed')]))
-			fm = export(splunk, 'search index=%s `txf` | eval k=md5(_raw) | fields * | fields - _raw' % args.index)
+			fm = export(splunk, 'search index=%s `tx` | eval k=md5(_raw) | fields * | fields - _raw' % args.index)
 			fc = collections.defaultdict(list)
-			for r in export(splunk, 'search index=%s `txf` | eval k=md5(_raw) | fields * | fields - _raw' % args.cmp_index):
+			for r in export(splunk, 'search index=%s `tx` | eval k=md5(_raw) | fields * | fields - _raw' % args.cmp_index):
 				fc[r.get('k')].append(r)
 			skip = SKIP | {'index', 'splunk_server'}
 			for kind in ('compact', 'text'):
@@ -122,62 +121,62 @@ def main():
 					bad.update(diff)
 					n += 1
 					eq += not diff
-				check('txf, events %s: the fields of the same line sent compact' % ('sent as text' if kind == 'text' else kind),
+				check('tx, events %s: the fields of the same line sent compact' % ('sent as text' if kind == 'text' else kind),
 					  n > 0 and eq == n, '%d of %d events equal%s' % (eq, n, '; differ: ' + ', '.join(
 						  '%s %d' % kv for kv in bad.most_common(5)) if bad else ''))
 
 		def kind_of(row):
 			return 'text' if row['m'] in text_md5 else 'compact'
 
-		for mac in ('tx', 'txf'):
-			got = export(splunk, 'search index=%s `%s` | %s | table m t host source st refused' % (args.index, mac, KEYS))
-			left = collections.Counter((r['m'], r.get('host'), r.get('source'), r.get('st')) for r in ref)
-			times = collections.Counter((r['m'], r.get('host'), r.get('source'), r['t']) for r in ref)
-			untimed = set(r['m'] for r in ref if r.get('timestamp') == 'none')
-			by = collections.Counter()
-			for r in got:
-				k = kind_of(r)
-				by[(k, 'events')] += 1
-				key = (r['m'], r.get('host'), r.get('source'), r.get('st'))
-				if left[key] > 0:
-					left[key] -= 1
-					by[(k, 'equal')] += 1
-				elif cmp_text[r['m']] > 0:
-					# the same line sent compact came back with this text too: the text arrived changed for either kind
-					by[(k, 'as_compact')] += 1
-				if r.get('source') in time_sources and r['m'] not in untimed:
-					by[(k, 'timed')] += 1
-					tk = (r['m'], r.get('host'), r.get('source'), r['t'])
-					if times[tk] > 0:
-						times[tk] -= 1
-						by[(k, 'time_equal')] += 1
-				if r.get('refused'):
-					by[(k, 'refused')] += 1
-			missing = sum(left.values())
-			for k in ('compact', 'text'):
-				check('%s, events %s: text, host, source and original sourcetype as raw' % (mac, 'sent as text' if k == 'text' else k),
-					  by[(k, 'events')] > 0 and by[(k, 'equal')] + by[(k, 'as_compact')] == by[(k, 'events')],
-					  '%d of %d equal%s' % (by[(k, 'equal')], by[(k, 'events')], '; %d others as the same line sent compact '
-										   '(the text arrived changed for either kind)' % by[(k, 'as_compact')] if by[(k, 'as_compact')] else ''))
-				check('%s, events %s: _time as raw to the millisecond on %s' % (mac, 'sent as text' if k == 'text' else k,
-																			  ', '.join(sorted(time_sources)) or 'no source'),
-					  by[(k, 'time_equal')] == by[(k, 'timed')], '%d of %d equal' % (by[(k, 'time_equal')], by[(k, 'timed')]))
-				check('%s, events %s: no tenx_expand_refused' % (mac, 'sent as text' if k == 'text' else k),
-					  by[(k, 'refused')] == 0, '%d carry it' % by[(k, 'refused')])
-			changed = by[('compact', 'as_compact')] + by[('text', 'as_compact')]
-			check('%s returns every raw event once' % mac, len(got) == len(ref) and missing == changed,
-				  'raw %d, %s %d, raw events not returned with their text %d (all-compact stream the same: %d)' % (
-					  len(ref), mac, len(got), missing, changed))
+		mac = 'tx'
+		got = export(splunk, 'search index=%s `%s` | %s | table m t host source st refused' % (args.index, mac, KEYS))
+		left = collections.Counter((r['m'], r.get('host'), r.get('source'), r.get('st')) for r in ref)
+		times = collections.Counter((r['m'], r.get('host'), r.get('source'), r['t']) for r in ref)
+		untimed = set(r['m'] for r in ref if r.get('timestamp') == 'none')
+		by = collections.Counter()
+		for r in got:
+			k = kind_of(r)
+			by[(k, 'events')] += 1
+			key = (r['m'], r.get('host'), r.get('source'), r.get('st'))
+			if left[key] > 0:
+				left[key] -= 1
+				by[(k, 'equal')] += 1
+			elif cmp_text[r['m']] > 0:
+				# the same line sent compact came back with this text too: the text arrived changed for either kind
+				by[(k, 'as_compact')] += 1
+			if r.get('source') in time_sources and r['m'] not in untimed:
+				by[(k, 'timed')] += 1
+				tk = (r['m'], r.get('host'), r.get('source'), r['t'])
+				if times[tk] > 0:
+					times[tk] -= 1
+					by[(k, 'time_equal')] += 1
+			if r.get('refused'):
+				by[(k, 'refused')] += 1
+		missing = sum(left.values())
+		for k in ('compact', 'text'):
+			check('%s, events %s: text, host, source and original sourcetype as raw' % (mac, 'sent as text' if k == 'text' else k),
+				  by[(k, 'events')] > 0 and by[(k, 'equal')] + by[(k, 'as_compact')] == by[(k, 'events')],
+				  '%d of %d equal%s' % (by[(k, 'equal')], by[(k, 'events')], '; %d others as the same line sent compact '
+									   '(the text arrived changed for either kind)' % by[(k, 'as_compact')] if by[(k, 'as_compact')] else ''))
+			check('%s, events %s: _time as raw to the millisecond on %s' % (mac, 'sent as text' if k == 'text' else k,
+																		  ', '.join(sorted(time_sources)) or 'no source'),
+				  by[(k, 'time_equal')] == by[(k, 'timed')], '%d of %d equal' % (by[(k, 'time_equal')], by[(k, 'timed')]))
+			check('%s, events %s: no tenx_expand_refused' % (mac, 'sent as text' if k == 'text' else k),
+				  by[(k, 'refused')] == 0, '%d carry it' % by[(k, 'refused')])
+		changed = by[('compact', 'as_compact')] + by[('text', 'as_compact')]
+		check('%s returns every raw event once' % mac, len(got) == len(ref) and missing == changed,
+			  'raw %d, %s %d, raw events not returned with their text %d (all-compact stream the same: %d)' % (
+				  len(ref), mac, len(got), missing, changed))
 
-		# fields through txf, by kind
+		# fields through tx, by kind
 		raw_rows = export(splunk, 'search index=%s | eval k=md5(_raw) | fields * | fields - _raw' % args.ref_index)
-		txf_rows = export(splunk, 'search index=%s `txf` | eval k=md5(_raw) | fields * | fields - _raw' % args.index)
+		tx_rows = export(splunk, 'search index=%s `tx` | eval k=md5(_raw) | fields * | fields - _raw' % args.index)
 		a = collections.defaultdict(list)
 		for r in raw_rows:
 			a[r.get('k')].append(r)
 		for kind in ('compact', 'text'):
 			names, bad, n, eq = set(), collections.Counter(), 0, 0
-			for r in txf_rows:
+			for r in tx_rows:
 				if ('text' if r.get('k') in text_md5 else 'compact') != kind or not a.get(r.get('k')):
 					continue
 				base = a[r['k']][0]
@@ -189,7 +188,7 @@ def main():
 				bad.update(diff)
 				n += 1
 				eq += not diff
-			check('txf, events %s: every field of the raw event' % ('sent as text' if kind == 'text' else kind),
+			check('tx, events %s: every field of the raw event' % ('sent as text' if kind == 'text' else kind),
 				  n > 0 and eq == n, '%d of %d events with every field equal; %d of %d fields equal on every event%s' % (
 					  eq, n, len(names - set(bad)), len(names), '; differ: ' + ', '.join('%s %d' % kv for kv in bad.most_common(5)) if bad else ''))
 

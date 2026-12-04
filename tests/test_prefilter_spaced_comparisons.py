@@ -4,7 +4,7 @@ detections write them (`eventName = DeleteTrail`, `userAgent !=console.amazonaws
 `src_ip !="guardduty.amazonaws.com"`, `requestParameters.launchPermission.add.items{}.userId = *`).
 Read as words, the field name was a required piece, and a field name is template text that no compact
 event carries as a value, so `tx` expanded none of the events. On Splunk Enterprise 10.4.3, with
-25,576 compact CloudTrail events, 7 such detections counted 0 through `txf` against 1 to 17 on the raw
+25,576 compact CloudTrail events, 7 such detections counted 0 through the macro against 1 to 17 on the raw
 events, and the same counts as raw once the comparison was read as one.
 """
 import tenx_prefilter_parser as p
@@ -59,7 +59,7 @@ class TestAnOperatorAtTheEndOfTheFieldWord:
 	`SignatureStatus!= Valid`, as a published Sysmon detection writes it: the operator ends the field
 	word and the value follows after a space. Read as a comparison with no value, the next word became
 	required text, and for != that is the value the search excludes: on Splunk Enterprise 10.4.3 with
-	the Sysmon add-on, `SignatureStatus!= Valid` selected 108 events through `txf` against 259 when the
+	the Sysmon add-on, `SignatureStatus!= Valid` selected 108 events through the macro against 259 when the
 	same term filtered the expanded events, and the detection counted 43 against 139 on raw.
 	"""
 	DICT = {"valid": (3, ["TERM(~v1)"]), "two": (2, ["TERM(~t1)"]), "words": (2, ["TERM(~w1)"]),

@@ -1,17 +1,17 @@
 """
-Two things a `tx` or `txf` search used to leave out with no message.
+Two things a `tx` search used to leave out with no message.
 
 1. Raw events of the same sources. A source that sent raw events before the Receiver was installed has
    them in the same indexes as its compact events; `tx` read `tenx-events` alone, so a search over both
-   periods returned the compact events only. `tx`, `txf` and txf(<sourcetype>) now read
+   periods returned the compact events only. `tx` now reads
    ((`tenx-events`) OR (`tenx-raw-events`)), whose shipped definition selects no event, and the
    prefilter warns when the indexes a search reads hold raw events of the original sourcetypes of its
    compact events that the macro does not name (one tstats, from tenxreplay's record).
 2. Sourcetypes the field replay macro leaves out. Past replay_max_macro_chars `tenx-replay` holds the
    busiest sourcetypes only; the others lost their unit as well (it became the no-op unit) and their
-   record, so txf(<sourcetype>) and the search rewrite gave their events none of the add-on's fields
-   either. Every covered sourcetype now keeps its unit and its record, the record marks what the macro
-   leaves out (left_out), the rewrite chains their units, and `txf` warns.
+   record, so the search rewrite gave their events none of the add-on's fields either. Every covered
+   sourcetype now keeps its unit and its record, the record marks what the macro leaves out (left_out),
+   the rewrite chains their units, and `tx` warns.
 """
 import configparser
 import json
@@ -34,41 +34,34 @@ def macros():
 
 
 class TestTheRawEventsMacro:
-	def test_tx_txf_and_txf_of_one_read_both_macros(self):
-		conf = macros()
-		assert b.EVENTS == '((`tenx-events`) OR (`tenx-raw-events`))'
-		for name in ('tx', 'txf'):
-			assert conf.get(name, 'definition').startswith(b.EVENTS + ' [| tenxprefilter] | '), name
-		assert conf.get('txf(1)', 'definition').startswith('"' + b.EVENTS + ' [| tenxprefilter] | ')
-		assert conf.get('txf(1)', 'definition') == b.TXF_ONE_UNIT
+	def test_tx_reads_both_macros(self):
+		assert macros().get('tx', 'definition').startswith('((`tenx-events`) OR (`tenx-raw-events`)) [| tenxprefilter] | ')
 
 	def test_the_shipped_definition_selects_no_event_and_only_tx_reads_it(self):
 		conf = macros()
 		assert conf.get('tenx-raw-events', 'definition') == 'sourcetype::tenx_no_raw_events'
 		readers = [s for s in conf.sections() if '`tenx-raw-events`' in conf.get(s, 'definition', fallback='')]
-		assert sorted(readers) == ['tx', 'txf', 'txf(1)']
+		assert readers == ['tx']
 
 	def test_raw_events_are_passed_through_as_they_were_read(self):
-		# a raw event is not compact text, so tx and txf mark it tenx_passed before the expansion and hide it
-		# from the extraction that follows (tenx-whole-hide): it keeps the fields Splunk gave it
-		conf = macros()
-		assert 'eval tenx_passed=if(match(_raw, "^~"), null(), 1)' in conf.get('tx', 'definition')
-		assert 'tenx_passed=if(match(_raw, "^~") OR isnotnull(tenx_sourcetype), null(), 1)' in conf.get('txf', 'definition')
+		# a raw event is not compact text, so tx marks it tenx_passed before the expansion and hides it from the
+		# extraction that follows (tenx-whole-hide): it keeps the fields Splunk gave it
+		assert 'tenx_passed=if(match(_raw, "^~") OR isnotnull(tenx_sourcetype), null(), 1)' in macros().get('tx', 'definition')
 
 
 RECORD = {'access_combined': {'indexes': 'web,web_old', 'left_out': ''},
-		  'fortigate_utm': {'indexes': 'fw', 'left_out': 'txf'},
-		  'fortigate_log': {'indexes': '*', 'left_out': 'txf,unit'}}
+		  'fortigate_utm': {'indexes': 'fw', 'left_out': 'tx'},
+		  'fortigate_log': {'indexes': '*', 'left_out': 'tx,unit'}}
 
 
 class TestTheRecordOnDisk:
 	def test_local_overrides_default_and_tenx_stanzas_are_left_out(self):
 		with tempfile.TemporaryDirectory() as home:
 			for d, text in (('default', '[default]\n[a]\nindexes = x\n'),
-							('local', '# note\n[a]\nindexes = y\nleft_out = txf\n[tenx:narrowing]\nfields_not_in_text = q\n[b]\nindexes = *\n')):
+							('local', '# note\n[a]\nindexes = y\nleft_out = tx\n[tenx:narrowing]\nfields_not_in_text = q\n[b]\nindexes = *\n')):
 				os.makedirs(os.path.join(home, d))
 				open(os.path.join(home, d, 'tenx_replay.conf'), 'w').write(text)
-			assert pp.replay_record_on_disk(home) == {'a': {'indexes': 'y', 'left_out': 'txf'},
+			assert pp.replay_record_on_disk(home) == {'a': {'indexes': 'y', 'left_out': 'tx'},
 													   'b': {'indexes': '*', 'left_out': ''}}
 
 	def test_nothing_on_disk_is_an_empty_record(self):
@@ -77,26 +70,20 @@ class TestTheRecordOnDisk:
 
 
 class TestTheLeftOutWarning:
-	def test_txf_names_what_its_macro_leaves_out_in_the_indexes_searched(self):
-		msg = pp.replay_left_out(RECORD, '`txf`', [])
-		assert msg == ('txf: the field replay of txf leaves out fortigate_log and fortigate_utm (over '
-					   'its size limits), so their events get only the fields in their text; txf(<sourcetype>) '
-					   'gives them all their fields.')
+	def test_tx_names_what_its_macro_leaves_out_in_the_indexes_searched(self):
+		msg = pp.replay_left_out(RECORD, '`tx`', [])
+		assert msg == ('tx: the field replay leaves out fortigate_log and fortigate_utm (over its size limits), so '
+					   'their events get only the fields in their text.')
 		assert len(msg) <= 256
 		# fortigate_utm is recorded in fw only; fortigate_log in every index (*)
-		assert 'fortigate_utm' not in pp.replay_left_out(RECORD, '`txf`', ['web'])
-		assert 'fortigate_utm' in pp.replay_left_out(RECORD, '`txf`', ['f*'])
+		assert 'fortigate_utm' not in pp.replay_left_out(RECORD, '`tx`', ['web'])
+		assert 'fortigate_utm' in pp.replay_left_out(RECORD, '`tx`', ['f*'])
 
 	def test_nothing_left_out_is_no_warning(self):
 		record = {'access_combined': {'indexes': 'web', 'left_out': ''}}
-		assert pp.replay_left_out(record, '`txf`', []) is None
-		assert pp.replay_left_out(RECORD, '`tx`', []) is None
-
-	def test_txf_of_one_warns_only_when_its_own_unit_replays_nothing(self):
-		assert pp.replay_left_out(RECORD, '`txf(fortigate_utm)`', []) is None
-		assert pp.replay_left_out(RECORD, '`txf(fortigate_log)`', []) == (
-			"txf(fortigate_log): this sourcetype's field replay is over its size limits and replays nothing, so "
-			"its events get only the fields in their text.")
+		assert pp.replay_left_out(record, '`tx`', []) is None
+		# a unit that replays nothing is the search rewrite's, which shows no warning
+		assert pp.replay_left_out({'a': {'indexes': '*', 'left_out': 'unit'}}, '`tx`', []) is None
 
 
 class TestTheRawEventsProbe:
@@ -123,8 +110,8 @@ class TestTheRawEventsProbe:
 	def test_the_message(self):
 		rows = [{'index': 'web_old', 'sourcetype': 'access_combined', 'count': '5'},
 				{'index': 'web_old', 'sourcetype': 'fortigate_traffic', 'count': '7'}]
-		msg = pp.raw_history_message(rows, '`txf(access_combined)`')
-		assert msg == ('txf: index web_old also holds events of access_combined and fortigate_traffic that are not '
+		msg = pp.raw_history_message(rows, '`tx`')
+		assert msg == ('tx: index web_old also holds events of access_combined and fortigate_traffic that are not '
 					   'compact, and this search leaves them out. To return them too, name them in the tenx-raw-events '
 					   'macro.')
 		assert len(msg) <= 256
@@ -178,6 +165,10 @@ print(json.dumps({'searches': searches, 'warnings': warnings, 'saved': saved}))
 '''
 
 
+# RECORD with every sourcetype in the macro: only the raw events warn.
+IN_MACRO = dict((st, dict(kv, left_out='')) for st, kv in RECORD.items())
+
+
 class TestTheCommand:
 	def run(self, record, before, rows, macro='`tx`', kept='none'):
 		with tempfile.TemporaryDirectory() as home:
@@ -187,12 +178,12 @@ class TestTheCommand:
 		return json.loads(proc.stdout.strip().splitlines()[-1])
 
 	def test_raw_events_found_is_a_warning(self):
-		out = self.run(RECORD, 'index=web', [{'index': 'web', 'sourcetype': 'access_combined', 'count': '9'}])
+		out = self.run(IN_MACRO, 'index=web', [{'index': 'web', 'sourcetype': 'access_combined', 'count': '9'}])
 		assert out['searches'] == [pp.raw_history_probe(RECORD, 'index=web')]
 		assert out['warnings'] == [pp.raw_history_message([{'index': 'web', 'sourcetype': 'access_combined'}], '`tx`')]
 
 	def test_none_found_or_nothing_recorded_is_no_warning(self):
-		assert self.run(RECORD, 'index=web', [{'index': 'web', 'sourcetype': 'x', 'count': '0'}])['warnings'] == []
+		assert self.run(IN_MACRO, 'index=web', [{'index': 'web', 'sourcetype': 'x', 'count': '0'}])['warnings'] == []
 		assert self.run({}, 'index=web', []) == {'searches': [], 'warnings': [], 'saved': []}
 
 	def test_the_answer_is_kept_and_used_again_for_the_same_range(self):
@@ -220,16 +211,16 @@ class TestTheCommand:
 		for bad in (None, {}, {'range': record['range'], 'at': 'x', 'rows': '[]'}, dict(record, rows='{')):
 			assert pp.check_rows(bad, str(100 * step + 1), str(200 * step + 2), now) is None
 
-	def test_txf_also_names_what_its_replay_leaves_out(self):
-		out = self.run(RECORD, 'index=fw', [], macro='`txf`')
-		assert out['warnings'] == [pp.replay_left_out(RECORD, '`txf`', ['fw'])]
+	def test_tx_also_names_what_its_replay_leaves_out(self):
+		out = self.run(RECORD, 'index=fw', [], macro='`tx`')
+		assert out['warnings'] == [pp.replay_left_out(RECORD, '`tx`', ['fw'])]
 
 
 class TestTheRecordAndTheRewrite:
 	def test_left_out_values(self):
 		assert b.left_out_value(True, False) == ''
-		assert b.left_out_value(False, False) == 'txf'
-		assert b.left_out_value(False, True) == 'txf,unit'
+		assert b.left_out_value(False, False) == 'tx'
+		assert b.left_out_value(False, True) == 'tx,unit'
 
 	def test_units_are_held_to_the_sourcetype_cap_alone(self):
 		present = [('a', '', '', 9), ('b', '', '', 5), ('c', '', '', 1)]
@@ -240,7 +231,7 @@ class TestTheRecordAndTheRewrite:
 		covered = {'a': {'indexes': 'x', 'unit': b.unit_macro('a'), b.COMMANDS_KEY: '40'},
 				   'b': {'indexes': 'x', 'unit': b.unit_macro('b'), b.COMMANDS_KEY: '30'}}
 		assert b.rewrite_replay(covered, ['x']) == b.FULL
-		covered['b']['left_out'] = 'txf'
+		covered['b']['left_out'] = 'tx'
 		assert b.rewrite_replay(covered, ['x']) == b.compose_units(['a', 'b'])
 
 	def test_a_cut_unit_keeps_what_the_record_needs(self):
@@ -269,7 +260,7 @@ for limit in range(full, 0, -50):
 	fake.limit = limit
 	rows = run(fake)
 	left = dict((r['sourcetype'], r.get('left_out')) for r in rows)
-	if left.get('app:json') == 'txf' and left.get('app:kv') == '':
+	if left.get('app:json') == 'tx' and left.get('app:kv') == '':
 		out['found'] = limit
 		break
 no_op = tenxreplay.builder.no_op_unit().spl()
@@ -298,10 +289,10 @@ def test_a_sourcetype_the_macro_leaves_out_keeps_its_unit_and_its_record():
 	assert proc.returncode == 0, proc.stderr[-3000:]
 	out = json.loads(proc.stdout.strip().splitlines()[-1])
 	assert out['found'], out
-	assert out['left'] == {'app:kv': '', 'app:json': 'txf'}
+	assert out['left'] == {'app:kv': '', 'app:json': 'tx'}
 	assert not out['json_in_macro'] and out['json_in_unit']
 	assert out['units'] == ['app:json', 'app:kv'] and out['units_no_op'] == [] and out['retired'] == []
-	assert out['conf'] == {'app:kv': '', 'app:json': 'txf'}
+	assert out['conf'] == {'app:kv': '', 'app:json': 'tx'}
 	assert out['rewrite'] == out['compose']
 	assert out['second_writes'] == []
 

@@ -1,6 +1,6 @@
 """
 Events that arrive whole (text that does not begin with "~", log10x-format S4.1) through the
-field replay of `txf`, run through the SPL model (tests/support/spl_model.py). Splunk has read
+field replay of `tx`, run through the SPL model (tests/support/spl_model.py). Splunk has read
 such an event's own text under the sourcetype it was indexed with, so:
 
 * read under the sourcetype whose rules it needs: Splunk applied exactly those rules, and the
@@ -19,7 +19,7 @@ extraction.
 """
 import tenx_replay_builder as b
 from support.spl_model import visible
-from test_replay_indexed_per_sourcetype import LOOKUP_FIELDS, PRESENT, STANZAS, model, run, txf_steps, unit_call, \
+from test_replay_indexed_per_sourcetype import LOOKUP_FIELDS, PRESENT, STANZAS, model, run, tx_steps, unit_call, \
 	win_compact
 import tenx_search_builder as sb
 
@@ -59,10 +59,11 @@ class TestEventsThatArriveWhole:
 			# the compact event of the same chunk is replayed as before
 			assert out[1]['EventID'] == '4624' and out[1]['app'] == 'win:remote'
 		ev = whole_win()
-		model(b.build(STANZAS, PRESENT, LOOKUP_FIELDS).spl()).run(txf_steps('`tenx-replay`'), [ev])
-		# extract saw it hidden: no text and a sourcetype no stanza names
-		assert [s for s in ev['__log'] if s[0] == 'extract'] == [('extract', ('', b.PLACEHOLDER, b.PLACEHOLDER,
-																			   b.PLACEHOLDER, None))]
+		model(b.build(STANZAS, PRESENT, LOOKUP_FIELDS).spl()).run(tx_steps('`tenx-replay`'), [ev])
+		# the replay's extract and then tenx-extract saw it hidden: no text and a sourcetype no stanza names
+		assert [s for s in ev['__log'] if s[0] == 'extract'] == [
+			('extract', ('', b.PLACEHOLDER, b.PLACEHOLDER, b.PLACEHOLDER, None)),
+			('extract', ('', 'tenx_replayed', 'tenx_replayed', 'tenx_replayed', None))]
 
 	def test_one_read_under_the_compact_sourcetype_is_replayed_with_each_value_once(self):
 		for replay in ('`tenx-replay`', unit_call('ct')):
@@ -104,7 +105,7 @@ class TestEventsThatArriveWhole:
 			'<Event>4670</Event>', 'win', 'XmlWinEventLog:Security', 'dc01')
 		assert out[0]['EventID'] == '4670' and 'tenx_rst' not in out[0]
 		assert not [k for k in out[0] if k.startswith(('tenx_hk_', 'tenx_hx_', 'tenx_go'))]
-		# and it carries the mark the rewrite hides it by; `txf` (no hide flag) never sets it
+		# and it carries the mark the rewrite hides it by; `tx` removes it
 		assert out[0][b.AS_IS] == 1
 		assert b.AS_IS not in run(evs=[whole_win()])[0]
 

@@ -9,10 +9,9 @@ Tenx Replay Command
     | tenxreplay skip_unchanged=true rebuild only when something it reads changed since the
                                      last rebuild run this way (the hourly saved search)
 
-`txf` expands a compact event and then runs the `tenx-replay` macro, which applies the search-time
+`tx` expands a compact event and then runs the `tenx-replay` macro, which applies the search-time
 rules of the event's original sourcetype: the indexed field tenx_sourcetype, set by the sender.
-(`tx` runs no replay: Splunk reads a macro's whole text on every search, so the replay is only in
-the searches that ask for it.) This command writes that macro from the running instance's own
+This command writes that macro from the running instance's own
 configuration (see tenx_replay_builder.py for the rules and their order):
 
 1. the original sourcetypes, sources, hosts and indexes present in the compact events, over the
@@ -34,9 +33,8 @@ It expires (replay_expire_days after a rebuild last saw it) only when no compact
 date carries it any longer: one tstats over all time for those sourcetypes alone.
 
 It writes the macro; one unit per original sourcetype (tenx-replay-u<hash>: that sourcetype's
-rules alone, limited to the source:: and host:: stanzas matching what was recorded for it), with
-the alias tenx-replay-st-<sourcetype>; the validation of txf(1), which lets txf(<sourcetype>) through
-for a sourcetype that has a unit and stops it with a message for one that has none; one tenx_replay.conf stanza
+rules alone, limited to the source:: and host:: stanzas matching what was recorded for it), which
+the search rewrite strings together; one tenx_replay.conf stanza
 per original sourcetype listing the fields a calculated field or a lookup produces and the
 sources, hosts and indexes recorded (the search rewrite reads `indexes` to pick the units a search
 needs), with `renamed = 1` once compact events are indexed under that sourcetype (the search rewrite then
@@ -44,7 +42,7 @@ expands a search that names it); the stanza [tenx:narrowing]: every field whose 
 somewhere other than the event's text, which the prefilter must not narrow on (see
 tenx_prefilter_parser.py), written whatever field_narrowing says so that the setting takes effect
 however it is changed; and the stanza [tenx:plan]: the macro's rule table, from which the prefilter
-chooses the rules a `txf` search reads (tenx_replay_plan.py). Every rule, the macro and the units are run against this Splunk before
+chooses the rules a `tx` search reads (tenx_replay_plan.py). Every rule, the macro and the units are run against this Splunk before
 anything is written. Nothing is written when the result is unchanged. One row per original
 sourcetype is returned. The "Rebuild Field Replay" saved search runs it hourly with skip_unchanged:
 one tstats of the compact events, one walklex and one read of each sender's newest event, with REST
@@ -259,7 +257,9 @@ class TenxReplayCommand(GeneratingCommand):
 		each (original sourcetype, index) in `groups` (_sample_fields), those tenx-extract holds already, and
 		`named`. The replay's clearing step keeps the second on every replayed event and the
 		third per original sourcetype (builder.build keep_by_sourcetype), counted over the events the
-		replay works on, those carrying tenx_sourcetype. An indexed field one sender writes for one
+		replay works on, those carrying tenx_sourcetype. The lexicon and the counts read all time, as a
+		covered sourcetype is kept once set: counted over the time range alone, the names of compact events
+		indexed before it would be lost, and `extract` would add a second value to each of them. An indexed field one sender writes for one
 		sourcetype is then no reason to keep the field of the same name that Splunk set on another
 		sourcetype's compact events when it read them.
 		"""
@@ -271,7 +271,7 @@ class TenxReplayCommand(GeneratingCommand):
 		by_sourcetype = {}
 		# A name tenx-extract holds already stays while tstats still counts it, so a field of a template a later
 		# sample misses is not dropped.
-		seen = (self._lexicon_fields(earliest, latest, indexes) | self._sample_fields(earliest, latest, groups, sampled, began, now)
+		seen = (self._lexicon_fields(*ALL_TIME, indexes=indexes) | self._sample_fields(earliest, latest, groups, sampled, began, now)
 				| set(named) | set(builder.tx_extract_names(self._tx_extract_definition())))
 		candidates = sorted(seen - set(builder.DEFAULT_KEEP) - set(builder.SPLUNK_COMPUTED))
 		candidates = [c for c in candidates if not c.startswith(('_', 'tenx_', 'date_')) and '"' not in c
@@ -279,11 +279,11 @@ class TenxReplayCommand(GeneratingCommand):
 		for at in range(0, len(candidates), COUNTED_PER_SEARCH):
 			chunk = candidates[at:at + COUNTED_PER_SEARCH]
 			funcs = ', '.join('dc("%s") as f%d' % (c, n) for n, c in enumerate(chunk))
-			counts = self._oneshot('| tstats %s where %s' % (funcs, self._events()), earliest, latest)
+			counts = self._oneshot('| tstats %s where %s' % (funcs, self._events(all_time=True)), *ALL_TIME)
 			row = counts[0] if counts else {}
 			names.update(c for n, c in enumerate(chunk) if str(row.get('f%d' % n, '0')) not in ('0', ''))
 			for row in self._oneshot('| tstats %s where %s by %s' % (
-					funcs, self._events(), builder.CARRIER_FIELD), earliest, latest):
+					funcs, self._events(all_time=True), builder.CARRIER_FIELD), *ALL_TIME):
 				st = row.get(builder.CARRIER_FIELD)
 				if st:
 					by_sourcetype.setdefault(st, set()).update(
@@ -461,7 +461,7 @@ class TenxReplayCommand(GeneratingCommand):
 		ranked = lambda counts: [k for k, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 		return {'day': builder.day_of(now), 'by_index_time': bool(self.by_index_time), 'all_time': (earliest, latest) == ALL_TIME,
 				'groups': sorted(groups), 'sourcetypes': ranked(by_st), 'indexes': ranked(by_ix),
-				'lexicon': sorted(self._lexicon_fields(earliest, latest, by_ix)), 'senders': sorted(names),
+				'lexicon': sorted(self._lexicon_fields(*ALL_TIME, indexes=by_ix)), 'senders': sorted(names),
 				'templates': sorted(new), 'config': self._config_digest()}
 
 	def _config_digest(self):
@@ -482,7 +482,7 @@ class TenxReplayCommand(GeneratingCommand):
 				content.pop(OUTCOME_KEY, None)
 			conf.append([e.get('name'), content])
 		macros = listed_entries(self._rest(self._ns('configs/conf-macros?count=0')),
-								lambda n: n.startswith(MACRO) or n in (TX_EXTRACT, builder.TXF_ONE))
+								lambda n: n.startswith(MACRO) or n == TX_EXTRACT)
 		return digest([state, sorted(conf, key=lambda x: x[0] or ''), macros])
 
 	def _record_state(self, state, outcome):
@@ -564,8 +564,7 @@ class TenxReplayCommand(GeneratingCommand):
 
 	def _write_units(self, units, keep=(), retired=None, now=None, settings=None):
 		"""
-		Writes each covered sourcetype's unit (`tenx-replay-u<hash>`) and the alias `txf(<name>)`
-		calls (`tenx-replay-st-<name>`), and turns the unit of a sourcetype no longer covered into
+		Writes each covered sourcetype's unit (`tenx-replay-u<hash>`), and turns the unit of a sourcetype no longer covered into
 		the no-op unit, so a saved search or compiled alert that names it keeps running (as `tx`)
 		until it is recompiled. A new macro is shared with every app, readable by every role, as
 		default.meta shares the shipped ones. Only definitions that change are written.
@@ -573,20 +572,17 @@ class TenxReplayCommand(GeneratingCommand):
 		existing, shared = {}, {}
 		for entry in self._rest(self._ns('configs/conf-macros?count=0&search=%s' % urllib.parse.quote(
 				builder.UNIT_PREFIX[:len('tenx-replay-')]))).get('entry', []):
-			if entry['name'].startswith((builder.UNIT_PREFIX, builder.ALIAS_PREFIX)):
+			if entry['name'].startswith(builder.UNIT_PREFIX):
 				existing[entry['name']] = entry.get('content', {}).get('definition')
 				shared[entry['name']] = shared_with_everyone(entry.get('acl'))
 		want = {}
 		for st, unit in sorted(units.items()):
 			want[builder.unit_macro(st)] = unit.spl()
-			alias = builder.alias_macro(st)
-			if alias:
-				want[alias] = '`%s`' % builder.unit_macro(st)
 		no_op = builder.no_op_unit().spl()
 		no_op_names = set()
 		for name in existing:
 			# `keep`: the units of sourcetypes still covered whose new unit did not run; the
-			# previous text stays (txf(<sourcetype>) keeps working as before).
+			# previous text stays.
 			if name.startswith(builder.UNIT_PREFIX) and name not in want and name not in keep:
 				no_op_names.add(name)
 		settings = settings or builder.DEFAULT_SETTINGS
@@ -597,25 +593,13 @@ class TenxReplayCommand(GeneratingCommand):
 		for name in self.retired:
 			want[name] = no_op
 		changed = []
-		# A unit no-op past replay_unit_grace_days, or past the cap on no-op units, is deleted
-		# with every alias naming it, so local/macros.conf does not grow with every
-		# tenx_sourcetype value ever seen.
+		# A unit no-op past replay_unit_grace_days, or past the cap on no-op units, is deleted, so
+		# local/macros.conf does not grow with every tenx_sourcetype value ever seen.
 		for name in delete:
-			for alias in sorted(n for n, d in existing.items() if n.startswith(builder.ALIAS_PREFIX) and d == '`%s`' % name):
-				self._rest(self._macro_path(alias), method='DELETE')
-				changed.append('-' + alias)
-				del existing[alias]
 			self._rest(self._macro_path(name), method='DELETE')
 			changed.append('-' + name)
 			del existing[name]
-		# An alias whose name is not a valid macro name (Splunk refuses a colon in a macro name,
-		# for example) can never be called: remove it.
-		for name in sorted(existing):
-			if name.startswith(builder.ALIAS_PREFIX) and not builder.ALIAS_NAME.match(name[len(builder.ALIAS_PREFIX):]):
-				self._rest(self._macro_path(name), method='DELETE')
-				changed.append('-' + name)
-		# Units before aliases, so an alias never names a unit that is not written yet.
-		for name, definition in sorted(want.items(), key=lambda kv: (not kv[0].startswith(builder.UNIT_PREFIX), kv[0])):
+		for name, definition in sorted(want.items()):
 			if name not in existing:
 				try:
 					self._rest(self._ns('configs/conf-macros'), {'name': name, 'definition': definition})
@@ -631,36 +615,12 @@ class TenxReplayCommand(GeneratingCommand):
 				self._rest(self._macro_path(name), {'definition': definition})
 				changed.append(name)
 			# Checked on every rebuild, not only after a create: an ACL write that failed once (the
-			# rebuild stops there) left the macro shared with this app only, and the rewrite and
-			# txf(<sourcetype>) in any other app would fail with "macro cannot be found".
+			# rebuild stops there) left the macro shared with this app only, and the rewrite in any
+			# other app would fail with "macro cannot be found".
 			if not shared.get(name):
 				self._share(name)
 				changed.append('acl:' + name)
-		units_now = set(n for n in existing if n.startswith(builder.UNIT_PREFIX)) | set(
-			n for n in want if n.startswith(builder.UNIT_PREFIX))
-		return changed + self._write_txf_one(units_now)
-
-	def _unit_names(self):
-		return set(e['name'] for e in self._rest(self._ns('configs/conf-macros?count=0&search=%s' % urllib.parse.quote(
-			builder.UNIT_PREFIX))).get('entry', []) if e['name'].startswith(builder.UNIT_PREFIX))
-
-	def _write_txf_one(self, unit_names=None):
-		"""
-		Writes the validation of [txf(1)] with the units written, so that `txf(<sourcetype>)` for a
-		sourcetype without one stops while Splunk parses the search, with builder.TXF_ONE_ERROR,
-		instead of failing with Splunk's "macro cannot be found" (builder.txf_one_validation).
-		Written only when it changes; a definition other than the unit's (one an earlier build wrote)
-		is set back to it.
-		"""
-		want = {'validation': builder.txf_one_validation(self._unit_names() if unit_names is None else unit_names),
-				'definition': builder.TXF_ONE_UNIT}
-		path = self._macro_path(builder.TXF_ONE)
-		have = self._rest(path).get('entry', [{}])[0].get('content', {})
-		write = dict((k, v) for k, v in want.items() if have.get(k) != v)
-		if not write:
-			return []
-		self._rest(path, write)
-		return [builder.TXF_ONE]
+		return changed
 
 	def _write_nocarrier(self, have, want):
 		"""Writes the negative record [tenx:nocarrier] indexes = `want` (deleted when empty)."""
@@ -738,7 +698,7 @@ class TenxReplayCommand(GeneratingCommand):
 	def _write_plan(self, have, selection):
 		"""
 		The [tenx:plan] stanza: the generation and rule table of the macro just written (builder.Selection),
-		which tenxprefilter reads to choose the rules a `txf` search needs; removed when the macro has none.
+		which tenxprefilter reads to choose the rules a `tx` search needs; removed when the macro has none.
 		A table of another generation than the macro's is never used (the macro then runs whole).
 		"""
 		path = self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.PLAN_STANZA, safe='')))
@@ -926,8 +886,6 @@ class TenxReplayCommand(GeneratingCommand):
 				new = builder.uncovered(seen, covered) + builder.uncovered_values(rows, covered)
 				if self.apply:
 					self._check_indexes(rows)
-					# After an upgrade, before any rebuild writes it: txf(<sourcetype>) passes for the units written.
-					self._write_txf_one()
 					self._recompile_alerts()
 			except Exception as e:
 				self.logger.exception("tenxreplay: the coverage check failed")
@@ -969,7 +927,7 @@ class TenxReplayCommand(GeneratingCommand):
 									"their replay is removed", builder._listed(expired), settings['replay_expire_days'])
 			rows = self._present(earliest, latest)
 			# A sourcetype the replay does not cover yet has its sources, hosts and indexes read over
-			# all time, so its unit (txf(<sourcetype>), the search rewrite) has the source:: and
+			# all time, so its unit (the search rewrite) has the source:: and
 			# host:: rules of its older events too; afterwards each rebuild adds what it sees.
 			first = sorted(set(r[0] for r in rows if builder.usable_sourcetype(r[0])) - set(covered))
 			if first and (self.index_range is not None or (earliest, latest) != ALL_TIME):
@@ -992,7 +950,7 @@ class TenxReplayCommand(GeneratingCommand):
 			named = builder.rule_field_names(stanzas, [p[0] for p in present if builder.usable_sourcetype(p[0])],
 											 transforms, lookups)
 			keep_all, keep, keep_by_st = self._indexed_fields(
-				earliest, latest, named, groups=[(r[0], r[4]) for r in rows if r[3]], indexes=compact_ix,
+				earliest, latest, named, groups=[(r[0], r[4]) for r in rows if r[3]], indexes=set(compact_ix) | carrier_ix,
 				sampled=sampled, began=began, now=now)
 			not_raw = self._indexed_value_false()
 			renamed = self._renamed(earliest, latest)
@@ -1002,9 +960,9 @@ class TenxReplayCommand(GeneratingCommand):
 			return
 		last_seen = builder.last_seen_of(present, covered, now)
 		replay = builder.build_capped(stanzas, present, lookups, keep, settings, last_seen, transforms=transforms,
-									  keep_by_sourcetype=keep_by_st, select=True)
+									  keep_by_sourcetype=keep_by_st, select=True, recorded=cov)
 		# Every covered sourcetype gets a unit, including those the macro's size limits leave out of it:
-		# their units are what txf(<sourcetype>) and the search rewrite replay them with.
+		# their units are what the search rewrite replays them with.
 		unit_sts = builder.unit_sourcetypes(present, last_seen, settings)
 		units, failed, rejected = {}, set(), {}
 		if unit_sts:
@@ -1014,14 +972,14 @@ class TenxReplayCommand(GeneratingCommand):
 				bad_lookups = self._lookup_problems()
 				replay = builder.build_capped(stanzas, present, lookups, keep, settings, last_seen,
 											  bad_lookups=bad_lookups, transforms=transforms, keep_by_sourcetype=keep_by_st,
-											  select=True)
+											  select=True, recorded=cov)
 				units = builder.build_units(stanzas, cov, unit_sts, lookups, keep, settings,
 											bad_lookups=bad_lookups, transforms=transforms, keep_by_sourcetype=keep_by_st)
 				rejected = builder.failing_rules(builder.all_rules(replay, units), self._dry_run)
 				if rejected:
 					replay = builder.build_capped(stanzas, present, lookups, keep, settings, last_seen,
 												  rejected=rejected, bad_lookups=bad_lookups, transforms=transforms,
-												  keep_by_sourcetype=keep_by_st, select=True)
+												  keep_by_sourcetype=keep_by_st, select=True, recorded=cov)
 					units = builder.build_units(stanzas, cov, unit_sts, lookups, keep, settings,
 												rejected=rejected, bad_lookups=bad_lookups, transforms=transforms,
 												keep_by_sourcetype=keep_by_st)
@@ -1095,7 +1053,6 @@ class TenxReplayCommand(GeneratingCommand):
 				'macro_chars': len(replay.spl()),
 				'unit': builder.unit_macro(st),
 				'unit_chars': len(units[st].spl()) if st in units else 0,
-				'txf': 'txf(%s)' % st,
 				'indexes': builder.listed_value(cov.get(st, {}).get('indexes', set())),
 				'written': 'yes' if written else ('no change' if self.apply else 'dry run'),
 				'recompile_dispatched': 'yes' if self.dispatched else 'no',

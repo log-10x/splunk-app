@@ -1,7 +1,7 @@
 """
 Compact events indexed without words (SEGMENTATION = none on the compact sourcetype, its source or host).
 
-The prefilter of `tx` and `txf` turns words into index terms of the compact text (TERM(<piece>) OR
+The prefilter of `tx` turns words into index terms of the compact text (TERM(<piece>) OR
 TERM(<template hash>)). Indexed without words, a compact event holds none of them, and `tx "<ip>"` returned
 0 events where the raw search returned 38,204 (Splunk Enterprise 10.4.3, BOTS v1 FortiGate, 100,000 events).
 Every compact event starts with ~ and its template hash, which segmentation indexes as a term starting with
@@ -88,7 +88,7 @@ def rest(path, data=None, answer_=True, method=None):
 cmd._rest = rest
 cmd._store_check = lambda: True
 cmd._record_checks = lambda macro: None
-cmd._original_sourcetype_rows = lambda tree: ([], '`tx`')
+cmd._original_sourcetype_rows = lambda: ([], '`tx`')
 cmd._dictionary = lambda pieces, formats: (dict((x, (1, ['TERM(~h_%s)' % x])) for x in pieces), None)
 cmd.write_warning = warnings.append
 rows = list(cmd.generate())

@@ -1,11 +1,10 @@
 """
 The dashboard hook (the tenx-search endpoint dashboard.js routes every panel's search through):
-a search that calls `tx` or `txf` is created as typed, so the macro's prefilter reads its own words
-and its stops run as they do from the search bar; and when splunkd refuses a job (txf(<sourcetype>)
-without a field replay unit fails the macro's validation), the panel gets splunkd's message, not
-HTTP 500 "Missing sid in job creation result". Splunk Enterprise 10.4.3, before: `index=x
-sourcetype=<original> \\`tx\\`` through the hook ran rewritten and returned 0 events with no message;
-`txf(fr:none)` gave HTTP 500 "argument of type 'NoneType' is not iterable".
+a search that calls `tx` is created as typed, so the macro's prefilter reads its own words and its
+stops run as they do from the search bar; and when splunkd refuses a job, the panel gets splunkd's
+message, not HTTP 500 "Missing sid in job creation result". Splunk Enterprise 10.4.3, before:
+`index=x sourcetype=<original> \\`tx\\`` through the hook ran rewritten and returned 0 events with no
+message.
 """
 import json
 import os
@@ -34,13 +33,13 @@ sys.path.insert(0, os.path.join(root, 'tenx-for-splunk', 'bin'))
 sys.path.insert(0, os.path.join(root, 'tests'))
 import tenx_util, tenx_search_handler
 from test_tenx_alert_compiler import make_config
-TEXT = "Error in 'SearchParser': Encountered the following error while validating macro 'txf(fr:none)': no unit."
+TEXT = "Error in 'SearchParser': Missing a search command before '|'."
 posted = []
 class Conn(object):
 	def __init__(self, **kw): self.user = kw.get('user')
 	def post(self, url, data=None, **kw):
 		posted.append((url, dict(data) if isinstance(data, dict) else data))
-		if url.endswith('/search/jobs/') and 'txf(fr:none)' in data['search']:
+		if url.endswith('/search/jobs/') and '| |' in data['search']:
 			raise urllib.error.HTTPError(url, 400, 'Bad Request', {}, io.BytesIO(json.dumps(
 				{'messages': [{'type': 'ERROR', 'text': TEXT}]}).encode()))
 		if url.endswith('/search/jobs/'):
@@ -56,8 +55,8 @@ def call(search):
 	out = tenx_search_handler.TenxSearchHandler(None, None).handle(json.dumps(req))
 	return {'out': out, 'posted': [(u.rsplit('/', 3)[-3] + '/' + u.rsplit('/', 3)[-2], d.get('search') if isinstance(d, dict) else None) for u, d in posted]}
 print(json.dumps({'tx': call('search index=x sourcetype=fr:old `tx` | stats count'),
-				  'txf': call('search index=x `txf` error'),
-				  'nounit': call('search index=x `txf(fr:none)` | stats count')}))
+				  'words': call('search index=x `tx` error'),
+				  'refused': call('search index=x `tx` error | | stats count')}))
 '''
 
 
@@ -69,7 +68,6 @@ def test_tx_searches_run_as_typed_and_refusals_carry_splunkds_message():
 	# no parse, no rewrite: the one job, with the search as typed
 	assert out['tx']['out'] == {'payload': {'sid': 'sid-1'}, 'status': 200}
 	assert out['tx']['posted'] == [['search/jobs', 'search index=x sourcetype=fr:old `tx` | stats count']]
-	assert out['txf']['posted'] == [['search/jobs', 'search index=x `txf` error']]
-	assert out['nounit']['out'] == {'payload': {'messages': [{'type': 'FATAL', 'text': (
-		"Error in 'SearchParser': Encountered the following error while validating macro 'txf(fr:none)': no unit.")}]},
-		'status': 400}
+	assert out['words']['posted'] == [['search/jobs', 'search index=x `tx` error']]
+	assert out['refused']['out'] == {'payload': {'messages': [{'type': 'FATAL', 'text': (
+		"Error in 'SearchParser': Missing a search command before '|'.")}]}, 'status': 400}

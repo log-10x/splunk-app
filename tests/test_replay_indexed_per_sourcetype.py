@@ -11,6 +11,7 @@ measured on Splunk Enterprise 10.4.3 for an extraction with MV_ADD.
 import configparser
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,10 +32,10 @@ def macros_conf():
 	return conf
 
 
-def txf_steps(replay_call):
-	"""The shipped `txf` definition between its prefilter and its final search, with `replay_call` in
-	place of `tenx-replay` (a unit and the tags macro, for txf(<sourcetype>))."""
-	text = macros_conf().get('txf', 'definition')
+def tx_steps(replay_call):
+	"""The shipped `tx` definition between its prefilter and its final search, with `replay_call` in
+	place of `tenx-replay`."""
+	text = macros_conf().get('tx', 'definition')
 	text = text[text.index('eval tenx_compact_raw=_raw'):text.rindex(' | search *')]
 	return text.replace('`tenx-replay`', replay_call)
 
@@ -75,7 +76,8 @@ PRESENT = [('win', 'XmlWinEventLog:Security', 'dc01'), ('fgt', 'fgt.log', 'fw1')
 def model(full, units=None):
 	conf = macros_conf()
 	macros = dict((n, conf.get(n, 'definition')) for n in ('tenx-whole-hide', 'tenx-whole-restore'))
-	macros.update({'tenx-inflate': 'inflatemodel', 'tenx-replay': full, 'tenx-replay-tags': ' | '.join(b.TAGS_STEPS)})
+	macros.update({'tenx-inflate': 'inflatemodel', 'tenx-replay': full, 'tenx-replay-tags': ' | '.join(b.TAGS_STEPS),
+				   'tenx-extract': 'extract'})
 	macros.update(units or {})
 	return Model(commands={'extract': extract, 'typer': typer, 'tags': lambda e, _: None,
 						   'inflatemodel': lambda e, _: e.__setitem__('_raw', e['__exp']) if '__exp' in e else None},
@@ -100,7 +102,7 @@ def run(keep=(), by_st=None, evs=None, replay='`tenx-replay`'):
 	units = dict((b.unit_macro(st), b.build_unit(STANZAS, st, {'sources': {src}, 'hosts': {host}, 'indexes': set()},
 												 LOOKUP_FIELDS, keep, keep_by_sourcetype=by_st).spl())
 				 for st, src, host in PRESENT)
-	return [visible(e) for e in model(full, units).run(txf_steps(replay), evs)]
+	return [visible(e) for e in model(full, units).run(tx_steps(replay), evs)]
 
 
 def unit_call(st):
@@ -132,6 +134,23 @@ class TestIndexedFieldsPerSourcetype:
 		# a field kept for every sourcetype present is not cleared at all
 		every = b.build(STANZAS, PRESENT, LOOKUP_FIELDS, (), keep_by_sourcetype={'fgt': ['app'], 'win': ['app'], 'ct': ['app']})
 		assert "app=if(isnotnull(tenx_rst)" not in every.spl()
+
+	def test_a_field_is_held_on_the_events_of_the_sourcetypes_that_carry_it(self):
+		spl = b.build(STANZAS, PRESENT, LOOKUP_FIELDS, (), keep_by_sourcetype={'fgt': ['app', 'devid'], 'win': ['k'], 'ct': []}).spl()
+		holds = re.findall(r'foreach (tenx_go[1-9]\d*z)\* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" \[eval (tenx_ih_[^\]]*)\]', spl)
+		held = dict((flag, sorted(re.findall(r'tenx_ih_(\w+)=', body))) for flag, body in holds)
+		flag = lambda st: re.search(r'(tenx_go\d+z)=if\(tenx_rst=="%s",1,null\(\)\)' % st, spl).group(1)
+		assert held == {flag('fgt'): ['app', 'devid'], flag('win'): ['k']}
+		# and comes back once
+		out = run(by_st={'fgt': ['app'], 'win': [], 'ct': []}, evs=[fgt_compact()])
+		assert out[0]['app'] == 'HTTP'
+
+	def test_a_field_two_sourcetypes_carry_keeps_each_events_value(self):
+		# the second sourcetype's step runs on every event of the chunk; the first one's copy is kept
+		w, f = win_compact(), fgt_compact()
+		w['seq'], f['seq'] = 'w1', 'f1'
+		out = run(by_st={'fgt': ['app', 'seq'], 'win': ['seq'], 'ct': []}, evs=[f, w])
+		assert (out[0]['seq'], out[1]['seq']) == ('f1', 'w1')
 
 	def test_a_sourcetype_that_was_not_counted_keeps_what_any_keeps(self):
 		# win has no entry: no compact event of it in the time range that was counted
@@ -222,6 +241,26 @@ def test_the_command_counts_indexed_fields_per_original_sourcetype():
 	assert out['searches'][3] == '| tstats %s where `tenx-events`' % funcs
 	assert out['searches'][4] == '| tstats %s where `tenx-events` by tenx_sourcetype' % funcs
 
+
+
+# The hourly rebuild reads by index time, the last 7 days. A covered sourcetype is kept after that, so its
+# indexed fields are counted over every compact event: counted over the 7 days alone, a sourcetype whose
+# compact events are older loses them, and `extract` gives each of those fields a second value.
+INDEX_RANGE = CHILD.replace("got = cmd._indexed_fields('-7d', 'now')",
+	"cmd.index_range = ('-7d', None)\nseen = []\ninner = cmd._rest\n"
+	"cmd._rest = lambda path, data=None, method=None: (seen.append((data or {}).get('earliest_time')), inner(path, data, method))[1]\n"
+	"got = cmd._indexed_fields('0', None)\nsearches = [(s, e) for s, e in zip(searches, [e for e in seen if e is not None])]")
+
+
+def test_indexed_fields_are_counted_over_every_compact_event():
+	with tempfile.TemporaryDirectory() as home:
+		proc = subprocess.run([sys.executable, '-c', INDEX_RANGE, ROOT, home], capture_output=True, text=True, timeout=60)
+	assert proc.returncode == 0, proc.stderr
+	out = json.loads(proc.stdout.strip().splitlines()[-1])
+	counts = [(s, e) for s, e in out['searches'] if s.startswith('| tstats dc(')]
+	assert len(counts) == 2 and all(e == '0' and '_index_earliest' not in s for s, e in counts), counts
+	# the sample of recent events stays in the range
+	assert any('_index_earliest=-7d' in s for s, _ in out['searches'] if 'fieldsummary' in s)
 
 # The names of every original sourcetype in every index, whichever sends most: the newest compact events are all
 # of one source, the others' templates are older, and some of their names are only in the index's lexicon.

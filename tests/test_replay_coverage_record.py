@@ -65,14 +65,13 @@ for rnd in range(8):
 												  tenxreplay.builder.RETIRED_STANZA, tenxreplay.builder.PLAN_STANZA,
 												  tenxreplay.builder.SAMPLED_STANZA)]
 	counts.append((len(units), len(stanzas)))
-# the grace period: every retired unit dated long ago is deleted at the next rebuild, with its alias
+# the grace period: every retired unit dated long ago is deleted at the next rebuild
 retired = sorted(fake.conf[tenxreplay.builder.RETIRED_STANZA])
 for name in retired:
 	fake.conf[tenxreplay.builder.RETIRED_STANZA][name] = '86400'
 run(fake)
 units = [n for n in fake.macros if n.startswith(tenxreplay.builder.UNIT_PREFIX)]
-aliases = [n for n in fake.macros if n.startswith(tenxreplay.builder.ALIAS_PREFIX)]
-print(json.dumps([counts, retired, units, aliases, sorted(fake.conf.get(tenxreplay.builder.RETIRED_STANZA, {}))]))
+print(json.dumps([counts, retired, units, sorted(fake.conf.get(tenxreplay.builder.RETIRED_STANZA, {}))]))
 '''
 
 
@@ -83,11 +82,11 @@ def test_unit_macros_stay_bounded_when_sourcetype_values_rotate():
 	with tempfile.TemporaryDirectory() as home:
 		proc = subprocess.run([sys.executable, '-c', child, ROOT, home], capture_output=True, text=True, timeout=120)
 	assert proc.returncode == 0, proc.stderr[-3000:]
-	counts, retired, units_after, aliases_after, retired_after = json.loads(proc.stdout.strip().splitlines()[-1])
+	counts, retired, units_after, retired_after = json.loads(proc.stdout.strip().splitlines()[-1])
 	units, stanzas = counts[-1]
-	# past replay_unit_grace_days the no-op units and their aliases are deleted
+	# past replay_unit_grace_days the no-op units are deleted
 	assert len(retired) == 2 and not set(retired) & set(units_after), (retired, units_after)
-	assert len(units_after) == 2 and len(aliases_after) == 2 and retired_after == []
+	assert len(units_after) == 2 and retired_after == []
 	# tenx_replay.conf is held to replay_max_sourcetypes ...
 	assert stanzas <= 2, counts
 	# ... and so are the macros (a no-op unit kept for a grace period is fine; one per value

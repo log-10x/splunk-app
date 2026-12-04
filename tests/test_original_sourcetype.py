@@ -3,7 +3,7 @@ Compact events indexed under their original sourcetype (transforms.conf [tenx-or
 
 The parsing tier renames a compact event to the first value of tenx_sourcetype once the rules of
 tenx_encoded have parsed it. The app then finds it by that indexed field, reads its template hash from
-_raw, and holds its indexed fields aside around the extraction of `tx` and `txf`, so that a field both
+_raw, and holds its indexed fields aside around the extractions of `tx`, so that a field both
 attached and in the text is not counted twice. Splunk is modelled as in the other tests
 (tests/support/spl_model.py); the stand-in for `extract` adds each value it finds to a field that
 exists already, as Splunk did for the field-reader route's attached fields (Splunk Enterprise 10.4.3).
@@ -22,7 +22,7 @@ import pytest
 import tenx_replay_builder as b
 from support.spl_model import Model, visible
 from tenx_kv_intf import TenxKVInterface
-from test_replay_indexed_per_sourcetype import STANZAS, LOOKUP_FIELDS, model as replay_model, txf_steps
+from test_replay_indexed_per_sourcetype import STANZAS, LOOKUP_FIELDS, model as replay_model, tx_steps as replay_steps
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 APP = os.path.join(ROOT, 'tenx-for-splunk')
@@ -91,8 +91,7 @@ class TestTheMarker:
 		assert selects(macro('tenx-events'), event) is found
 
 	def test_every_search_of_compact_events_reads_it(self):
-		for name in ('tx', 'txf', 'txf(1)'):
-			assert '((`tenx-events`) OR (`tenx-raw-events`))' in macro(name), name
+		assert '((`tenx-events`) OR (`tenx-raw-events`))' in macro('tx')
 
 
 def hash_step(name):
@@ -185,7 +184,8 @@ def inflate(event, _):
 
 def run_tx(events, extract_definition):
 	m = Model(commands={'extract': adding_extract, 'inflatemodel': inflate},
-			  macros=dict({'tenx-inflate': 'inflatemodel', 'tenx-extract': extract_definition}, **guard_macros()))
+			  macros=dict({'tenx-inflate': 'inflatemodel', 'tenx-extract': extract_definition,
+						   'tenx-replay': macro('tenx-replay')}, **guard_macros()))
 	return [visible(e) for e in m.run(tx_steps(), events)]
 
 
@@ -246,21 +246,21 @@ class TestTxCountsAnAttachedFieldOnce:
 		assert b.tx_extract(['host', 'tenx_time']) == 'extract'
 
 
-def txf_event(**more):
+def replayed_event(**more):
 	e = renamed(**more)
 	e['__by_st'] = {'fortigate_traffic': e.pop('__text')}
 	return e
 
 
-def run_txf(events, by_st):
+def run_replayed(events, by_st):
 	present = [('fortigate_traffic', 'fgt', 'fw1')]
 	full = b.build(STANZAS, present, LOOKUP_FIELDS, (), keep_by_sourcetype=by_st).spl()
-	return [visible(e) for e in replay_model(full).run(txf_steps('`tenx-replay`'), events)]
+	return [visible(e) for e in replay_model(full).run(replay_steps('`tenx-replay`'), events)]
 
 
-class TestTxfCountsAnAttachedFieldOnce:
+class TestReplayedCountsAnAttachedFieldOnce:
 	def test_the_replay_holds_the_indexed_fields_around_its_extraction(self):
-		out = run_txf([txf_event()], {'fortigate_traffic': ['srcip', 'action', 'k8s_ns']})
+		out = run_replayed([replayed_event()], {'fortigate_traffic': ['srcip', 'action', 'k8s_ns']})
 		assert (out[0]['srcip'], out[0]['action'], out[0]['k8s_ns']) == ('10.1.2.3', 'deny', 'edge')
 		assert out[0]['sourcetype'] == 'fortigate_traffic'
 		assert not [k for k in out[0] if k.startswith(b.HELD)]
@@ -268,10 +268,10 @@ class TestTxfCountsAnAttachedFieldOnce:
 	def test_without_the_hold_the_value_is_there_twice(self):
 		full = b.build(STANZAS, [('fortigate_traffic', 'fgt', 'fw1')], LOOKUP_FIELDS, (),
 					   keep_by_sourcetype={'fortigate_traffic': ['srcip', 'action', 'k8s_ns']}).spl()
-		hold = b.held_steps(['action', 'k8s_ns', 'srcip'], 'isnotnull(%s)' % b.RST)
-		assert hold[0] and b.block(b.ANY, hold[0]) in full and b.block(b.ANY, hold[1]) in full
-		unheld = full.replace(' | ' + b.block(b.ANY, hold[0]), '').replace(' | ' + b.block(b.ANY, hold[1]), '')
-		out = [visible(e) for e in replay_model(unheld).run(txf_steps('`tenx-replay`'), [txf_event()])]
+		hold = b.attached_steps({'tenx_go1z': ['action', 'k8s_ns', 'srcip']})
+		assert hold[0] and ' | '.join(hold[0]) in full and b.block(b.ANY, hold[1]) in full
+		unheld = full.replace(' | ' + ' | '.join(hold[0]), '').replace(' | ' + b.block(b.ANY, hold[1]), '')
+		out = [visible(e) for e in replay_model(unheld).run(replay_steps('`tenx-replay`'), [replayed_event()])]
 		assert out[0]['srcip'] == ['10.1.2.3', '10.1.2.3']
 
 	def test_the_shipped_replay_holds_nothing(self):
@@ -411,9 +411,9 @@ class TestAValueExtractFindsTwiceIsCountedOnce:
 				e['EventCode'] = held
 			assert run_tx([e], b.tx_extract(ATTACHED + ['EventCode']))[0]['EventCode'] == found, (held, found)
 
-	def test_through_txf(self):
-		e = txf_event(EventCode='1', __text={'srcip': '10.1.2.3', 'action': 'deny', 'EventCode': ['1', '1']})
-		out = run_txf([e], {'fortigate_traffic': ['srcip', 'action', 'k8s_ns', 'EventCode']})
+	def test_through_the_replay(self):
+		e = replayed_event(EventCode='1', __text={'srcip': '10.1.2.3', 'action': 'deny', 'EventCode': ['1', '1']})
+		out = run_replayed([e], {'fortigate_traffic': ['srcip', 'action', 'k8s_ns', 'EventCode']})
 		assert (out[0]['EventCode'], out[0]['srcip']) == ('1', '10.1.2.3')
 		assert not [k for k in out[0] if k.startswith(b.HELD)]
 
@@ -428,9 +428,9 @@ class TestAValueExtractJoinsIsAPlainValue:
 		assert out[0]['EventCode'] == '1'
 		assert not [k for k in out[0] if k.startswith(b.HELD)]
 
-	def test_through_txf(self):
-		e = txf_event(EventCode='1', __text={'srcip': '10.1.2.3', 'action': 'deny', 'EventCode': '1\n1'})
-		out = run_txf([e], {'fortigate_traffic': ['srcip', 'action', 'k8s_ns', 'EventCode']})
+	def test_through_the_replay(self):
+		e = replayed_event(EventCode='1', __text={'srcip': '10.1.2.3', 'action': 'deny', 'EventCode': '1\n1'})
+		out = run_replayed([e], {'fortigate_traffic': ['srcip', 'action', 'k8s_ns', 'EventCode']})
 		assert out[0]['EventCode'] == '1'
 
 	def test_a_value_of_several_lines_is_the_texts(self):
@@ -441,7 +441,7 @@ class TestAValueExtractJoinsIsAPlainValue:
 
 # ---------------------------------------------------------------------------
 # Splunk ran the original sourcetype's aliases, calculated fields and lookups when it read the compact event,
-# from its attached fields. Through `txf` each rule sees what it sees on the raw event: an alias or a calculated
+# from its attached fields. Through `tx` each rule sees what it sees on the raw event: an alias or a calculated
 # field never reads what a lookup wrote.
 # ---------------------------------------------------------------------------
 
@@ -466,7 +466,7 @@ def run_read(events, mode='OUTPUTNEW'):
 	full = b.build(read_stanzas(mode), present, READ_LOOKUP_FIELDS, (), keep_by_sourcetype=by_st).spl()
 	m = replay_model(full)
 	m.lookups = READ_TABLES
-	return [visible(e) for e in m.run(txf_steps('`tenx-replay`'), events)]
+	return [visible(e) for e in m.run(replay_steps('`tenx-replay`'), events)]
 
 
 def read_event(st, exp, attached, read, text):
@@ -483,7 +483,7 @@ def win_read():
 					  {'TaskCategory': 'Logon'}, {'Task': '12544'})
 
 
-class TestTxfRulesSeeWhatTheRawEventGives:
+class TestReplayedRulesSeeWhatTheRawEventGives:
 	def test_an_alias_of_a_field_only_a_lookup_sets_is_empty(self):
 		for mode in ('OUTPUTNEW', 'OUTPUT'):
 			out = run_read([win_read()], mode)
@@ -513,26 +513,26 @@ def appending_typer(event, _):
 	event['eventtype'] = found if have is None else (have if isinstance(have, list) else [have]) + [found]
 
 
-def run_txf_typed(events, by_st, typer):
+def run_replayed_typed(events, by_st, typer):
 	present = [('fortigate_traffic', 'fgt', 'fw1')]
 	full = b.build(STANZAS, present, LOOKUP_FIELDS, (), keep_by_sourcetype=by_st).spl()
 	m = replay_model(full)
 	m.commands['typer'] = typer
-	return [visible(e) for e in m.run(txf_steps('`tenx-replay`'), events)]
+	return [visible(e) for e in m.run(replay_steps('`tenx-replay`'), events)]
 
 
-class TestTxfEventTypesAreTheTypersAlone:
+class TestReplayedEventTypesAreTheTypersAlone:
 	BY_ST = {'fortigate_traffic': ['srcip', 'action', 'eventtype']}
 
 	def utm(self):
 		# the vendor's eventtype key in the text, and the event types Splunk gave the compact event
-		e = txf_event(eventtype='et_compact')
+		e = replayed_event(eventtype='et_compact')
 		e['__by_st']['fortigate_traffic']['eventtype'] = 'signature'
 		return e
 
 	def test_a_text_key_named_eventtype_is_not_an_event_type(self):
 		for typer in (appending_typer, None):
-			out = run_txf_typed([self.utm()], self.BY_ST, typer or replay_model('').commands['typer'])
+			out = run_replayed_typed([self.utm()], self.BY_ST, typer or replay_model('').commands['typer'])
 			assert out[0]['eventtype'] == 'et_fortigate_traffic', typer
 
 	def test_eventtype_and_tag_are_never_kept_as_indexed_fields(self):

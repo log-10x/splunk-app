@@ -1,9 +1,9 @@
 """
-`txf` replays only the rules that feed the fields the rest of the search reads (tenx_replay_plan.py,
+`tx` replays only the rules that feed the fields the rest of the search reads (tenx_replay_plan.py,
 tenx_replay_builder.Selection, macros.conf [tenx-replay-plan]).
 
 On Splunk Enterprise 10.4.3 with the FortiGate add-on (BOTS v1, 100,000 events), field replay was 72-75%
-of a `txf` search's indexer CPU, and Splunk's optimizer did not drop replay steps the search never read.
+of a `tx` search's indexer CPU, and Splunk's optimizer did not drop replay steps the search never read.
 These tests hold the parts that decide correctness:
 
 1. which fields a search reads, and every case where that cannot be told, so the whole replay runs;
@@ -41,91 +41,90 @@ def needed(search):
 
 class TestWhatASearchReads:
 	@pytest.mark.parametrize('search, fields', [
-		('index=fw `txf` dstip=10.1.2.3 | stats count', {'dstip'}),
-		('search index=fw `txf` | stats count by action', {'action'}),
-		('index=fw `txf` dest_ip=10.1.2.3 | stats count', {'dest_ip'}),
-		('index=fw `txf` | stats count', set()),
-		('index=fw `txf` NOT user=bob "failed" | stats dc(src) as n by dest', {'user', 'src', 'dest'}),
-		('index=fw `txf` app IN (a, b) | timechart span=1h count by action', {'app', 'action'}),
-		('index=fw `txf` | chart count over src by dest', {'src', 'dest'}),
-		('index=fw `txf` | top limit=5 action by src', {'action', 'src'}),
-		('index=fw `txf` | stats count(eval(bytes>100)) as big, values(dest_ip) by user', {'bytes', 'dest_ip', 'user'}),
-		('index=fw `txf` | fields - vendor_action | stats count by action', {'action'}),
-		('index=fw `txf` | table a, b', {'a', 'b'}),
-		('index=fw `txf` | fields a b | eval c=a', {'a', 'b'}),
-		('index=fw `txf` | lookup acts ftnt_action OUTPUT action AS a2 | stats count by a2', {'ftnt_action', 'a2'}),
-		('index=fw `txf` | lookup users username AS user OUTPUTNEW dept | stats count by dept', {'user', 'dept'}),
-		('index=fw `txf` | rex field=dest_ip "^(?<o1>\\d+)\\." | stats count by o1', {'dest_ip', 'o1'}),
-		('index=fw `txf` | rex "user=(?<u>\\w+)" | stats count by u', {'_raw', 'u'}),
-		('index=fw `txf` | spath input=payload path=a output=b | stats count by b', {'payload', 'b'}),
-		('index=fw `txf` | rename dest_ip AS d | stats count by d', {'dest_ip', 'd'}),
-		('index=fw `txf` | dedup src sortby -_time | sort - count | head 5 | table src', {'src', '_time', 'count'}),
-		('index=fw `txf` | bin _time span=1h | stats count by _time', {'_time'}),
-		('index=fw `txf` | fillnull value=0 bytes | streamstats sum(bytes) as s | stats max(s)', {'bytes', 's'}),
-		('index=fw `txf` | mvexpand dest | stats count by dest', {'dest'}),
-		('index=fw `txf` TERM(10.1.2.3) CASE(Error) | stats count', set()),
-		('index=fw `txf` | stats count by action | append [search index=z]', None),
+		('index=fw `tx` dstip=10.1.2.3 | stats count', {'dstip'}),
+		('search index=fw `tx` | stats count by action', {'action'}),
+		('index=fw `tx` dest_ip=10.1.2.3 | stats count', {'dest_ip'}),
+		('index=fw `tx` | stats count', set()),
+		('index=fw `tx` NOT user=bob "failed" | stats dc(src) as n by dest', {'user', 'src', 'dest'}),
+		('index=fw `tx` app IN (a, b) | timechart span=1h count by action', {'app', 'action'}),
+		('index=fw `tx` | chart count over src by dest', {'src', 'dest'}),
+		('index=fw `tx` | top limit=5 action by src', {'action', 'src'}),
+		('index=fw `tx` | stats count(eval(bytes>100)) as big, values(dest_ip) by user', {'bytes', 'dest_ip', 'user'}),
+		('index=fw `tx` | fields - vendor_action | stats count by action', {'action'}),
+		('index=fw `tx` | table a, b', {'a', 'b'}),
+		('index=fw `tx` | fields a b | eval c=a', {'a', 'b'}),
+		('index=fw `tx` | lookup acts ftnt_action OUTPUT action AS a2 | stats count by a2', {'ftnt_action', 'a2'}),
+		('index=fw `tx` | lookup users username AS user OUTPUTNEW dept | stats count by dept', {'user', 'dept'}),
+		('index=fw `tx` | rex field=dest_ip "^(?<o1>\\d+)\\." | stats count by o1', {'dest_ip', 'o1'}),
+		('index=fw `tx` | rex "user=(?<u>\\w+)" | stats count by u', {'_raw', 'u'}),
+		('index=fw `tx` | spath input=payload path=a output=b | stats count by b', {'payload', 'b'}),
+		('index=fw `tx` | rename dest_ip AS d | stats count by d', {'dest_ip', 'd'}),
+		('index=fw `tx` | dedup src sortby -_time | sort - count | head 5 | table src', {'src', '_time', 'count'}),
+		('index=fw `tx` | bin _time span=1h | stats count by _time', {'_time'}),
+		('index=fw `tx` | fillnull value=0 bytes | streamstats sum(bytes) as s | stats max(s)', {'bytes', 's'}),
+		('index=fw `tx` | mvexpand dest | stats count by dest', {'dest'}),
+		('index=fw `tx` TERM(10.1.2.3) CASE(Error) | stats count', set()),
+		('index=fw `tx` | stats count by action | append [search index=z]', None),
 		# a macro name inside quotes is text
-		('index=fw `txf` | stats count by action | eval s="`txf`"', {'action'}),
+		('index=fw `tx` | stats count by action | eval s="`tx`"', {'action'}),
 	])
 	def test_the_fields(self, search, fields):
 		assert needed(search) == fields
 
 	def test_eval_and_where_read_every_name_they_hold(self):
 		# function names are taken as fields too: that only replays more
-		got = needed('index=fw `txf` | eval x=coalesce(src_ip, \'dest port\') | where len(user)>2 | stats count by x')
+		got = needed('index=fw `tx` | eval x=coalesce(src_ip, \'dest port\') | where len(user)>2 | stats count by x')
 		assert {'src_ip', 'dest port', 'user', 'x'} <= got <= {'src_ip', 'dest port', 'user', 'x', 'coalesce', 'len'}
 
 	@pytest.mark.parametrize('search', [
 		# the search returns its events: every field of them is part of the result
-		'index=fw `txf` dstip=10.1.2.3',
-		'index=fw `txf` | fields - srcip',
-		'index=fw `txf` | eval x=1 | where x=1',
-		'index=fw `txf` | head 10',
+		'index=fw `tx` dstip=10.1.2.3',
+		'index=fw `tx` | fields - srcip',
+		'index=fw `tx` | eval x=1 | where x=1',
+		'index=fw `tx` | head 10',
 		# wildcards
-		'index=fw `txf` | table *',
-		'index=fw `txf` | fields *',
-		'index=fw `txf` | fields dest*',
-		'index=fw `txf` | stats values(*) as *',
-		'index=fw `txf` dest*=10.1.2.3 | stats count',
-		'index=fw `txf` | stats count by dest*',
-		'index=fw `txf` | fillnull value=0 | stats count by a',
+		'index=fw `tx` | table *',
+		'index=fw `tx` | fields *',
+		'index=fw `tx` | fields dest*',
+		'index=fw `tx` | stats values(*) as *',
+		'index=fw `tx` dest*=10.1.2.3 | stats count',
+		'index=fw `tx` | stats count by dest*',
+		'index=fw `tx` | fillnull value=0 | stats count by a',
 		# event types and tags read every field
-		'index=fw `txf` tag=network | stats count',
-		'index=fw `txf` eventtype=fw_traffic | stats count',
-		'index=fw `txf` | stats count by tag::action',
-		'index=fw `txf` | stats count by eventtype',
+		'index=fw `tx` tag=network | stats count',
+		'index=fw `tx` eventtype=fw_traffic | stats count',
+		'index=fw `tx` | stats count by tag::action',
+		'index=fw `tx` | stats count by eventtype',
 		# commands this module does not read
-		'index=fw `txf` | iplocation src | stats count by Country',
-		'index=fw `txf` | transaction src | stats count',
-		'index=fw `txf` | lookup acts ftnt_action | stats count by action',
-		'index=fw `txf` | where searchmatch("dest_ip=10.1.2.3") | stats count',
-		'index=fw `txf` | eval {name}=value | stats count',
-		'index=fw `txf` | timechart count by action where max in top5',
-		'index=fw `txf` | streamstats reset_after="(x>1)" count | stats max(count)',
-		# subsearches, macros, more than one macro call, anything but plain search terms before txf
-		'index=fw `txf` [| inputlookup ips | fields dest_ip] | stats count',
-		'index=fw `txf` | stats count by action | appendcols [search index=x | stats count]',
-		'index=fw `txf` | `my_macro` | stats count',
-		'index=fw `txf` x=1 | append [search index=fw `txf` y=1] | stats count',
-		'| multisearch [search index=fw `txf` a] [search index=fw b] | stats count',
-		'| union [search index=fw `txf` a] [search index=fw b] | stats count',
-		'index=a [| inputlookup t] `txf` | stats count',
-		'search index=a | search `txf` x=1 | stats count',
+		'index=fw `tx` | iplocation src | stats count by Country',
+		'index=fw `tx` | transaction src | stats count',
+		'index=fw `tx` | lookup acts ftnt_action | stats count by action',
+		'index=fw `tx` | where searchmatch("dest_ip=10.1.2.3") | stats count',
+		'index=fw `tx` | eval {name}=value | stats count',
+		'index=fw `tx` | timechart count by action where max in top5',
+		'index=fw `tx` | streamstats reset_after="(x>1)" count | stats max(count)',
+		# subsearches, macros, more than one macro call, anything but plain search terms before tx
+		'index=fw `tx` [| inputlookup ips | fields dest_ip] | stats count',
+		'index=fw `tx` | stats count by action | appendcols [search index=x | stats count]',
+		'index=fw `tx` | `my_macro` | stats count',
+		'index=fw `tx` x=1 | append [search index=fw `tx` y=1] | stats count',
+		'| multisearch [search index=fw `tx` a] [search index=fw b] | stats count',
+		'| union [search index=fw `tx` a] [search index=fw b] | stats count',
+		'index=a [| inputlookup t] `tx` | stats count',
+		'search index=a | search `tx` x=1 | stats count',
 		# saved searches and data models: the macro is not in the search's text
 		'| savedsearch "fw report"',
 		'| datamodel Network_Traffic All_Traffic search | stats count by All_Traffic.action',
 		'| tstats summariesonly=false count from datamodel=Network_Traffic by All_Traffic.action',
 		'| from datamodel:Network_Traffic.All_Traffic | stats count',
-		# another macro: tx runs no replay; txf(<sourcetype>) runs its own unit
-		'index=fw `tx` x | stats count',
-		'index=fw `txf(fortigate_traffic)` dstip=10.1.2.3 | stats count',
+		# another macro
+		'index=fw `tx-other(fortigate_traffic)` dstip=10.1.2.3 | stats count',
 		# not readable
-		'index=fw `txf` | stats count by "a b"',
+		'index=fw `tx` | stats count by "a b"',
 		# a single quote read as a field name's or as a character cuts the commands differently
-		"index=fw `txf` user=o'brien | eval x='dest port' | stats count by x",
-		"index=fw `txf` | where 'a|b'=1 | stats count",
-		'index=fw `txf` "unclosed | stats count',
+		"index=fw `tx` user=o'brien | eval x='dest port' | stats count by x",
+		"index=fw `tx` | where 'a|b'=1 | stats count",
+		'index=fw `tx` "unclosed | stats count',
 		'',
 		None,
 	])
@@ -478,7 +477,7 @@ def rest(path, data=None, answer=True, method=None):
 cmd._rest = rest
 cmd._store_check = lambda: True
 cmd._record_checks = lambda macro: None
-cmd._original_sourcetype_rows = lambda tree: ([], '`txf`')
+cmd._original_sourcetype_rows = lambda: ([], '`tx`')
 cmd._without_words = lambda prefilter: prefilter
 cmd.write_warning = warnings.append
 rows = list(cmd.generate())
@@ -498,36 +497,35 @@ def store(search, job=None, table=PLAN_TABLE, fail=False):
 
 class TestThePrefilterStoresThePlan:
 	def test_a_search_that_reads_one_field(self):
-		out = store('search index=fw `txf` dest_ip=10.0.0.1 | stats count')
+		out = store('search index=fw `tx` dest_ip=10.0.0.1 | stats count')
 		assert out['stored'] == [{'custom.tenx_replay_plan': 'tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_ tenx_ndnotags'}]
 		assert out['warnings'] == []
 
 	def test_with_a_word_plan_in_one_request(self):
-		out = store('search index=fw `txf` Se*Privilege dest_ip=10.0.0.1 | stats count')
+		out = store('search index=fw `tx` Se*Privilege dest_ip=10.0.0.1 | stats count')
 		assert len(out['stored']) == 1 and sorted(out['stored'][0]) == [
 			'custom.tenx_replay_plan', 'custom.tenx_wild_marks', 'custom.tenx_wild_search']
 
 	def test_a_plan_not_stored_runs_the_whole_replay_quietly(self):
 		# only a word plan that could not be stored changes what the search matches, and says so
-		assert store('search index=fw `txf` dest_ip=10.0.0.1 | stats count', fail=True)['warnings'] == []
-		warned = store('search index=fw `txf` Se*Privilege | stats count', fail=True)['warnings']
+		assert store('search index=fw `tx` dest_ip=10.0.0.1 | stats count', fail=True)['warnings'] == []
+		warned = store('search index=fw `tx` Se*Privilege | stats count', fail=True)['warnings']
 		assert len(warned) == 1 and 'wildcard inside it' in warned[0]
 
 	@pytest.mark.parametrize('job', [{'statusBuckets': 300}, {'statusBuckets': '300'}, {'request': {}},
 									 {'statusBuckets': 0, 'request': {'adhoc_search_level': 'verbose'}}])
-	def test_none_when_splunk_keeps_the_events(self, job):
-		assert store('search index=fw `txf` dest_ip=10.0.0.1 | stats count', job)['stored'] == []
+	def test_none_when_splunk_keeps_the_events_and_no_index_narrows(self, job):
+		assert store('search index=fw `tx` dest_ip=10.0.0.1 | stats count', job)['stored'] == []
 
 	@pytest.mark.parametrize('table', [{}, {'tenx:plan': {'generation': 'x', 'rules': '[]'}}])
 	def test_without_a_table_only_event_types_and_tags_are_left_out(self, table):
-		stored = store('search index=fw `txf` dest_ip=10.0.0.1 | stats count', table=table)['stored']
+		stored = store('search index=fw `tx` dest_ip=10.0.0.1 | stats count', table=table)['stored']
 		assert stored == [{'custom.tenx_replay_plan': plan.NOTAGS}]
 
-	@pytest.mark.parametrize('search', ['search index=fw `txf` dest_ip=10.0.0.1',
-										'search index=fw `tx` dest_ip=10.0.0.1 | stats count',
-										'search index=fw `txf` x | append [search index=fw `txf` y] | stats count',
-										'search index=fw `txf` tag=network | stats count'])
-	def test_none_when_the_search_cannot_be_read(self, search):
+	@pytest.mark.parametrize('search', ['search index=fw `tx` dest_ip=10.0.0.1',
+										'search index=fw `tx` x | append [search index=fw `tx` y] | stats count',
+										'search index=fw `tx` tag=network | stats count'])
+	def test_none_when_the_search_cannot_be_read_and_no_index_narrows(self, search):
 		assert store(search)['stored'] == []
 
 
@@ -568,49 +566,68 @@ class TestThePlanClosesOverTheSearchedSourcetypes:
 		assert plan.searched_sourcetypes(dict(RECORDED, x={'indexes': '*'}), ['ct']) == {'aws:cloudtrail', 'x'}
 
 	def test_the_prefilter_stores_the_plan_of_those_sourcetypes(self):
-		out = store('search index=ct `txf` dest=a | stats count', table=RECORDED)
+		out = store('search index=ct `tx` dest=a | stats count', table=RECORDED)
 		assert out['stored'] == [{'custom.tenx_replay_plan': 'tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_3_ tenx_ndnotags'}]
 
-	@pytest.mark.parametrize('search', ['search index=ct OR host=x `txf` dest=a | stats count',
-										'search index=other `txf` dest=a | stats count',
-										'search index=ct OR index=win `txf` dest=a | stats count'])
+	@pytest.mark.parametrize('search', ['search index=ct OR host=x `tx` dest=a | stats count',
+										'search index=other `tx` dest=a | stats count',
+										'search index=ct OR index=win `tx` dest=a | stats count'])
 	def test_the_whole_replay_where_another_sourcetype_can_be_read(self, search):
 		assert store(search, table=RECORDED)['stored'] == [{'custom.tenx_replay_plan': plan.NOTAGS}]
 
 
-class TestTxfOfASourcetypeLeavesOutTagsNoOneReads:
+class TestTheIndexesNarrowWhatTheFieldsCannot:
 	"""
-	txf(<sourcetype>) runs its sourcetype's unit whole, then event types and tags (tenx-replay-tags: `typer`
-	and `tags` on every replayed event). A search that reads no event type and no tag, told by the same
-	rules as the plan of plain `txf`, stores tenx_ndnotags, and tenx-replay-tags leaves those two out.
+	When what a search reads cannot be told (it returns events, reads a tag, or Splunk keeps its events), the
+	plan still holds only the rules of the sourcetypes recorded in the indexes it names, with event types and
+	tags. A rule with a part for every sourcetype ([default]) is always kept.
 	"""
 
-	DETECTION = ('search index=ct `txf(aws:cloudtrail)` sourcetype=aws:cloudtrail eventName=DeletePolicy DeletePolicy '
-				 '(userAgent!=*.amazonaws.com) | rename user_name as user | stats count min(_time) as firstTime max(_time) as '
-				 'lastTime BY signature dest user user_agent src vendor_account vendor_region vendor_product | convert '
-				 'timeformat="%Y-%m-%dT%H:%M:%S" ctime(firstTime) | search *')
+	@pytest.mark.parametrize('search, job', [
+		('search index=ct `tx` dest=a', None),
+		('search index=ct `tx` tag=authentication | stats count', None),
+		('search index=ct `tx` | stats count by eventtype', None),
+		('search index=ct `tx` dest=a | stats count', {'statusBuckets': 300}),
+		('search index=ct `tx` dest=a | stats count', {'statusBuckets': 0, 'request': {'adhoc_search_level': 'verbose'}})])
+	def test_the_rules_of_the_searched_sourcetypes_with_tags(self, search, job):
+		out = store(search, job, table=RECORDED)
+		assert out['stored'] == [{'custom.tenx_replay_plan': 'tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_3_ tenx_ndk0a1b2c3d'}]
 
-	def test_a_detection_that_counts_stores_it(self):
-		out = store(self.DETECTION)
-		assert out['stored'] == [{'custom.tenx_replay_plan': plan.NOTAGS}]
+	def test_fields_that_cannot_be_closed_fall_back_to_the_indexes_without_tags(self):
+		table = dict(RECORDED, **{'tenx:plan': {'generation': '0a1b2c3d', 'rules': json.dumps(PARTS_TABLE + [
+			[6, ['z'], ['*'], False, [[['aws:cloudtrail'], ['z'], ['*']]]]])}})
+		out = store('search index=ct `tx` | stats count by z', table=table)
+		assert out['stored'] == [{'custom.tenx_replay_plan': 'tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_3_6_ tenx_ndnotags'}]
+
+	@pytest.mark.parametrize('search', ['search index=ct OR host=x `tx` dest=a', 'search index=other `tx` dest=a',
+										'search index=ct `tx` x | append [search index=ct `tx` y]',
+										'| union [search index=ct `tx` a] [search index=ct b]',
+										'search index=ct | search `tx` dest=a'])
+	def test_the_whole_replay_when_the_indexes_do_not_narrow(self, search):
+		assert store(search, table=RECORDED)['stored'] == []
+
+	def test_the_whole_replay_past_the_share(self):
+		assert store('search index=ct OR index=win `tx` dest=a', table=RECORDED)['stored'] == []
+
+	def test_the_rules_kept(self):
+		rules = json.loads(RECORDED['tenx:plan']['rules'])
+		assert plan.index_rules(rules, {'aws:cloudtrail'}) == {1, 3}
+		assert plan.index_rules(rules, {'XmlWinEventLog'}) == {1, 2, 3, 4, 5}
+		assert plan.index_rules(rules, set()) == {3}
+		# a rule without recorded parts, and the stanza tests a kept rule needs
+		assert plan.index_rules([[1, ['a'], ['b'], True]], set()) == {1, plan.SHARED}
+		table = ('0a1b2c3d', rules)
+		assert plan.index_plan(table, None) is None and plan.index_plan(None, {'x'}) is None
+		assert plan.index_plan(table, {'aws:cloudtrail'}, tags=False) == 'tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_3_'
+
+	def test_a_detection_that_counts_leaves_out_tags(self):
+		detection = ('search index=ct `tx` sourcetype=aws:cloudtrail eventName=DeletePolicy DeletePolicy '
+					 '(userAgent!=*.amazonaws.com) | rename user_name as user | stats count min(_time) as firstTime '
+					 'max(_time) as lastTime BY signature dest user user_agent src vendor_account vendor_region '
+					 'vendor_product | convert timeformat="%Y-%m-%dT%H:%M:%S" ctime(firstTime) | search *')
+		out = store(detection)
+		assert out['stored'] == [{'custom.tenx_replay_plan': 'tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_ tenx_ndnotags'}]
 		assert re.match(r"^tenx_nd[A-Za-z0-9_ ]+$", plan.NOTAGS)
-
-	@pytest.mark.parametrize('search', ['search index=ct `txf(aws:cloudtrail)` tag=authentication | stats count',
-										'search index=ct `txf(aws:cloudtrail)` | stats count by eventtype',
-										'search index=ct `txf(aws:cloudtrail)` | stats values(*) as *',
-										'search index=ct `txf(aws:cloudtrail)` eventName=ConsoleLogin',
-										'search index=ct `txf(aws:cloudtrail)` x | append [search index=ct y] | stats count',
-										'search index=ct `txf(aws:cloudtrail)` x | `some_macro` | stats count'])
-	def test_not_when_a_tag_may_be_read_or_events_are_returned(self, search):
-		assert plan.tags_skipped(search, p) is False
-		assert store(search)['stored'] == []
-
-	def test_not_when_splunk_keeps_the_events(self):
-		assert store(self.DETECTION, {'statusBuckets': 300})['stored'] == []
-
-	def test_plain_txf_and_tx_are_not_read_this_way(self):
-		assert plan.tags_skipped('search index=fw `txf` | stats count', p) is False
-		assert plan.tags_skipped('search index=fw `tx` | stats count', p) is False
 
 	def test_the_tags_step_is_gated_and_the_rewrite_never_sets_the_gate(self):
 		d = macros().get('tenx-replay-tags', 'definition')
@@ -622,10 +639,48 @@ class TestTxfOfASourcetypeLeavesOutTagsNoOneReads:
 				continue
 			assert 'ndnotags' not in open(f).read(), f
 
-	def test_the_tags_step_of_plain_txf_is_closed_the_same_way(self):
+	def test_the_tags_step_opens_with_the_whole_replay_or_the_plans_flag(self):
 		assert plan.NOTAGS == 'tenx_ndnotags'
-		spl = selected().spl()
-		assert 'foreach tenx_ndall* fieldstr="@@TENXN@@" matchstr="@@TENXO@@" [' + ' | '.join(b.TAGS_STEPS) + ']' in spl
+		replay = selected()
+		generation = replay.selection[0]
+		assert ('foreach tenx_ndall* tenx_ndk%s* fieldstr="@@TENXN@@" matchstr="@@TENXO@@" [' % generation
+				+ ' | '.join(b.TAGS_STEPS) + ']') in replay.spl()
+		# the flag matches no rule's guard, the marker or the fields the step always names
+		flag = plan.flags(generation, [1], tags=True).split()[-1]
+		assert flag == 'tenx_ndk' + generation
+		assert not re.match(r'^tenx_nd%s' % generation, flag) and not flag.startswith(('tenx_ndall', 'tenx_ndm'))
+
+
+class TestSourceAndHostRulesBelongToTheSourcetypesRecordedWithThem:
+	"""
+	A source:: or host:: stanza's rule is owned by the original sourcetypes with a recorded source or host it
+	matches, so a search over one index keeps the stanza rules of that index's sourcetypes alone. Without the
+	record it is owned by every sourcetype, as [default] is.
+	"""
+
+	STANZAS = [b.Stanza('a', {'EVAL-x': '1'}, {}), b.Stanza('b', {'EVAL-y': '1'}, {}),
+			   b.Stanza('source::/var/a/*', {'EVAL-z': '1'}, {}), b.Stanza('host::web*', {'EVAL-w': '1'}, {})]
+	PRESENT = [('a', '/var/a/1.log', 'web1'), ('b', '/var/b/1.log', 'db1')]
+
+	def owners(self, recorded):
+		rules = b.build(self.STANZAS, self.PRESENT, select=True, recorded=recorded).selection[1]
+		return dict((r[1][0], [p[0] for p in r[4]]) for r in rules if len(r[1]) == 1), rules
+
+	def test_owned_by_the_sourcetypes_recorded_with_a_match(self):
+		recorded = {'a': {'sources': {'/var/a/1.log'}, 'hosts': {'web1'}}, 'b': {'sources': {'/var/b/1.log'}, 'hosts': {'db1'}}}
+		owners, rules = self.owners(recorded)
+		assert owners['z'] == [['a']] and owners['w'] == [['a']] and owners['x'] == [['a']] and owners['y'] == [['b']]
+		ids = dict((r[1][0], r[0]) for r in rules)
+		assert ids['z'] not in plan.index_rules(rules, {'b'}) and ids['z'] in plan.index_rules(rules, {'a'})
+
+	def test_a_list_past_its_cap_matches_every_stanza(self):
+		recorded = {'a': {'sources': {'/var/a/1.log'}, 'hosts': {'web1'}}, 'b': {'sources': b.ALL, 'hosts': b.ALL}}
+		owners, _ = self.owners(recorded)
+		assert owners['z'] == [['a', 'b']] and owners['w'] == [['a', 'b']]
+
+	def test_without_the_record_every_sourcetype(self):
+		owners, _ = self.owners(None)
+		assert owners['z'] == [plan.ANY_SOURCETYPE] and owners['w'] == [plan.ANY_SOURCETYPE]
 
 
 def macros():
@@ -636,37 +691,31 @@ def macros():
 
 
 class TestTheMacros:
-	def test_txf_reads_the_plan_right_before_the_replay_and_removes_it_after(self):
-		d = macros().get('txf', 'definition')
-		assert '| `tenx-replay-plan` | `tenx-replay` |' in d
-		assert 'fields - tenx_compact_raw, tenx_rst, tenx_hash, tenx_var_0, tenx_vars, tenx_nd* |' in d
-		# txf(<sourcetype>) runs its unit whole; it reads the plan only to leave out event types and tags
-		unit = macros().get('txf(1)', 'definition')
-		assert '. "` | `tenx-replay-plan` | `tenx-replay-tags` |' in unit and 'tenx_vars, tenx_nd* |' in unit
+	def test_tx_reads_the_plan_right_before_the_replay_and_removes_it_after(self):
+		d = macros().get('tx', 'definition')
+		assert '| `tenx-replay-plan` | eval tenx_hide_others=1 | `tenx-replay` |' in d
+		assert 'tenx_compact_raw, tenx_rst, tenx_asis, tenx_hash, tenx_var_0, tenx_vars, tenx_nd* |' in d
 		assert 'AND isnull(tenx_ndnotags)' in macros().get('tenx-replay-tags', 'definition')
-		# the plan step puts the word marks on the events, so both read them without a step of their own
-		assert d.endswith(' | `tenx-wild-planned` | search *') and unit.endswith(' | `tenx-wild-planned` | search *"')
+		# the plan step puts the word marks on the events, so the wildcard step reads them without a subsearch
+		assert d.endswith(' | `tenx-wild` | search *')
 
-	def test_the_plan_step_reads_the_stored_field_as_tenx_wild_reads_its_marks(self):
+	def test_the_plan_step_puts_the_stored_fields_and_the_word_marks_on_the_events(self):
 		d = macros().get('tenx-replay-plan', 'definition')
 		wild = macros().get('tenx-wild', 'definition')
 		# a field is always named: with no name, fillnull would fill every field of every event
 		assert d == 'fillnull [| tenxjobfield plan] tenx_ndnone tenx_wild'
-		assert wild.startswith('fillnull [| tenxjobfield marks] tenx_wild | ')
-		# the marks as tenx-wild reads them; only field names go into fillnull, anything else is the whole replay
+		assert wild.startswith('eval tenx_wild=if(tenx_wild=="-", null(), split(tenx_wild, ","))')
+		# only field names go into fillnull, anything else is the whole replay
 		import tenx_job_field as jf
-		marks = {'tenx_wild_marks': '0:Se%5Cw%2A'}
-		assert jf.row('plan', marks)['search'].startswith(jf.row('marks', marks)['search'] + ' ')
-		planned = macros().get('tenx-wild-planned', 'definition')
-		assert wild.endswith('] tenx_wild | ' + planned)
-		for value, ok in (('tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_', True), ('value=x tenx_ndm1', False), ('', False),
-						  ('tenx_ndm1 | delete', False), ('tenx_nd1 [x]', False)):
+		assert jf.row('plan', {'tenx_wild_marks': '0:Se%5Cw%2A'})['search'] == 'value="0:Se%5Cw%2A" tenx_ndnoplan'
+		for value, ok in (('tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_', True), ('tenx_ndm0a1b2c3d tenx_nd0a1b2c3d_1_ tenx_ndk0a1b2c3d', True),
+						  ('value=x tenx_ndm1', False), ('', False), ('tenx_ndm1 | delete', False), ('tenx_nd1 [x]', False)):
 			got = jf.row('plan', {'tenx_replay_plan': value})['search']
 			assert got == 'value="-" ' + (value if ok else 'tenx_ndnoplan'), value
 
 	def test_fillnull_never_gets_a_name_twice(self):
 		# Splunk refuses the search ("Field 'tenx_ndnone' cannot be specified multiple times"): with no plan
-		# stored, every txf search failed in a first build (Splunk Enterprise 10.4.3)
+		# stored, every search failed in a first build (Splunk Enterprise 10.4.3)
 		d = macros().get('tenx-replay-plan', 'definition')
 		literal = d[d.rindex(']') + 1:].split()
 		import tenx_job_field as jf
@@ -684,12 +733,12 @@ class TestTheMacros:
 		value = plan.flags('0a1b2c3d', range(0, 300))
 		assert re.match(r"^tenx_nd[A-Za-z0-9_ ]+$", value)
 
-	def test_the_txf_tail_with_no_plan_is_the_whole_replay(self):
+	def test_the_tx_tail_with_no_plan_is_the_whole_replay(self):
 		# the model's tenx-replay-plan step stores nothing: tenx_ndnone, removed with the plan's fields
 		replay = selected()
 		model = Model(commands={'extract': extract, 'typer': lambda e, _: None, 'tags': lambda e, _: None},
 					  lookups=TABLES, macros={'tenx-replay': replay.spl()})
-		tail = '`tenx-replay-plan` | `tenx-replay` | fields - tenx_nd* | `tenx-wild-planned`'
+		tail = '`tenx-replay-plan` | `tenx-replay` | fields - tenx_nd* | `tenx-wild`'
 		out = [visible(e) for e in model.run(tail, events())]
 		assert out == run(replay)
 		model.plan = plan.flags(replay.selection[0], plan.closure(replay.selection[1], {'dest_ip'}))
@@ -705,7 +754,7 @@ class TestSourceAndHostTestsInOnePattern:
 	"""
 	Each source:: and host:: stanza with a rule was one regular expression per event; a stock Splunk 10.4.3
 	has 53, every one from Splunk's own apps (.../var/log/splunk/...), which no compact event of another
-	source matches (12% of a FortiGate `txf` search's indexer CPU). One pattern per field now tests them all,
+	source matches (12% of a FortiGate `tx` search's indexer CPU). One pattern per field now tests them all,
 	and only a chunk where some event matches runs the per-stanza tests.
 	"""
 

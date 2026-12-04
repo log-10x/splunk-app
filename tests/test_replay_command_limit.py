@@ -1,5 +1,5 @@
 """
-What bounds the `tenx-replay` macro that plain `txf` runs, and each unit.
+What bounds the `tenx-replay` macro that `tx` runs, and each unit.
 
 Splunk sets no limit on the length of a macro or of the search it expands to, and refuses a search whose pipeline
 holds more than 1,000 top-level commands (a foreach block counts once; a subsearch is a search of its own). So by
@@ -73,7 +73,7 @@ class TestTheCommandLimit:
 		unit = b.build_unit(stanzas, 'st00', {'sources': set(), 'hosts': set(), 'indexes': set()})
 		assert unit.replays_nothing and 'commands' in unit.warnings[-1]
 
-	def test_the_limit_leaves_room_for_txf_and_the_search_after_it(self):
+	def test_the_limit_leaves_room_for_tx_and_the_search_after_it(self):
 		assert b.REPLAY_MAX_COMMANDS <= 1000 - 60
 
 	def test_unit_dry_runs_are_batched_within_it(self, monkeypatch):

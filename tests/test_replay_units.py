@@ -1,12 +1,7 @@
 """
-The field replay at the cost each search asks for. Splunk spends about 0.012 s per 1,000
-characters of macro text on every search that expands it, even one that finds no event (observed
-on Splunk Enterprise 10.4.3, where a generated `tenx-replay` for one install was 80,965
-characters). So:
+The field replay in the shipped macro and in the search rewrite:
 
-- `tx` is unchanged, character for character: it runs no replay.
-- `txf` runs `tenx-replay` (every covered sourcetype); `txf(<sourcetype>)` runs only that
-  sourcetype's unit and `tenx-replay-tags`.
+- `tx` runs `tenx-replay` (every covered sourcetype) with the plan the prefilter stored.
 - The search rewrite (dashboard hook, `| tx`, compiled alerts) writes the text without replay
   when tenx_replay.conf lists no sourcetype, or records the indexes the search names as holding
   none; the units of the sourcetypes recorded for those indexes; and `tenx-replay` when the
@@ -38,16 +33,25 @@ MACROS = os.path.join(ROOT, 'tenx-for-splunk', 'default', 'macros.conf')
 # default/macros.conf [tx] at commit e12ec4e (release 1.1.7)
 TX_SHIPPED = ('`tenx-events` [| tenxprefilter] | `tenx-inflate` | fields - _kv | extract | '
 			  'fields - tenx_hash, tenx_var_0, tenx_vars | search *')
-# The one step `tx` and `txf` add before their final search: the template lookup gives
-# tenx_expand_refused an empty value on every event it expands, and only a refused event keeps it.
+# The one step `tx` adds before its final search: the template lookup gives tenx_expand_refused an
+# empty value on every event it expands, and only a refused event keeps it.
 REFUSED_STEP = ' | eval tenx_expand_refused=if(len(tenx_expand_refused)>0, tenx_expand_refused, null())'
-# Then the wildcard filter (b.WILD_STEP): a word with a wildcard inside it matched as a base search on the
-# index matches it, not as its prefix alone (test_wildcard_inside_a_word.py).
-# [tx] now: the same, with the whole-event guard around `extract` and REFUSED_STEP before the final
-# search (see TestTxIsTheShippedMacro)
-TX_DEFINITION = ('((`tenx-events`) OR (`tenx-raw-events`)) [| tenxprefilter] | eval tenx_passed=if(match(_raw, "^~"), null(), 1) | `tenx-inflate` | '
-				 '`tenx-whole-hide` | fields - _kv | `tenx-extract` | `tenx-whole-restore` | '
-				 'fields - tenx_hash, tenx_var_0, tenx_vars' + REFUSED_STEP + b.WILD_STEP + ' | search *')
+# Then the wildcard filter: a word with a wildcard inside it matched as a base search on the index
+# matches it, not as its prefix alone (test_wildcard_inside_a_word.py).
+WILD_STEP = ' | `tenx-wild`'
+# The events the replay replayed, hidden from tenx-extract, which extracts the others.
+HELD = 'isnotnull(tenx_rst) OR isnotnull(tenx_asis)'
+HIDE_REPLAYED = (' | eval tenx_h_raw=if(%s, _raw, null()), tenx_h_st=if(%s, sourcetype, null()), tenx_h_src=if(%s, source, null()), '
+				 'tenx_h_host=if(%s, host, null()) | eval _raw=if(%s, "", _raw), sourcetype=if(%s, "tenx_replayed", sourcetype), '
+				 'source=if(%s, "tenx_replayed", source), host=if(%s, "tenx_replayed", host)') % ((HELD,) * 8)
+RESTORE_REPLAYED = (' | eval _raw=coalesce(tenx_h_raw, _raw), sourcetype=coalesce(tenx_h_st, sourcetype), '
+					'source=coalesce(tenx_h_src, source), host=coalesce(tenx_h_host, host)')
+TX_DEFINITION = ('((`tenx-events`) OR (`tenx-raw-events`)) [| tenxprefilter] | eval tenx_compact_raw=_raw, '
+				 'tenx_passed=if(match(_raw, "^~") OR isnotnull(tenx_sourcetype), null(), 1) | `tenx-inflate` | fields - _kv | '
+				 '`tenx-whole-hide` | `tenx-replay-plan` | eval tenx_hide_others=1 | `tenx-replay` | fields - tenx_hide_others'
+				 + HIDE_REPLAYED + ' | `tenx-extract`' + RESTORE_REPLAYED + ' | `tenx-whole-restore` | '
+				 'fields - tenx_h_*, tenx_compact_raw, tenx_rst, tenx_asis, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*'
+				 + REFUSED_STEP + WILD_STEP + ' | search *')
 # The macro `tx` calls in place of `extract`, shipped as `extract` (test_original_sourcetype.py).
 EXTRACT_CALL = '`tenx-extract`'
 # the whole-event guard with the marks that select its events
@@ -215,7 +219,7 @@ def guard_macros():
 
 
 class TestTheRefusedStep:
-	"""REFUSED_STEP, as the end of `tx` and `txf` runs it, on the three kinds of event."""
+	"""REFUSED_STEP, as the end of `tx` runs it, on the three kinds of event."""
 	def run(self, value):
 		event = {'_raw': 'x'}
 		if value is not None:
@@ -236,16 +240,17 @@ class TestTheRefusedStep:
 
 class TestTxIsTheShippedMacro:
 	"""
-	`tx` is the shipped macro with these additions: tenx-whole-hide before its `extract` and
-	tenx-whole-restore after it, for events the sender passed whole (tenx_passed, marked before the
-	expansion). And REFUSED_STEP before its final search, which removes the empty tenx_expand_refused the
-	template lookup leaves on every expanded event (TestTheRefusedStep). And it reads
-	(`tenx-events`) OR (`tenx-raw-events`), whose shipped definition selects no event.
+	`tx` expands, runs the field replay with the plan the prefilter stored (tenx-replay-plan), and removes
+	the replay's working fields. It reads (`tenx-events`) OR (`tenx-raw-events`), whose shipped definition
+	selects no event, keeps events the sender passed whole out of the replay's `extract`
+	(tenx-whole-hide, tenx-whole-restore), and removes the empty tenx_expand_refused the template lookup
+	leaves on every expanded event (TestTheRefusedStep).
 	"""
 	def test_the_definition(self):
 		assert macros().get('tx', 'definition') == TX_DEFINITION
-		assert without_guard(TX_DEFINITION).replace(REFUSED_STEP, '').replace(b.WILD_STEP, '').replace(
-			b.EVENTS, '`tenx-events`') == TX_SHIPPED
+		# the replay hides from its `extract` the events it does not replay, and tenx-extract extracts them
+		assert TX_DEFINITION.index('`tenx-replay-plan`') < TX_DEFINITION.index('eval tenx_hide_others=1 | `tenx-replay`') < (
+			TX_DEFINITION.index('`tenx-extract`'))
 
 	def test_every_other_shipped_stanza_is_unchanged_character_for_character(self):
 		try:
@@ -258,9 +263,6 @@ class TestTxIsTheShippedMacro:
 		ours = open(MACROS, encoding='utf-8').read()
 		shipped = configparser.RawConfigParser(strict=False)
 		shipped.read_string(base.stdout)
-		assert macros().get('tx', 'definition') != shipped.get('tx', 'definition')
-		assert without_guard(macros().get('tx', 'definition')).replace(REFUSED_STEP, '').replace(b.WILD_STEP, '').replace(
-			b.EVENTS, '`tenx-events`') == shipped.get('tx', 'definition')
 		# every other stanza shipped at e12ec4e is unchanged, its comments included; the two inflate
 		# macros differ by the empty-expansion guard (test_inflate_one_row_no_silent_empty.py), by the
 		# values read from _raw (test_inflate_values_from_raw.py), by the step that drops the last CR
@@ -272,42 +274,13 @@ class TestTxIsTheShippedMacro:
 					without_text_events(without_trailing_cr(without_hash_step(stanza_text(ours, name))))))))) == (
 					stanza_text(base.stdout, name)), name
 
-	def test_tx_runs_no_replay(self):
-		assert 'tenx-replay' not in macros().get('tx', 'definition')
-
-	def test_txf_is_tx_with_the_replay(self):
+	def test_only_tx_is_shipped_for_users(self):
 		conf = macros()
-		mark = 'tenx_passed=if(match(_raw, "^~") OR isnotnull(tenx_sourcetype), null(), 1)'
-		head = ('((`tenx-events`) OR (`tenx-raw-events`)) [| tenxprefilter] | eval tenx_compact_raw=_raw, %s | `tenx-inflate` | fields - _kv | '
-				'`tenx-whole-hide` | ')
-		tail = (' | `tenx-whole-restore` | fields - tenx_compact_raw, tenx_rst, tenx_hash, '
-				'tenx_var_0, tenx_vars' + REFUSED_STEP + b.WILD_AFTER_PLAN + ' | search *')
-		tail = tail.replace('tenx_var_0, tenx_vars', 'tenx_var_0, tenx_vars, tenx_nd*')
-		# plain txf reads its replay plan right before the replay, and removes the plan's fields after it
-		assert conf.get('txf', 'definition') == head % mark + '`tenx-replay-plan` | `tenx-replay`' + tail
-		# Splunk Enterprise 10.4.3 refuses a colon in a macro name, so txf(1) computes the unit's
-		# name with md5() in eval; on 10.4.3, md5 in eval equals hashlib's for the five names tried
-		assert conf.get('txf(1)', 'iseval') == '1'
-		assert conf.get('txf(1)', 'definition') == b.TXF_ONE_UNIT == (
-			'"' + head % mark.replace('"', '\\"') + '`tenx-replay-u" . substr(md5("$st$"), 1, 12) . "` | `tenx-replay-plan` | `tenx-replay-tags`'
-			+ tail + '"')
-		assert without_guard(conf.get('txf', 'definition')) == (
-			'((`tenx-events`) OR (`tenx-raw-events`)) [| tenxprefilter] | eval tenx_compact_raw=_raw | `tenx-inflate` | fields - _kv | '
-			'`tenx-replay-plan` | `tenx-replay` | fields - tenx_compact_raw, tenx_rst, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*'
-			+ REFUSED_STEP + b.WILD_AFTER_PLAN + ' | search *')
-		assert conf.get('txf(1)', 'args') == 'st'
-		# shipped, the validation names no unit; tenxreplay writes the units it has written into it
-		assert conf.get('txf(1)', 'validation') == b.txf_one_validation([]) == (
-			'match(st, "^[A-Za-z0-9_.:/-]+$") AND like("||", "%|" . substr(md5(st), 1, 12) . "|%")')
-		assert conf.get('txf(1)', 'errormsg') == b.TXF_ONE_ERROR
+		assert [n for n in conf.sections() if not n.startswith('tenx-')] == ['tx']
 		assert len(b.unit_macro('x')) == len(b.UNIT_PREFIX) + 12
 
 	def test_the_tags_macro_is_the_builders_text(self):
 		assert macros().get('tenx-replay-tags', 'definition') == ' | '.join(b.TAGS_STEPS)
-
-	def test_the_alias_is_written_only_for_valid_macro_names(self):
-		# "Macro and argument names might only include alphanumerics, '_' and '-'" (Splunk 10.4.3)
-		assert b.ALIAS_NAME.pattern == '^[A-Za-z0-9_-]+$'
 
 
 # ---------------------------------------------------------------------------
@@ -532,28 +505,28 @@ def units():
 	return dict((st, b.build_unit(STANZAS, st, cov[st], LOOKUP_FIELDS).spl()) for st in cov)
 
 
-TXF = 'eval tenx_compact_raw=_raw | `tenx-inflate` | fields - _kv | %s | fields - tenx_compact_raw, tenx_rst, tenx_hash, tenx_var_0, tenx_vars' + REFUSED_STEP.replace('%', '%%')
+REPLAYED = 'eval tenx_compact_raw=_raw | `tenx-inflate` | fields - _kv | %s | fields - tenx_compact_raw, tenx_rst, tenx_hash, tenx_var_0, tenx_vars' + REFUSED_STEP.replace('%', '%%')
 PLAIN_TX = '`tenx-inflate` | fields - _kv | extract | fields - tenx_hash, tenx_var_0, tenx_vars' + REFUSED_STEP
 
 
-def run_txf(replay, evs):
+def run_replayed(replay, evs):
 	m = model(**dict({'tenx-replay': full_macro(), 'tenx-replay-tags': ' | '.join(b.TAGS_STEPS)},
 					 **dict((b.unit_macro(st), u) for st, u in units().items())))
-	return [visible(e) for e in m.run(TXF % replay, evs)]
+	return [visible(e) for e in m.run(REPLAYED % replay, evs)]
 
 
 def run_tx(evs):
 	return [visible(e) for e in model().run(PLAIN_TX, evs)]
 
 
-class TestTxfOfOneSourcetype:
+class TestAUnitGivesWhatTheMacroGives:
 	def unit(self, st):
 		return '`%s` | `tenx-replay-tags`' % b.unit_macro(st)
 
-	def test_its_events_get_what_txf_gives_them(self):
-		full = run_txf('`tenx-replay`', events())
+	def test_its_events_get_what_the_macro_gives_them(self):
+		full = run_replayed('`tenx-replay`', events())
 		for st, which in (('app:kv', [0]), ('app:json', [1, 2])):
-			one = run_txf(self.unit(st), events())
+			one = run_replayed(self.unit(st), events())
 			for i in which:
 				assert one[i] == full[i], (st, i)
 		# and what that is: the rules of the stanzas that apply, junk from the compact text gone
@@ -566,7 +539,7 @@ class TestTxfOfOneSourcetype:
 	def test_every_other_event_is_left_as_tx_leaves_it(self):
 		plain = run_tx(events())
 		for st, others in (('app:kv', [1, 2, 3, 4]), ('app:json', [0, 3, 4])):
-			one = run_txf(self.unit(st), events())
+			one = run_replayed(self.unit(st), events())
 			for i in others:
 				assert one[i] == plain[i], (st, i)
 
@@ -578,20 +551,20 @@ class TestTxfOfOneSourcetype:
 		stanzas = STANZAS + [stanza('host::dc*', **{'EVAL-site': '"hq"'})]
 		ev = compact('app:json', host='DC01', x='J')
 
-		def txf(rows):
+		def replayed(rows):
 			cov = b.coverage(rows)
 			unit = b.build_unit(stanzas, 'app:json', cov['app:json'], LOOKUP_FIELDS).spl()
 			m = model(**{b.unit_macro('app:json'): unit, 'tenx-replay-tags': ' | '.join(b.TAGS_STEPS)})
-			return visible(m.run(TXF % self.unit('app:json'), [dict(ev)])[0])
+			return visible(m.run(REPLAYED % self.unit('app:json'), [dict(ev)])[0])
 		full = visible(model(**{'tenx-replay': b.build(stanzas, [r[:3] for r in ROWS], LOOKUP_FIELDS).spl()}).run(
-			TXF % '`tenx-replay`', [dict(ev)])[0])
+			REPLAYED % '`tenx-replay`', [dict(ev)])[0])
 		assert full['site'] == 'hq'
-		assert 'site' not in txf(ROWS)
-		assert txf(ROWS + [('app:json', '/var/other/b.log', 'DC01', 1, 'shared')]) == full
+		assert 'site' not in replayed(ROWS)
+		assert replayed(ROWS + [('app:json', '/var/other/b.log', 'DC01', 1, 'shared')]) == full
 
 	def test_the_no_op_unit_is_tx(self):
 		m = model(**{b.unit_macro('gone'): b.no_op_unit().spl(), 'tenx-replay-tags': ' | '.join(b.TAGS_STEPS)})
-		out = [visible(e) for e in m.run(TXF % self.unit('gone'), events())]
+		out = [visible(e) for e in m.run(REPLAYED % self.unit('gone'), events())]
 		assert out == run_tx(events())
 
 
@@ -651,12 +624,7 @@ class TestUnitText:
 	def test_a_quote_in_a_sourcetype_name_is_escaped_and_never_named_in_a_macro_call(self):
 		unit = b.build_unit([stanza('x"y', **{'EVAL-a': '1'})], 'x"y', {'sources': set(), 'hosts': set()}).spl()
 		assert 'mvindex(tenx_sourcetype,0)=="x\\"y"' in unit and '`' not in unit
-		assert b.alias_macro('x"y') is None and re.match(r'^tenx-replay-u[0-9a-f]{12}$', b.unit_macro('x"y'))
-
-	def test_alias_names(self):
-		assert b.alias_macro('XmlWinEventLog') == 'tenx-replay-st-XmlWinEventLog'
-		for bad in ('demo:kv', 'a.b', 'a b', 'a(b)', 'a`b', 'a$b$', 'a,b', ''):
-			assert b.alias_macro(bad) is None, bad
+		assert re.match(r'^tenx-replay-u[0-9a-f]{12}$', b.unit_macro('x"y'))
 
 	def test_over_the_size_cap_a_unit_replays_nothing(self):
 		cov = b.coverage(ROWS)
@@ -715,12 +683,7 @@ class TestCoverage:
 		assert b.uncovered_values([('new', 's', 'h', 1, 'i')], covered) == []
 
 
-class TestPrefilterReadsTxf:
-	def test_txf_forms(self):
-		assert pp.text_after_macro('index=x `txf` error "a b" | stats count') == ' error "a b" '
-		assert pp.text_after_macro('index=x `txf(XmlWinEventLog)` EventCode=4625') == ' EventCode=4625'
-		assert pp.text_after_macro('index=x `txf(demo:kv)` dept=finance | head 1') == ' dept=finance '
-
+class TestPrefilterReadsTx:
 	def test_tx_is_read_as_the_baseline_reads_it(self):
 		from support import tenx_prefilter_parser_baseline as baseline_parser
 		for search in ('index=x `tx` error | stats count', 'index=x "`tx`" `tx` a', 'index=x `tx`', 'index=x error',
@@ -729,7 +692,8 @@ class TestPrefilterReadsTxf:
 
 	def test_other_macros_are_not_read(self):
 		assert pp.text_after_macro('index=x `txfoo` a') is None
-		assert pp.text_after_macro('index=x "`txf`" a') is None
+		assert pp.text_after_macro('index=x `tx-other` a') is None
+		assert pp.text_after_macro('index=x "`tx`" a') is None
 
 
 # ---------------------------------------------------------------------------
@@ -857,8 +821,8 @@ class FakeSplunk(object):
 					self.macros[name] = data['definition']
 				self.writes.append(('macro~', name))
 				return {}
-			# txf(1) is shipped (default/macros.conf): its definition is the unit's; tenx-extract is shipped as extract
-			default = {'txf(1)': tenxreplay.builder.TXF_ONE_UNIT, 'tenx-extract': 'extract'}.get(name)
+			# tenx-extract is shipped as extract
+			default = {'tenx-extract': 'extract'}.get(name)
 			return {'entry': [{'name': name, 'content': {'definition': self.macros.get(name, default),
 														 'validation': self.validations.get(name)}}]}
 		raise AssertionError('unexpected REST call %s %s' % (path, data))
@@ -887,10 +851,9 @@ ROWS = [('app:kv', '/var/app/a.log', 'web-1', 5, 'app', True),
 		('app:kv', '/var/app/old.log', 'web-0', 2, 'app_old', False),
 		('app:json', '/var/other/b.log', 'api-1', 3, 'shared', True)]
 fake = FakeSplunk(ROWS)
-fake.macros['tenx-replay-st-app:kv'] = 'an alias whose name is not a valid macro name'
 out = {}
 rows = run(fake)
-out['rows'] = [(r['sourcetype'], r['unit'], r['txf'], r['indexes'], r['written']) for r in rows]
+out['rows'] = [(r['sourcetype'], r['unit'], r['indexes'], r['written']) for r in rows]
 out['all_time'] = [s for s, e in fake.searches if e == '0']
 out['writes_first'] = fake.writes
 out['macros'] = sorted(fake.macros)
@@ -899,8 +862,6 @@ out['conf'] = fake.conf
 out['kv_unit'] = fake.macros[tenxreplay.builder.unit_macro('app:kv')]
 out['replay'] = fake.macros['tenx-replay']
 out['plan'] = dict(fake.conf.get(tenxreplay.builder.PLAN_STANZA, {}))
-out['alias'] = fake.macros.get('tenx-replay-st-app:kv')
-out['txf_one'] = fake.validations.get('txf(1)')
 run(fake)
 out['writes_second'] = fake.writes
 # app:json stops: its stanza expires
@@ -914,25 +875,21 @@ print(json.dumps(out))
 '''
 
 
-def test_the_command_writes_units_aliases_and_what_they_cover():
+def test_the_command_writes_units_and_what_they_cover():
 	with tempfile.TemporaryDirectory() as home:
 		proc = subprocess.run([sys.executable, '-c', CHILD, ROOT, home], capture_output=True, text=True, timeout=120)
 	assert proc.returncode == 0, proc.stderr[-3000:]
 	out = json.loads(proc.stdout.strip().splitlines()[-1])
 	kv, js = b.unit_macro('app:kv'), b.unit_macro('app:json')
-	assert out['rows'] == [['app:json', js, 'txf(app:json)', 'shared', 'yes'],
-						   ['app:kv', kv, 'txf(app:kv)', 'app,app_old', 'yes']]
-	# a colon is not valid in a macro name: no alias; txf(app:kv) reaches the unit through md5
-	# both sourcetypes are new, so their sources, hosts and indexes are read over all time once
-	assert len(out['all_time']) == 1 and 'tenx_sourcetype="app:json" OR tenx_sourcetype="app:kv"' in out['all_time'][0]
-	# units before their aliases, every new macro shared with every app
+	assert out['rows'] == [['app:json', js, 'shared', 'yes'], ['app:kv', kv, 'app,app_old', 'yes']]
+	# both sourcetypes are new, so their sources, hosts and indexes are read over all time once; the indexed
+	# field names are read over all time too
+	new_st = [s for s in out['all_time'] if not s.startswith(('| walklex type=field ', '| tstats dc('))]
+	assert len(new_st) == 1 and 'tenx_sourcetype="app:json" OR tenx_sourcetype="app:kv"' in new_st[0]
+	# the units, then the macro; every new macro shared with every app
 	writes = [w for w in out['writes_first'] if w[0].startswith('macro')]
-	assert writes == ([['macro-', 'tenx-replay-st-app:kv']] + [['macro+', n] for n in sorted([js, kv])]
-					  + [['macro~', 'txf(1)'], ['macro~', 'tenx-replay']])
-	# txf(<sourcetype>) passes validation for the two units it wrote
-	assert out['txf_one'] == b.txf_one_validation([js, kv])
+	assert writes == [['macro+', n] for n in sorted([js, kv])] + [['macro~', 'tenx-replay']]
 	assert out['acl'] == [[n, 'global'] for n in sorted([js, kv])]
-	assert out['alias'] is None
 	assert out['conf']['app:kv']['hosts'] == 'web-0,web-1' and out['conf']['app:kv']['indexes'] == 'app,app_old'
 	assert out['conf']['app:kv']['sources'] == '/var/app/a.log,/var/app/old.log' and out['conf']['app:kv']['unit'] == kv
 	# the old source's events get the source stanza; the host stanza applies (web-0, web-1)
@@ -949,7 +906,7 @@ def test_the_command_writes_units_aliases_and_what_they_cover():
 	assert 'tenx_nd' not in out['kv_unit']
 	# the next rebuild over the same events writes nothing
 	assert out['writes_second'] == []
-	# an expired sourcetype loses its stanza; its unit becomes the no-op unit, its alias stays
+	# an expired sourcetype loses its stanza; its unit becomes the no-op unit
 	assert ['conf-', 'app:json'] in out['writes_third'] and ['macro~', js] in out['writes_third']
 	assert out['json_unit'] == out['no_op']
 
@@ -1067,7 +1024,7 @@ class TestNarrowingOffMakesNoRestCall:
 
 class TestTheWholeGuard:
 	"""
-	tenx-whole-hide and tenx-whole-restore, as `tx` and `txf` run them: an event the sender passed whole
+	tenx-whole-hide and tenx-whole-restore, as `tx` runs them: an event the sender passed whole
 	(text that is not compact) keeps the fields Splunk read it with, which Splunk's `extract` would give a
 	second value (Splunk Enterprise 10.4.3, JSON read under tenx_encoded: 11 of 14 fields twice).
 	"""
@@ -1102,7 +1059,10 @@ class TestTheWholeGuard:
 		d = macros().get('tx', 'definition')
 		head, tail = '((`tenx-events`) OR (`tenx-raw-events`)) [| tenxprefilter] | ', ' | search *'
 		assert d.startswith(head) and d.endswith(tail)
-		return d[len(head):-len(tail)]
+		# the plan and the wildcard step read the running job; with nothing stored they change no event
+		return d[len(head):-len(tail)].replace(' | `tenx-replay-plan`', '').replace(WILD_STEP, '').replace(
+			'eval tenx_hide_others=1 | `tenx-replay` | fields - tenx_hide_others' + HIDE_REPLAYED + ' | ', '').replace(
+			RESTORE_REPLAYED, '')
 
 	def test_tx_gives_a_whole_event_the_fields_it_was_read_with_once(self):
 		out = self.run(self.tx(), [self.whole(), self.compact()])
@@ -1114,8 +1074,8 @@ class TestTheWholeGuard:
 		# without the guard, the value twice
 		assert self.run(without_guard(self.tx()), [self.whole()])[0]['a'] == ['1', '1']
 
-	def test_txf_marks_only_whole_events_without_their_original_sourcetype(self):
-		d = macros().get('txf', 'definition')
+	def test_tx_marks_only_whole_events_without_their_original_sourcetype(self):
+		d = macros().get('tx', 'definition')
 		mark = [step for step in d.split(' | ') if 'tenx_passed=' in step][0]
 		got = self.run(mark, [self.whole(), self.whole(tenx_sourcetype='aws:cloudtrail'), self.compact()])
 		assert [e.get('tenx_passed') for e in got] == [1, None, None]

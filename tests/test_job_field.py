@@ -1,6 +1,6 @@
 """
 tenxjobfield: the subsearches of the tx macros read what tenxprefilter stored on the running job through
-this command, so no expansion of `tx`, `txf` or `txf(<sourcetype>)` holds `map` or `rest`.
+this command, so no expansion of `tx` holds `map` or `rest`.
 """
 import configparser
 import http.server
@@ -54,12 +54,10 @@ class TestTheParentJob:
 
 class TestTheRow:
 	def test_marks_stored(self):
-		assert jf.row('marks', STORED) == {'search': 'value="%s"' % MARKS}
 		assert jf.row('words', STORED) == {'search': WORDS}
 		assert jf.row('plan', STORED) == {'search': 'value="%s" %s' % (MARKS, PLAN)}
 
 	def test_nothing_stored(self):
-		assert jf.row('marks', {}) == {'search': 'value="-"'}
 		assert jf.row('words', {}) == {'search': '*'}
 		assert jf.row('plan', {}) == {'search': 'value="-" tenx_ndnoplan'}
 
@@ -96,19 +94,19 @@ class TestTheCommand:
 		assert rows == [{'search': '*'}] and read == ['17.5']
 
 	def test_no_parent_reads_no_job(self, monkeypatch):
-		rows, read = self.run(monkeypatch, '17.5', ['marks'])
-		assert rows == [{'search': 'value="-"'}] and read == []
+		rows, read = self.run(monkeypatch, '17.5', ['plan'])
+		assert rows == [{'search': 'value="-" tenx_ndnoplan'}] and read == []
 
 	def test_nested_reads_no_job(self, monkeypatch):
 		rows, read = self.run(monkeypatch, 'subsearch_nested_17.5_18.1', ['plan'])
 		assert rows == [{'search': 'value="-" tenx_ndnoplan'}] and read == []
 
 	def test_a_job_that_cannot_be_read(self, monkeypatch):
-		rows, read = self.run(monkeypatch, 'subsearch_17.5_18.1', ['marks'], fails=True)
-		assert rows == [{'search': 'value="-"'}] and read == ['17.5']
+		rows, read = self.run(monkeypatch, 'subsearch_17.5_18.1', ['plan'], fails=True)
+		assert rows == [{'search': 'value="-" tenx_ndnoplan'}] and read == ['17.5']
 
 	def test_one_known_argument(self, monkeypatch):
-		for args in ([], ['other'], ['marks', 'words']):
+		for args in ([], ['other'], ['marks'], ['plan', 'words']):
 			with pytest.raises(tenx_chunked.Exit):
 				self.run(monkeypatch, 'subsearch_17.5_18.1', args)
 
@@ -141,7 +139,7 @@ class TestOverTheProtocol:
 	def test_one_row(self):
 		server, seen = self.serve({'custom': {'tenx_wild_marks': MARKS}})
 		try:
-			info = {'sid': 'subsearch_17.5_18.1', 'args': ['marks'], 'command': 'tenxjobfield',
+			info = {'sid': 'subsearch_17.5_18.1', 'args': ['plan'], 'command': 'tenxjobfield',
 					'splunkd_uri': 'http://127.0.0.1:%d' % server.server_port, 'session_key': 'k'}
 			stdin = self.chunk({'action': 'getinfo', 'searchinfo': info}) + self.chunk({'action': 'execute', 'finished': True})
 			out = subprocess.run([sys.executable, os.path.join(APP, 'bin', 'tenx_job_field.py')], input=stdin,
@@ -150,13 +148,13 @@ class TestOverTheProtocol:
 			server.shutdown()
 		assert out.returncode == 0, out.stderr
 		assert seen == [('/services/search/jobs/17.5?output_mode=json', 'Splunk k')]
-		assert out.stdout.endswith(b'search,__mv_search\r\n"value=""%s""",\r\n' % MARKS.encode())
+		assert out.stdout.endswith(b'search,__mv_search\r\n"value=""%s"" tenx_ndnoplan",\r\n' % MARKS.encode())
 
 
 class TestTheMacros:
 	def test_no_tx_expansion_holds_map_or_rest(self):
 		conf = macros()
-		for call in ('`tx`', '`txf`', '`txf(XmlWinEventLog)`'):
+		for call in ('`tx`',):
 			text = expand(call, conf)
 			assert 'tenxjobfield' in text, call
 			for command in ('map', 'rest'):

@@ -7,8 +7,7 @@ Reads the saved searches and dashboards of a search head, over its REST API or f
 says for each one what moving the named sourcetypes or indexes to compact events asks of it:
 
 * unchanged        it runs as it is and returns what it returned on the raw events;
-* needs tx         `tx` written in front of its search terms; it reads only the events' text;
-* needs txf        `txf` written in front of its search terms;
+* needs tx         `tx` written in front of its search terms;
 * limit            a shape the app's README lists as behaving differently on compact events; the
                    reason quotes the README;
 * not classified   the tool cannot tell: a macro it cannot expand, `map`, a subsearch whose
@@ -18,12 +17,12 @@ says for each one what moving the named sourcetypes or indexes to compact events
 
 Every verdict rests on a measured result or on a sentence of the README, and the reason says
 which. A search over compact events finds an event only where its words are values, and not by its
-original sourcetype; with `txf` in front it finds both. `stats` and `tstats` by index, host and
+original sourcetype; with `tx` in front it finds both. `stats` and `tstats` by index, host and
 source count compact events as raw ones.
 
-The edit printed for `tx` and `txf` puts the index, host, source and time terms written at the
-top level of the search before the macro and every other term after it, as the README's Usage
-section asks (time modifiers before the macro, the original sourcetype after `txf`).
+The edit printed for `tx` puts the index, host, source and time terms written at the top level of
+the search before the macro and every other term after it, as the README's Usage section asks (time
+modifiers before the macro, the original sourcetype after it).
 
 Usage
 -----
@@ -60,14 +59,13 @@ import tenx_prefilter_parser as pp  # noqa: E402
 
 UNCHANGED = 'unchanged'
 NEEDS_TX = 'needs tx'
-NEEDS_TXF = 'needs txf'
 LIMIT = 'limit'
 NOT_CLASSIFIED = 'not classified'
 NOT_AFFECTED = 'not affected'
 # Worst first: the verdict of a search is the first of these that one of its findings gives.
-VERDICTS = (NOT_CLASSIFIED, LIMIT, NEEDS_TXF, NEEDS_TX, UNCHANGED, NOT_AFFECTED)
+VERDICTS = (NOT_CLASSIFIED, LIMIT, NEEDS_TX, UNCHANGED, NOT_AFFECTED)
 # The order of the summary line.
-SUMMARY_ORDER = (UNCHANGED, NEEDS_TX, NEEDS_TXF, LIMIT, NOT_CLASSIFIED, NOT_AFFECTED)
+SUMMARY_ORDER = (UNCHANGED, NEEDS_TX, LIMIT, NOT_CLASSIFIED, NOT_AFFECTED)
 
 # Sentences of tenx-for-splunk/README.md as written there (line breaks aside; " [...] " stands for words left out);
 # tests/test_tenx_search_report.py checks that each one is in the README.
@@ -76,23 +74,21 @@ README = {
 		'data finds the events where the word is a value and misses the others.',
 	'no_keywords': 'Without `tx`, a keyword search over compact data returns only the events where the word is a '
 		'value, and a search with no keywords returns compact `~hash,...` rows.',
-	'txf': '`tx` gives an expanded event the fields Splunk extracts from its text. The `txf` macro also applies '
-		'the search-time knowledge of the event\'s original sourcetype, as its add-on defines it',
-	'sourcetype': 'The sourcetype before or after `tx` is the compact sourcetype (`sourcetype=tenx_encoded`); each '
-		'event\'s original sourcetype is in the field `tenx_sourcetype`.',
-	'not_words': 'Under `NOT` through the `tx` and `txf` macros, two kinds of word can return fewer events than on '
+	'sourcetype': 'The sourcetype before `tx` is the compact sourcetype (`sourcetype=tenx_encoded`); each event\'s '
+		'original sourcetype is in the field `tenx_sourcetype`, and `tx` gives it to each event as `sourcetype`.',
+	'not_words': 'Under `NOT` through the `tx` macro, two kinds of word can return fewer events than on '
 		'the original lines: a wildcard inside a word (`Se*Privilege`), and `TERM()` of part of a longer term [...] '
 		'Outside `NOT`, both match as on the original lines.',
 	'pipe_not': 'Under `NOT` in `| tx`, the same words give the exact opposite of the word, which can be more events '
 		'than Splunk\'s own `NOT` returns on the original lines.',
 	'major_term': '`TERM()` of text that holds a major breaker, outside `NOT`, and `NOT CASE()` can return more events '
-		'than on the original lines, never fewer. Under `NOT` through the macros, such a `TERM()` can return fewer.',
+		'than on the original lines, never fewer. Under `NOT` through the macro, such a `TERM()` can return fewer.',
 	'comma': 'A search word after `tx` with a comma outside quotes, such as `4625,` in `4625, 4624`, is matched '
 		'literally by Splunk, so the search stops with a message. Remove the comma, or put the text in quotes.',
 	'punct': '`linecount` and `punct` are computed by Splunk from the compact text it indexes, so on expanded '
 		'events they differ from the raw event\'s.',
-	'xml_profile': '`txf` gives the add-on\'s search-time fields, so three fields that depend on that indexing '
-		'(`xmlns`, `vendor_privilege`, `privilege_id`) are not on expanded events.',
+	'xml_profile': 'three fields that depend on that indexing (`xmlns`, `vendor_privilege`, `privilege_id`) are '
+		'not on expanded events.',
 	'data_models': 'Data models and their accelerations read the original sourcetype\'s fields. A compact event '
 		'does not carry them, so data models do not count it.',
 	'tstats_sourcetype': '`tstats` reads the indexed sourcetype, which on a compact event stays the compact one. A '
@@ -109,7 +105,7 @@ BEFORE_MACRO = frozenset(('index', 'host', 'source', 'splunk_server')) | TIME_FI
 # Fields compact events carry as the raw events do (measured: stats and tstats by host and source equal).
 SAME_ON_COMPACT = frozenset(('index', 'host', 'source', 'splunk_server', '_time', '_indextime')) | TIME_FIELDS
 METADATA = SAME_ON_COMPACT | frozenset(('sourcetype', 'eventtype', 'tag'))
-MACROS_OF_THE_APP = re.compile(r'`(?:tx|txf|txf\([^`()]*\)|tenx-inflate|tenx-inflate-debug|tenx-events|tenx-templates)`')
+MACROS_OF_THE_APP = re.compile(r'`(?:tx|tenx-inflate|tenx-inflate-debug|tenx-events|tenx-templates)`')
 APP_COMMANDS = frozenset(('tx', 'tenxsearch'))
 DATA_MODEL_COMMANDS = frozenset(('datamodel', 'pivot'))
 # Generating commands that read no indexed event.
@@ -204,7 +200,7 @@ def worst(results):
 	verdict = min((r.verdict for r in results), key=VERDICTS.index)
 	reasons = [x for r in results if VERDICTS.index(r.verdict) <= VERDICTS.index(verdict) for x in r.reasons]
 	if verdict == LIMIT:
-		reasons += [x for r in results if r.verdict in (NEEDS_TX, NEEDS_TXF) for x in r.reasons]
+		reasons += [x for r in results if r.verdict == NEEDS_TX for x in r.reasons]
 	edits = [r.edit for r in results if r.edit]
 	return Result(verdict, reasons, edits[0] if edits else '')
 
@@ -391,7 +387,7 @@ def minor_breaker(text):
 
 
 def word_limits(leaves, pipe_tx=False):
-	"""The README's limits of the words a search gives `tx` or `txf` (`| tx` with pipe_tx): Results."""
+	"""The README's limits of the words a search gives `tx` (`| tx` with pipe_tx): Results."""
 	found = []
 	for negated, n in leaves:
 		term = term_text(n)
@@ -462,9 +458,9 @@ def _goes_before(term):
 	return bool(m) and m.group(1).lower() in BEFORE_MACRO and '`' not in term
 
 
-def edit_with_macro(search, macro):
+def edit_with_macro(search):
 	"""
-	`search` with `macro` written in front of its search terms: the top-level index, host, source and time terms
+	`search` with `tx` written in front of its search terms: the top-level index, host, source and time terms
 	before it, every other term after it, in their order. None when the search starts with a generating command.
 	"""
 	text = (search or '').strip()
@@ -480,7 +476,7 @@ def edit_with_macro(search, macro):
 	for k, t in enumerate(items):
 		joined = (k > 0 and items[k - 1] in ('OR', 'NOT')) or (k + 1 < len(items) and items[k + 1] == 'OR')
 		(before if _goes_before(t) and not joined else after).append(t)
-	body = ' '.join(before + ['`%s`' % macro] + after)
+	body = ' '.join(before + ['`tx`'] + after)
 	return lead + body + ''.join(' | ' + p for p in parts[1:])
 
 
@@ -730,25 +726,24 @@ def _search(base, rest, move, written, expanded):
 			'as raw ones do (measured: counts by host and source equal).']))
 	elif not other and reads_meta_only:
 		findings.append(Result(NEEDS_TX, [readme('words') if words else readme('no_keywords'),
-			'It reads only the events\' text and metadata, so `tx` serves it (`txf` too).']))
+			'It reads only the events\' text and metadata.']))
 	else:
 		reasons = [readme('words')] if words else ([] if field_names else [readme('no_keywords')])
-		reasons.append(readme('txf') + '.')
+		reasons.append('`tx` gives each expanded event the search-time fields of its original sourcetype.')
 		if 'sourcetype' in field_names:
 			reasons.append(readme('sourcetype'))
-		findings.append(Result(NEEDS_TXF, reasons))
+		findings.append(Result(NEEDS_TX, reasons))
 	findings += macro_limits()
 	if 'xmlns' in keys or 'privilege' in keys:
 		findings.append(Result(LIMIT, [readme('xml_profile')]))
 	if 'date' in keys:
-		findings.append(Result(NOT_CLASSIFIED, ['It reads `date_*` fields: through `txf`, not measured.']))
+		findings.append(Result(NOT_CLASSIFIED, ['It reads `date_*` fields: through `tx`, not measured.']))
 	result = worst(findings)
-	if any(f.verdict in (NEEDS_TX, NEEDS_TXF) for f in findings):
-		macro = 'txf' if any(f.verdict == NEEDS_TXF for f in findings) else 'tx'
+	if any(f.verdict == NEEDS_TX for f in findings):
 		source = written
 		if expanded and _time_in_macro(written, base):
 			source = 'search ' + base.strip() + ''.join(' | ' + p for p in rest)
-		result.edit = edit_with_macro(source, macro) or ''
+		result.edit = edit_with_macro(source) or ''
 	return result
 
 
@@ -1291,10 +1286,8 @@ def _base_result(source, item, move):
 	result.reasons.insert(0, 'It is the base search of %d post-process search%s; the verdict is the worst of theirs.' % (
 		len(item.post), '' if len(item.post) == 1 else 'es'))
 	needs = [p.result.verdict for p in item.post]
-	if item.base is None and any(v in (NEEDS_TX, NEEDS_TXF, LIMIT) for v in needs):
-		own = classify_item(source, item, move)
-		macro = 'txf' if (NEEDS_TXF in needs or own.verdict == NEEDS_TXF or 'txf' in own.edit) else 'tx'
-		result.edit = edit_with_macro(item.search, macro) or ''
+	if item.base is None and any(v in (NEEDS_TX, LIMIT) for v in needs):
+		result.edit = edit_with_macro(item.search) or ''
 	elif item.base is not None:
 		result.edit = ''
 	item.result = result

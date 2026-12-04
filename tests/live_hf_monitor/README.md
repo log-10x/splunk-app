@@ -28,7 +28,7 @@ Every check prints one line, PASS or FAIL, collected in `$W/res/summary.txt`:
   folder's files and lines, and the files the heavy forwarder has finished;
 - keys: every event's text, `_time` to the microsecond, host, source and index, raw against compact
   through `tx`, on four hosts and three sources;
-- fields: `txf` fields against raw, Windows and FortiGate;
+- fields: `tx` fields against raw, Windows and FortiGate;
 - drill: a FortiGate file grows while its Receiver is stopped (`OUT` seconds, 300 by default); every
   event arrives once;
 - clean-up: the job the README prints deletes only files the heavy forwarder has finished, and no

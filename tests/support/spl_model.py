@@ -252,10 +252,6 @@ def evaluate(node, event):
 	raise Unsupported(kind)
 
 
-# What `tenx-wild` stands for in a pipeline the model runs (see Model.step).
-WILD_STEP = 'tenx_wild_step'
-
-
 class Model(object):
 	"""
 	Runs pipelines. `commands` maps a command name (extract, spath, typer, tags) or a full
@@ -268,7 +264,7 @@ class Model(object):
 		self.commands = commands or {}
 		self.lookups = lookups or {}
 		self.macros = macros or {}
-		# What the step before the replay of `txf` reads back from the job (macros.conf [tenx-replay-plan]):
+		# What the step before the replay of `tx` reads back from the job (macros.conf [tenx-replay-plan]):
 		# the fields of a stored replay plan, or tenx_ndnoplan when none was stored, and no word marks.
 		self.plan = plan or 'tenx_ndnoplan'
 
@@ -280,21 +276,15 @@ class Model(object):
 
 	def expand(self, text):
 		for _ in range(5):
-			new = re.sub(r'`([^`]+)`', lambda m: WILD_STEP if m.group(1) == 'tenx-wild' else (
-				'fields - tenx_wild' if m.group(1) == 'tenx-wild-planned' else (
+			new = re.sub(r'`([^`]+)`', lambda m: 'fields - tenx_wild' if m.group(1) == 'tenx-wild' else (
 				'fillnull value=- ' + self.plan + ' tenx_ndnone tenx_wild' if m.group(1) == 'tenx-replay-plan'
-				else self.macros[m.group(1)])), text)
+				else self.macros[m.group(1)]), text)
 			if new == text:
 				return text
 			text = new
 		raise Unsupported('macro recursion')
 
 	def step(self, step, events):
-		if step == WILD_STEP:
-			# The step before the final search of the tx macros (macros.conf [tenx-wild]): with no word
-			# with a wildcard inside it, TERM() or CASE() that needs it, the prefilter stores nothing, and
-			# the step marks nothing and searches `*`.
-			return
 		word = step.split(None, 1)[0]
 		rest = step[len(word):].strip()
 		if word == 'eval':

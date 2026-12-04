@@ -1,39 +1,42 @@
 """
-Replaying only the rules a `txf` search reads.
+Replaying only the rules a `tx` search reads.
 
-`txf` runs the field replay (the `tenx-replay` macro, tenx_replay_builder.py) on every event it
+`tx` runs the field replay (the `tenx-replay` macro, tenx_replay_builder.py) on every event it
 expands: the original sourcetype's field aliases, calculated fields, lookups, event types and tags.
 Splunk's optimizer does not drop replay steps a search never reads (measured on Splunk Enterprise
-10.4.3: `txf` cost the same with the replay's guards removed), so a search such as
-	index=fw `txf` dstip=10.1.2.3 | stats count
-paid for every alias, calculated field and lookup of the FortiGate add-on while it read one field
-that the add-on's extraction sets.
+10.4.3: the macro cost the same with the replay's guards removed), so a search such as
+	index=fw `tx` dstip=10.1.2.3 | stats count
+would pay for every alias, calculated field and lookup of every add-on while it read one field that
+the FortiGate add-on's extraction sets.
 
 How a search gets less: tenxreplay writes, beside the macro, the table of its rules ([tenx:plan] in
-tenx_replay.conf: each rule's id, the fields it writes, the fields it reads, and whether it needs the
-source:: and host:: stanza tests). Every rule in the macro runs inside a guard that passes when the
-field tenx_ndall exists or when the search's plan names the rule (guard()). tenxprefilter reads the
-search, works out the fields it reads after the macro (needed_fields()), closes them over the table
-(closure()), and stores the rules to run on the running job (custom.tenx_replay_plan). `txf` reads that
-back in one subsearch and puts the plan's fields on its events (fillnull), right before the replay.
-The macro starts by setting tenx_ndall unless the plan's marker for this very macro (its generation)
-is there, so the whole replay runs whenever no plan was stored, the plan cannot be read, it was made
-for another version of the macro, or the macro is run by anything other than `txf` (the search
-rewrite, compiled alerts).
+tenx_replay.conf: each rule's id, the fields it writes, the fields it reads, whether it needs the
+source:: and host:: stanza tests, and the original sourcetypes each part applies to). Every rule in the
+macro runs inside a guard that passes when the field tenx_ndall exists or when the search's plan names
+the rule (guard()). tenxprefilter reads the search and stores the rules to run on the running job
+(custom.tenx_replay_plan). `tx` reads that back in one subsearch and puts the plan's fields on its
+events (fillnull), right before the replay. The macro starts by setting tenx_ndall unless the plan's
+marker for this very macro (its generation) is there, so the whole replay runs whenever no plan was
+stored, the plan cannot be read, it was made for another version of the macro, or the macro is run by
+anything other than `tx` (the search rewrite, compiled alerts).
 
-The rest of the search decides. Every one of these runs the whole replay (needed_fields() returns
-None):
+Two things narrow the rules, each only widening when unsure:
+- the indexes the search names (searched_sourcetypes()): only the rules with a part that applies to an
+  original sourcetype recorded in those indexes, or to every sourcetype ([default]), run (index_plan());
+  event types and tags run too;
+- the fields the rest of the search reads (needed_fields()), closed over the table (closure()): only
+  the rules that feed them run, and event types and tags are left out.
+needed_fields() cannot tell, and only the indexes narrow, when:
 - the search returns events (no transforming command, and no `fields` or `table` naming what it
   keeps): every field the events carry is part of the result;
 - a field name with a wildcard (`table *`, `fields dest*`, `values(*)`), eventtype or tag (event
-  types read any field), a command this module does not read, a subsearch, a macro other than the
-  one `txf`, a second `tx` or `txf`, anything before `txf` that is not plain search terms;
-- a search Splunk keeps the events of (statusBuckets above 0, verbose mode: the events tab shows
-  every field), checked by tenxprefilter on the job;
-- the macro is not plain `txf` (txf(<sourcetype>) runs its own unit), or it is not in the search's
-  text at all (a saved search, a data model, a dashboard panel that only references one).
-Reading more fields than a search needs only replays more; never fewer is the requirement, and a field
-any command mentions is taken as read.
+  types read any field), a command this module does not read, a subsearch, or a macro after `tx`;
+- Splunk keeps the search's events (statusBuckets above 0, verbose mode: the events tab shows every
+  field), checked by tenxprefilter on the job.
+Nothing narrows when the search holds more than one `tx`, anything before `tx` that is not plain search
+terms, or no `tx` in its text at all (a saved search, a data model, a dashboard panel that only
+references one). Reading more fields than a search needs only replays more; never fewer is the
+requirement, and a field any command mentions is taken as read.
 """
 import json
 import re
@@ -42,12 +45,15 @@ import re
 PREFIX = "tenx_nd"
 ALL = "tenx_ndall"
 MARK = "tenx_ndm"
+# With the generation after it: opens the event types and tags step of the macro (tenx_replay_builder.every_rule()).
+TAGS = "tenx_ndk"
 # The id of the source:: and host:: stanza tests: no field of its own; needed by any rule whose
 # stanza is one of those, or whose precedence over another stanza tests one.
 SHARED = 0
 
-TXF = "`txf`"
-# The owner of a rule part from [default] or a source:: or host:: stanza: every original sourcetype.
+TX = "`tx`"
+# The owner of a rule part from [default], or from a source:: or host:: stanza when no record says which
+# sourcetypes it matches (tenx_replay_builder.Selection.owner()): every original sourcetype.
 ANY_SOURCETYPE = "*"
 # The tenx_replay.conf stanza of the compact indexes in which no event carried tenx_sourcetype.
 NOCARRIER = "tenx:nocarrier"
@@ -474,9 +480,8 @@ def _pipes(text):
 
 def needed_fields(search, parser):
 	"""
-	The fields a search that runs plain `txf` once reads after it (a set of names), or None when that
-	cannot be told and the whole replay must run. `parser` is tenx_prefilter_parser (tokenize, Parser,
-	macro_call, macro_calls).
+	The fields a search that runs plain `tx` once reads after it (a set of names), or None when that
+	cannot be told. `parser` is tenx_prefilter_parser (tokenize, Parser, macro_call, macro_calls).
 	"""
 	try:
 		return _needed(search or "", parser)
@@ -484,46 +489,34 @@ def needed_fields(search, parser):
 		return None
 
 
-# What a search that runs `txf` or `txf(<sourcetype>)` once stores when it reads no event type and no tag
-# (needed_fields(), tags_skipped()): the field tenx-replay-tags tests before it runs `typer` and `tags`.
+# What a search stores when it reads no event type and no tag (needed_fields()): the field the event types
+# and tags step tests before it runs `typer` and `tags`.
 NOTAGS = PREFIX + "notags"
-TXF_UNIT = re.compile(r"^`txf\([^`()]*\)`$")
 
 
-def tags_skipped(search, parser):
-	"""
-	True when a search that runs `txf(<sourcetype>)` once reads no event type and no tag after it, as
-	needed_fields() tells for plain `txf` (the same rules: a transforming command it reads up to, no
-	wildcard field name, no subsearch or other macro, no command this module does not read). The
-	sourcetype's unit then runs whole, and only the event types and tags step is left out. False when
-	that cannot be told.
-	"""
+def plain_before(search, parser):
+	"""The text before the one plain `tx` of `search` when that text is plain search terms, else None."""
 	try:
-		_needed(search or "", parser, unit=True)
-		return True
-	except Unknown:
-		return False
-
-
-def tx_reads(search, parser):
-	"""The fields a search that runs plain `tx` once reads after it, by the rules of needed_fields(); None when that cannot be told."""
-	try:
-		return _needed(search or "", parser, macro=TX)
+		return _call(search or "", parser)[0]
 	except Unknown:
 		return None
 
 
-TX = "`tx`"
-
-
-def _needed(search, parser, unit=False, macro=TXF):
+def _call(search, parser):
+	"""(the text before the one plain `tx` of `search`, the text after it); Unknown otherwise."""
 	call = parser.macro_call(search)
-	if call is None or parser.macro_calls(search) != 1 or not (call[1] == macro if not unit else TXF_UNIT.match(call[1])):
-		raise Unknown("not one plain %s" % macro.strip("`") if not unit else "not one txf(<sourcetype>)")
+	if call is None or parser.macro_calls(search) != 1 or call[1] != TX:
+		raise Unknown("not one plain tx")
 	before, rest = call[0], search[len(call[0]) + len(call[1]):]
-	plain = _outside_quotes(before)
-	if any(c in plain for c in "|[]`") or "`" in _outside_quotes(rest):
-		raise Unknown("before txf, or a macro after it")
+	if any(c in _outside_quotes(before) for c in "|[]`"):
+		raise Unknown("before tx")
+	return before, rest
+
+
+def _needed(search, parser):
+	rest = _call(search, parser)[1]
+	if "`" in _outside_quotes(rest):
+		raise Unknown("a macro after tx")
 	commands = _pipes(rest)
 	if any("[" in _outside_quotes(c) for c in commands):
 		raise Unknown("subsearch")
@@ -583,10 +576,12 @@ def closure(rules, needed, present=None):
 	return chosen
 
 
-def flags(generation, ids):
-	"""The fields the plan puts on every event: the marker of the macro it was made for, and one field
-	naming the ids, which each guard of those rules matches (tenx_nd<generation>_<id>_..._)."""
-	return "%s%s %s%s_%s" % (MARK, generation, PREFIX, generation, "".join("%d_" % i for i in sorted(ids)))
+def flags(generation, ids, tags=False):
+	"""The fields the plan puts on every event: the marker of the macro it was made for, one field naming
+	the ids, which each guard of those rules matches (tenx_nd<generation>_<id>_..._), and with `tags` the
+	field that opens the event types and tags step."""
+	out = "%s%s %s%s_%s" % (MARK, generation, PREFIX, generation, "".join("%d_" % i for i in sorted(ids)))
+	return out + (" %s%s" % (TAGS, generation) if tags else "")
 
 
 GENERATION = re.compile(r"^[0-9a-f]{8}$")
@@ -634,6 +629,37 @@ def plan_value(table, needed, present=None):
 	if ids is None or len([i for i in ids if i != SHARED]) > MAX_SHARE * max(len(rules), 1):
 		return None
 	return flags(generation, ids)
+
+
+def index_rules(rules, present):
+	"""
+	The ids of the rules with a part that applies to one of the original sourcetypes `present`, or to every
+	sourcetype, and SHARED when one of them needs the stanza tests. A rule whose parts are not recorded is
+	kept.
+	"""
+	chosen = set()
+	for rule in rules:
+		parts = rule[4] if len(rule) > 4 else None
+		if parts is None or any(p[0] == ANY_SOURCETYPE or any(st in present for st in p[0]) for p in parts):
+			chosen.add(rule[0])
+			if rule[3]:
+				chosen.add(SHARED)
+	return chosen
+
+
+def index_plan(table, present, tags=True):
+	"""
+	The value stored on the job for a search whose fields cannot be told: the rules of the original
+	sourcetypes `present` (index_rules()), with event types and tags when `tags`. None for the whole replay:
+	no table, `present` unknown, or the share past MAX_SHARE.
+	"""
+	if table is None or present is None:
+		return None
+	generation, rules = table
+	ids = index_rules(rules, present)
+	if len([i for i in ids if i != SHARED]) > MAX_SHARE * max(len(rules), 1):
+		return None
+	return flags(generation, ids, tags=tags)
 
 
 def _index_rx(pattern):

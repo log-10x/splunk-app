@@ -1365,13 +1365,13 @@ class TenxSplCommands:
 def tags_unread(leading, rest):
 	"""
 	Whether a search reads no event type and no tag: its leading search's terms and the commands after it,
-	read by the rules of txf's replay plan (tenx_replay_plan.tags_skipped). False when that cannot be told.
+	read by the rules of the replay plan (tenx_replay_plan.needed_fields). False when that cannot be told.
 	"""
 	import tenx_replay_plan
-	text = "search `txf(tenx)` " + (leading.get('rawargs') or '')
+	text = "search `tx` " + (leading.get('rawargs') or '')
 	if rest:
 		text += " | " + " | ".join(command.simple_resolved() for command in rest)
-	return tenx_replay_plan.tags_skipped(text, tenx_prefilter_parser)
+	return tenx_replay_plan.needed_fields(text, tenx_prefilter_parser) is not None
 
 
 class TenxSearchBuilder:
