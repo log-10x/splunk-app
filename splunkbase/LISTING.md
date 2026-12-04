@@ -199,6 +199,11 @@ Splunkbase requires a release to run on every version it names.
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
 
+1.3.3:
+
+> - One search macro, `tx`: it expands compact events and gives each event its original source type's add-on fields (aliases, calculated fields, lookups, tags). It runs only the add-on rules a search reads, and only those of the source types the searched indexes hold.
+> - Fields the sender attaches to compact events hold one value each, however long ago the events were indexed.
+
 1.3.2:
 
 > - Overview and Health run with the default `tenx-events` macro, which names compact events by their indexed source type.
