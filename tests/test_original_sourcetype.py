@@ -268,9 +268,9 @@ class TestReplayedCountsAnAttachedFieldOnce:
 	def test_without_the_hold_the_value_is_there_twice(self):
 		full = b.build(STANZAS, [('fortigate_traffic', 'fgt', 'fw1')], LOOKUP_FIELDS, (),
 					   keep_by_sourcetype={'fortigate_traffic': ['srcip', 'action', 'k8s_ns']}).spl()
-		hold = b.held_steps(['action', 'k8s_ns', 'srcip'], 'isnotnull(%s)' % b.RST)
-		assert hold[0] and b.block(b.ANY, hold[0]) in full and b.block(b.ANY, hold[1]) in full
-		unheld = full.replace(' | ' + b.block(b.ANY, hold[0]), '').replace(' | ' + b.block(b.ANY, hold[1]), '')
+		hold = b.attached_steps({'tenx_go1z': ['action', 'k8s_ns', 'srcip']})
+		assert hold[0] and ' | '.join(hold[0]) in full and b.block(b.ANY, hold[1]) in full
+		unheld = full.replace(' | ' + ' | '.join(hold[0]), '').replace(' | ' + b.block(b.ANY, hold[1]), '')
 		out = [visible(e) for e in replay_model(unheld).run(replay_steps('`tenx-replay`'), [replayed_event()])]
 		assert out[0]['srcip'] == ['10.1.2.3', '10.1.2.3']
 

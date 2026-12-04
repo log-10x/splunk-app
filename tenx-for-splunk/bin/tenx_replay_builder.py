@@ -147,7 +147,7 @@ WHOLE = 'tenx_gow'
 AS_IS = 'tenx_asis'
 
 
-def extract_steps(as_read=False, indexed=()):
+def extract_steps(as_read=False, indexed=(), attached=None):
 	"""
 	`extract`, with the events that are not replayed hidden from it when the caller set HIDE.
 	In `tx` (no HIDE) this is the plain `extract`, after `fields - _kv`.
@@ -158,10 +158,16 @@ def extract_steps(as_read=False, indexed=()):
 
 	indexed: indexed fields of the compact events, held aside on the replayed events around
 	`extract` (held_steps()).
+
+	attached: {sourcetype flag: indexed fields its compact events carry}, held aside on that
+	sourcetype's replayed events alone (attached_steps()).
 	"""
 	hold, restore = held_steps(indexed, 'isnotnull(%s)' % RST)
-	if hold:
-		hold, restore = [block(ANY, hold)], [block(ANY, restore)]
+	more, back = attached_steps(attached or {})
+	if hold or more:
+		# Each sourcetype's block stands alone: a foreach inside another with the same placeholders has them
+		# replaced by the outer one.
+		hold, restore = ([block(ANY, hold)] if hold else []) + more, [block(ANY, restore or back)]
 	held = ('tenx_hk_raw', '_raw'), ('tenx_hk_st', 'sourcetype'), ('tenx_hk_src', 'source'), ('tenx_hk_host', 'host')
 	hide = ['eval ' + ', '.join('%s=if(isnull(%s), %s, null())' % (h, RST, f) for h, f in held),
 			'eval _raw=if(isnull(%s), "", _raw), ' % RST + ', '.join(
@@ -224,6 +230,31 @@ def held_restore():
 	return ('foreach %s_* [eval %s=%s, %s=%s, "<<MATCHSTR>>"=if(isnull(%s) OR (mvcount(%s)<mvcount(%s) AND '
 			'mvcount(mvdedup(mvappend(%s, %s)))==mvcount(mvdedup(%s)) AND mvcount(mvdedup(%s))==mvcount(mvdedup(%s))), '
 			'%s, %s)]' % (HELD, f, lines % found, h, lines % held, found, h, f, f, h, h, f, h, held, found))
+
+
+def attached_steps(by_flag):
+	"""
+	(steps before an `extract`, steps after it) that hold aside, on the events each flag of `by_flag` marks,
+	the indexed fields that sourcetype's compact events carry, and put each back as held_restore() says.
+	Held as one list on every replayed event, they cost each event the work of every sourcetype's fields.
+	"""
+	hold = []
+	for flag, names in sorted(by_flag.items()):
+		assigns = []
+		for name in sorted(set(names)):
+			try:
+				lhs, ref, copy = field_lhs(name), field_ref(name), field_lhs('%s_%s' % (HELD, name))
+			except ReplayError:
+				continue
+			# a block runs on every event of a chunk that holds one event of its sourcetype: the others keep
+			# the copy an earlier block made
+			assigns += ['%s=if(isnotnull(%s), %s, %s)' % (copy, flag, ref, field_ref('%s_%s' % (HELD, name))),
+						'%s=if(isnotnull(%s), null(), %s)' % (lhs, flag, ref)]
+		if assigns:
+			hold.append(block(flag, ['eval ' + ', '.join(assigns)]))
+	if not hold:
+		return [], []
+	return hold, [held_restore(), 'fields - %s*' % HELD]
 
 
 def held_names(names):
@@ -1462,7 +1493,14 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 		for name in set().union(*by_st.values()) - everywhere:
 			cleared_on[name] = sorted(st for st in originals if name not in by_st[st])
 	keep_rx = '^(%s)$' % '|'.join(list(KEEP_PATTERNS) + [re.escape(f) for f in names])
-	indexed = held_names(names + list(cleared_on))
+	attached_by_st = None
+	if keep_by_sourcetype is None:
+		indexed = held_names(names + list(cleared_on))
+	else:
+		# Fields declared indexed are held on every replayed event; the others each on the events of the
+		# sourcetypes whose compact events carry them.
+		indexed = held_names(list(DEFAULT_KEEP) + keep_fields)
+		attached_by_st = dict((st, sorted(set(held_names(by_st[st])) - set(indexed))) for st in originals)
 
 	steps = replay.steps
 	owners = {}
@@ -1506,7 +1544,10 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 					   + read_rule_steps(stanzas, originals + sourcetypes, lookup_fields) + [
 		'eval sourcetype=coalesce(%s, sourcetype)' % RST,
 		'eval _kv=if(isnotnull(%s), null(), _kv)' % RST]))
-	steps.extend(extract_steps(as_read=True, indexed=indexed))
+	attached = None
+	if attached_by_st is not None:
+		attached = dict((flags[st], attached_by_st.get(st, ())) for st in sourcetypes)
+	steps.extend(extract_steps(as_read=True, indexed=indexed, attached=attached))
 
 	stats = {}
 	steps.extend(_rules(chosen, flags, lookup_fields, replay.warnings, stats, rejected, bad_lookups, replay.rules, sel))

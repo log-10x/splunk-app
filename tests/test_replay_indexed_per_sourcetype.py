@@ -11,6 +11,7 @@ measured on Splunk Enterprise 10.4.3 for an extraction with MV_ADD.
 import configparser
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -133,6 +134,23 @@ class TestIndexedFieldsPerSourcetype:
 		# a field kept for every sourcetype present is not cleared at all
 		every = b.build(STANZAS, PRESENT, LOOKUP_FIELDS, (), keep_by_sourcetype={'fgt': ['app'], 'win': ['app'], 'ct': ['app']})
 		assert "app=if(isnotnull(tenx_rst)" not in every.spl()
+
+	def test_a_field_is_held_on_the_events_of_the_sourcetypes_that_carry_it(self):
+		spl = b.build(STANZAS, PRESENT, LOOKUP_FIELDS, (), keep_by_sourcetype={'fgt': ['app', 'devid'], 'win': ['k'], 'ct': []}).spl()
+		holds = re.findall(r'foreach (tenx_go[1-9]\d*z)\* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" \[eval (tenx_ih_[^\]]*)\]', spl)
+		held = dict((flag, sorted(re.findall(r'tenx_ih_(\w+)=', body))) for flag, body in holds)
+		flag = lambda st: re.search(r'(tenx_go\d+z)=if\(tenx_rst=="%s",1,null\(\)\)' % st, spl).group(1)
+		assert held == {flag('fgt'): ['app', 'devid'], flag('win'): ['k']}
+		# and comes back once
+		out = run(by_st={'fgt': ['app'], 'win': [], 'ct': []}, evs=[fgt_compact()])
+		assert out[0]['app'] == 'HTTP'
+
+	def test_a_field_two_sourcetypes_carry_keeps_each_events_value(self):
+		# the second sourcetype's step runs on every event of the chunk; the first one's copy is kept
+		w, f = win_compact(), fgt_compact()
+		w['seq'], f['seq'] = 'w1', 'f1'
+		out = run(by_st={'fgt': ['app', 'seq'], 'win': ['seq'], 'ct': []}, evs=[f, w])
+		assert (out[0]['seq'], out[1]['seq']) == ('f1', 'w1')
 
 	def test_a_sourcetype_that_was_not_counted_keeps_what_any_keeps(self):
 		# win has no entry: no compact event of it in the time range that was counted
