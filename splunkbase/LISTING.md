@@ -200,6 +200,10 @@ Splunkbase requires a release to run on every version it names.
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
 
+1.3.5:
+
+> - The first field replay after the app is installed or upgraded reads every compact event, whenever it was indexed, so `tx` gives the add-on fields of events indexed before the install too.
+
 1.3.4:
 
 > - One search macro, `tx`: it expands compact events and gives each event its original source type's add-on fields (aliases, calculated fields, lookups, tags). It runs only the add-on rules a search reads, and only those of the source types the searched indexes hold.
