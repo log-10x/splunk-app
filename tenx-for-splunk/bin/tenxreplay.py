@@ -259,7 +259,9 @@ class TenxReplayCommand(GeneratingCommand):
 		each (original sourcetype, index) in `groups` (_sample_fields), those tenx-extract holds already, and
 		`named`. The replay's clearing step keeps the second on every replayed event and the
 		third per original sourcetype (builder.build keep_by_sourcetype), counted over the events the
-		replay works on, those carrying tenx_sourcetype. An indexed field one sender writes for one
+		replay works on, those carrying tenx_sourcetype. The lexicon and the counts read all time, as a
+		covered sourcetype is kept once set: counted over the time range alone, the names of compact events
+		indexed before it would be lost, and `extract` would add a second value to each of them. An indexed field one sender writes for one
 		sourcetype is then no reason to keep the field of the same name that Splunk set on another
 		sourcetype's compact events when it read them.
 		"""
@@ -271,7 +273,7 @@ class TenxReplayCommand(GeneratingCommand):
 		by_sourcetype = {}
 		# A name tenx-extract holds already stays while tstats still counts it, so a field of a template a later
 		# sample misses is not dropped.
-		seen = (self._lexicon_fields(earliest, latest, indexes) | self._sample_fields(earliest, latest, groups, sampled, began, now)
+		seen = (self._lexicon_fields(*ALL_TIME, indexes=indexes) | self._sample_fields(earliest, latest, groups, sampled, began, now)
 				| set(named) | set(builder.tx_extract_names(self._tx_extract_definition())))
 		candidates = sorted(seen - set(builder.DEFAULT_KEEP) - set(builder.SPLUNK_COMPUTED))
 		candidates = [c for c in candidates if not c.startswith(('_', 'tenx_', 'date_')) and '"' not in c
@@ -279,11 +281,11 @@ class TenxReplayCommand(GeneratingCommand):
 		for at in range(0, len(candidates), COUNTED_PER_SEARCH):
 			chunk = candidates[at:at + COUNTED_PER_SEARCH]
 			funcs = ', '.join('dc("%s") as f%d' % (c, n) for n, c in enumerate(chunk))
-			counts = self._oneshot('| tstats %s where %s' % (funcs, self._events()), earliest, latest)
+			counts = self._oneshot('| tstats %s where %s' % (funcs, self._events(all_time=True)), *ALL_TIME)
 			row = counts[0] if counts else {}
 			names.update(c for n, c in enumerate(chunk) if str(row.get('f%d' % n, '0')) not in ('0', ''))
 			for row in self._oneshot('| tstats %s where %s by %s' % (
-					funcs, self._events(), builder.CARRIER_FIELD), earliest, latest):
+					funcs, self._events(all_time=True), builder.CARRIER_FIELD), *ALL_TIME):
 				st = row.get(builder.CARRIER_FIELD)
 				if st:
 					by_sourcetype.setdefault(st, set()).update(
@@ -461,7 +463,7 @@ class TenxReplayCommand(GeneratingCommand):
 		ranked = lambda counts: [k for k, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 		return {'day': builder.day_of(now), 'by_index_time': bool(self.by_index_time), 'all_time': (earliest, latest) == ALL_TIME,
 				'groups': sorted(groups), 'sourcetypes': ranked(by_st), 'indexes': ranked(by_ix),
-				'lexicon': sorted(self._lexicon_fields(earliest, latest, by_ix)), 'senders': sorted(names),
+				'lexicon': sorted(self._lexicon_fields(*ALL_TIME, indexes=by_ix)), 'senders': sorted(names),
 				'templates': sorted(new), 'config': self._config_digest()}
 
 	def _config_digest(self):
@@ -992,7 +994,7 @@ class TenxReplayCommand(GeneratingCommand):
 			named = builder.rule_field_names(stanzas, [p[0] for p in present if builder.usable_sourcetype(p[0])],
 											 transforms, lookups)
 			keep_all, keep, keep_by_st = self._indexed_fields(
-				earliest, latest, named, groups=[(r[0], r[4]) for r in rows if r[3]], indexes=compact_ix,
+				earliest, latest, named, groups=[(r[0], r[4]) for r in rows if r[3]], indexes=set(compact_ix) | carrier_ix,
 				sampled=sampled, began=began, now=now)
 			not_raw = self._indexed_value_false()
 			renamed = self._renamed(earliest, latest)

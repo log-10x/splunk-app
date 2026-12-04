@@ -923,8 +923,10 @@ def test_the_command_writes_units_aliases_and_what_they_cover():
 	assert out['rows'] == [['app:json', js, 'txf(app:json)', 'shared', 'yes'],
 						   ['app:kv', kv, 'txf(app:kv)', 'app,app_old', 'yes']]
 	# a colon is not valid in a macro name: no alias; txf(app:kv) reaches the unit through md5
-	# both sourcetypes are new, so their sources, hosts and indexes are read over all time once
-	assert len(out['all_time']) == 1 and 'tenx_sourcetype="app:json" OR tenx_sourcetype="app:kv"' in out['all_time'][0]
+	# both sourcetypes are new, so their sources, hosts and indexes are read over all time once; the indexed
+	# field names are read over all time too
+	new_st = [s for s in out['all_time'] if not s.startswith(('| walklex type=field ', '| tstats dc('))]
+	assert len(new_st) == 1 and 'tenx_sourcetype="app:json" OR tenx_sourcetype="app:kv"' in new_st[0]
 	# units before their aliases, every new macro shared with every app
 	writes = [w for w in out['writes_first'] if w[0].startswith('macro')]
 	assert writes == ([['macro-', 'tenx-replay-st-app:kv']] + [['macro+', n] for n in sorted([js, kv])]

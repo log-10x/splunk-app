@@ -223,6 +223,26 @@ def test_the_command_counts_indexed_fields_per_original_sourcetype():
 	assert out['searches'][4] == '| tstats %s where `tenx-events` by tenx_sourcetype' % funcs
 
 
+
+# The hourly rebuild reads by index time, the last 7 days. A covered sourcetype is kept after that, so its
+# indexed fields are counted over every compact event: counted over the 7 days alone, a sourcetype whose
+# compact events are older loses them, and `extract` gives each of those fields a second value.
+INDEX_RANGE = CHILD.replace("got = cmd._indexed_fields('-7d', 'now')",
+	"cmd.index_range = ('-7d', None)\nseen = []\ninner = cmd._rest\n"
+	"cmd._rest = lambda path, data=None, method=None: (seen.append((data or {}).get('earliest_time')), inner(path, data, method))[1]\n"
+	"got = cmd._indexed_fields('0', None)\nsearches = [(s, e) for s, e in zip(searches, [e for e in seen if e is not None])]")
+
+
+def test_indexed_fields_are_counted_over_every_compact_event():
+	with tempfile.TemporaryDirectory() as home:
+		proc = subprocess.run([sys.executable, '-c', INDEX_RANGE, ROOT, home], capture_output=True, text=True, timeout=60)
+	assert proc.returncode == 0, proc.stderr
+	out = json.loads(proc.stdout.strip().splitlines()[-1])
+	counts = [(s, e) for s, e in out['searches'] if s.startswith('| tstats dc(')]
+	assert len(counts) == 2 and all(e == '0' and '_index_earliest' not in s for s, e in counts), counts
+	# the sample of recent events stays in the range
+	assert any('_index_earliest=-7d' in s for s, _ in out['searches'] if 'fieldsummary' in s)
+
 # The names of every original sourcetype in every index, whichever sends most: the newest compact events are all
 # of one source, the others' templates are older, and some of their names are only in the index's lexicon.
 EVERY_SOURCE = CHILD.split('cmd = tenxreplay.TenxReplayCommand()')[0] + r'''
