@@ -192,7 +192,8 @@ its command and replicates the template collection; it is checked on 10.4.3 as a
 1.1.5, and on 9.4.15 and 10.6.0.5 as a fresh install. 1.1.7 changes how fields and dates come out of an expanded event; it is checked on 10.4.3 as an upgrade over 1.1.6, and on 9.4.15 and 10.6.0.5 as a fresh install. 1.2.1 adds the field replay and the field map tool, and changes when template records are stored and how a template whose hash contains `*` is selected. Splunk
 ships on-premises releases every other minor; the odd minors, such as 10.7, run only on Splunk
 Cloud Platform. 1.3.2 is checked on Splunk Cloud Platform 10.7.0.5 as an upgrade over 1.3.1, and as a
-fresh install on Splunk Enterprise 9.4.18 and 10.6.2.5.
+fresh install on Splunk Enterprise 9.4.18 and 10.6.2.5. 1.3.4 changes the search macros and the field
+replay; it is checked on Splunk Cloud Platform 10.7.0.5 as an upgrade over 1.3.2.
 Splunkbase requires a release to run on every version it names.
 
 **Release notes**
