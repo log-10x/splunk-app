@@ -12,7 +12,7 @@ Compact events and their template records come from the Receiver, the Log10x eng
 - [Configuration](#configuration)
 - [Usage](#usage)
 - [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver)
-- [Fields of the Original Sourcetype: txf](#fields-of-the-original-sourcetype-txf)
+- [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)
 - [Which Searches Change When a Source Moves](#which-searches-change-when-a-source-moves)
 - [What to Install on Each Tier](#what-to-install-on-each-tier)
 - [Getting Started](#getting-started)
@@ -155,10 +155,9 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `tenx-inflate` | Expands compact events to their original text |
 | `tenx-inflate-debug` | Same as above but keeps intermediate fields for debugging |
 | `tenx-message(1)` | Utility macro to display messages in search results |
-| `tx` | Written in front of a search: searches compact events by what the original lines say (see Usage) |
-| `txf`, `txf(<sourcetype>)` | `tx` with the search-time fields of the original sourcetype (see [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype-txf)) |
+| `tx` | Written in front of a search: searches compact events by what the original lines say, with the search-time fields of their original sourcetype (see Usage and [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)) |
 | `tenx-events` | Where the compact events are: the index and sourcetype `tx` and the dashboards read |
-| `tenx-raw-events` | Raw events of the same sources, such as those indexed before the Receiver, that `tx` and `txf` return as they are; names none by default (see [Raw Events from Before the Receiver](#raw-events-from-before-the-receiver)) |
+| `tenx-raw-events` | Raw events of the same sources, such as those indexed before the Receiver, that `tx` returns as they are; names none by default (see [Raw Events from Before the Receiver](#raw-events-from-before-the-receiver)) |
 | `tenx-templates` | Where the searchable copies of the templates are, for `tx` |
 
 #### Search Surfaces
@@ -167,7 +166,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 |---------|---------|
 | `` `tx` <search> `` | Macro: searches compact events by what the original lines say, from the search bar, Dashboard Studio, saved searches and alerts (see Usage) |
 | `tenxprefilter` | Generating command the `tx` macro runs once per search, in its subsearch, to select the compact events to expand; not typed |
-| `tenxjobfield` | Generating command the `tx` and `txf` macros run in their last steps' subsearches, to read back what `tenxprefilter` stored on the search; not typed |
+| `tenxjobfield` | Generating command the `tx` macro runs in the subsearches of its later steps, to read back what `tenxprefilter` stored on the search; not typed |
 | `\| tx <search>`, `\| tenxsearch searchstring="..."` | Generating commands that run a rewritten search and write every event out through Python; kept so saved searches written with them keep working |
 | `appserver/static/dashboard.js` + `javascript/search/tenx_search_hook.js` | Loaded on every classic dashboard in an app that carries `dashboard.js`; routes panel searches through `/tenx-search` |
 | `/tenx-search` REST endpoint | Rewrites a search and returns an ordinary job id; what the dashboard hook calls |
@@ -179,7 +178,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 | Consume KV | every 5 minutes | Stores in the KV store every template record indexed since the last one it stored |
 | Backfill KV | not scheduled | The same load from the start of the index, after the KV store was emptied or restored |
 | Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile` so compiled alerts pick up new templates |
-| Rebuild Field Replay | every hour | Runs `tenxreplay`, which writes the replay macros `txf` runs |
+| Rebuild Field Replay | every hour | Runs `tenxreplay`, which writes the replay macros `tx` runs |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` for original sourcetypes not yet covered |
 
 #### Python Scripts
@@ -187,7 +186,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 | Script | Purpose |
 |--------|---------|
 | `tenx_prefilter.py` | The `tenxprefilter` command the `tx` macro runs |
-| `tenx_job_field.py` | The `tenxjobfield` command the `tx` and `txf` macros run |
+| `tenx_job_field.py` | The `tenxjobfield` command the `tx` macro runs |
 | `tenx_prefilter_parser.py` | Reads the words after `tx` as a search and builds the prefilter from them |
 | `tenxsearch.py` | The `tenxsearch` generating command, and the search rewrite the `tx` command shares |
 | `tx.py` | The `tx` generating command |
@@ -203,7 +202,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `tenx_consts.py` | Default configuration constants |
 | `tenx_kv_intf.py` | KV store interface (get/create entries) |
 | `tenx_dml_intf.py` | DML sourcetype interface (submit events) |
-| `tenxreplay.py` | The `tenxreplay` command, run by the Rebuild Field Replay saved searches: writes the replay macros `txf` runs |
+| `tenxreplay.py` | The `tenxreplay` command, run by the Rebuild Field Replay saved searches: writes the replay macros `tx` runs |
 | `tenx_replay_builder.py` | Turns the props of the original sourcetypes into the replay macros |
 | `tenx_search_report.py` | Says which saved searches, alerts and dashboard panels change when a source moves to compact events (see [Which Searches Change](#which-searches-change-when-a-source-moves)) |
 
@@ -271,7 +270,7 @@ before upgrading the app:
 4. Remove any schedule given to Field Map Events Without Fields. Without its search, Splunk logs a
    warning for it at each restart.
 
-Searches on the fields of that source then use `txf`, as for any compact source (see
+Searches on the fields of that source then use `tx`, as for any compact source (see
 [Which Searches Change When a Source Moves](#which-searches-change-when-a-source-moves)).
 
 ### Directory Structure
@@ -367,7 +366,7 @@ The **Backfill KV** saved search holds the same search; the **Run** button does 
 action, so run the search above. A run that stops before it ends leaves stored and copied what it
 finished, and the next run continues; the Health page shows the last run that did not finish.
 
-The Health page counts the template hashes indexed against those stored; `tx` and `txf` warn
+The Health page counts the template hashes indexed against those stored; `tx` warns
 when Consume KV failed, is still loading, or has not run for fifteen minutes.
 
 ### Adding Custom Sourcetypes for Compact Events
@@ -384,7 +383,7 @@ This applies the field extraction that parses compact events into `tenx_hash`, `
 ### Pointing the Pages at Your Compact Events
 
 The app's Overview and Health pages read the `tenx-events` macro, and every `tx`
-and `txf` search starts with it, so it limits what they read as well. Its default,
+search starts with it, so it limits what they read as well. Its default,
 `index=* (sourcetype::tenx_encoded OR tenx_sourcetype::*)`, finds the app's sourcetype, and every
 event that carries `tenx_sourcetype`, in every index that can be searched. Set it to the compact
 index, and add any custom sourcetype, under **Settings > Advanced search > Search macros**. Write each sourcetype in the indexed form `sourcetype::`:
@@ -423,7 +422,7 @@ read; without them, an event can count in a model with those fields empty. A Uni
 compact files carry attached fields only as relay lines (see "Universal Forwarder Relay Lines"), so
 leave out sources whose files hold the compact text alone.
 
-`tx`, `txf` and the dashboards find these events by `tenx_sourcetype` and expand them as before. A field
+`tx` and the dashboards find these events by `tenx_sourcetype` and expand them as before. A field
 the Receiver attached and the expanded text also holds keeps the extracted values alone, once the
 "Rebuild Field Replay" saved searches have run. On the file routes, behind a heavy forwarder or a
 Universal Forwarder, the Receiver attaches the fields with `compactFieldsForm text`, `compactFieldsKey
@@ -508,7 +507,7 @@ a source, put one `modify` filter per value in place of the first one:
 ### Raw Events from Before the Receiver
 
 A source that sent raw events before the Receiver was installed keeps them in its index, next to
-its compact events. `tx` and `txf` read the compact events (`tenx-events`) and the raw events the
+its compact events. `tx` reads the compact events (`tenx-events`) and the raw events the
 `tenx-raw-events` macro names. That macro names none by default, so a search over both periods
 returns only the compact events. To have one search return both, name the raw events there by
 index and sourcetype, in the indexed form:
@@ -518,14 +517,14 @@ index=web (sourcetype::access_combined OR sourcetype::fortigate_traffic)
 ```
 
 Raw events come back as they were indexed, with the fields Splunk gives them; compact events are
-expanded. Search fields across both periods with `txf`: through `tx`, a compact event has only the
-fields in its text, while a raw event also has its add-on's fields. Only `tx` and `txf` read this
+expanded and given the fields of their original sourcetype (see
+[Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)). Only `tx` reads this
 macro; the dashboards and the field replay read `tenx-events` alone.
 
-When the indexes a `tx` or `txf` search reads hold raw events of the original sourcetype of its
+When the indexes a `tx` search reads hold raw events of the original sourcetype of its
 compact events, in its time range, and `tenx-raw-events` does not name them, the search shows a
 warning. The check needs compact events that carry `tenx_sourcetype` (see
-[Fields of the Original Sourcetype](#fields-of-the-original-sourcetype-txf)); without it, set the
+[Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)); without it, set the
 macro when a source moves to the Receiver.
 
 ### Events Sent as Text
@@ -538,9 +537,9 @@ does, so the app tells the two apart by that first character.
 The Receiver's Forward output, which Fluent Bit, Fluentd and Vector read back, starts every compact
 event with `~`. A compact event that reaches Splunk without it is returned as it is, as text.
 
-`tx`, `txf`, the `| tx` command, the dashboard hook and compiled alerts find such an event by the
+The `tx` macro, the `| tx` command, the dashboard hook and compiled alerts find such an event by the
 words of its text and return it as it is, without `tenx_expand_refused`. Its `_time`, and through
-`txf` its fields, are those of a compact event of the same line. The dashboard counts it in its
+the `tx` macro its fields, are those of a compact event of the same line. The dashboard counts it in its
 event totals and shows these events as one row, `(sent as text)`, in its template tables.
 
 A log line that itself starts with `~` is never sent as text: the Receiver makes its template on
@@ -569,15 +568,16 @@ index=myindex earliest=-4h `tx` "payment failed" NOT retry status=500 | stats co
 The words after `tx` are ordinary SPL, applied to the expanded lines. Phrases,
 `field=value`, `field IN (...)`, wildcards at the start or end of a word, `NOT`, `OR`, `AND`
 and parentheses behave as on the original data, with Splunk's precedence. The fields
-are the ones Splunk extracts from the original lines, key=value pairs and JSON alike.
+are the ones Splunk extracts from the original lines, key=value pairs and JSON alike, and those
+the original sourcetype's add-on defines (see [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)).
 
-Under `NOT` through the `tx` and `txf` macros, two kinds of word can return fewer events than on
+Under `NOT` through the `tx` macro, two kinds of word can return fewer events than on
 the original lines: a wildcard inside a word (`Se*Privilege`), and `TERM()` of part of a longer
 term (`TERM(10.2.236.94)` inside `client_ip=10.2.236.94`). Outside `NOT`, both match as on the
 original lines. Under `NOT` in `| tx`, the same words give the exact opposite of the word, which
 can be more events than Splunk's own `NOT` returns on the original lines. `TERM()` of text that
 holds a major breaker, outside `NOT`, and `NOT CASE()` can return more events than on the original
-lines, never fewer. Under `NOT` through the macros, such a `TERM()` can return fewer.
+lines, never fewer. Under `NOT` through the macro, such a `TERM()` can return fewer.
 Searching an IP address, a hostname or an ID works the same way: the words go after `tx`,
 whether they are values or template text.
 
@@ -596,34 +596,30 @@ their SPL. To cover another app's dashboards, copy the file into that app's
 - The index, the compact sourcetype, host and the forwarder's indexed fields narrow what is read when
   they come before `tx`. After it they filter the expanded events, which gives the same
   result more slowly.
-- The sourcetype before or after `tx` is the compact sourcetype (`sourcetype=tenx_encoded`); each
-  event's original sourcetype is in the field `tenx_sourcetype`. To search by the original
-  sourcetype, write `sourcetype=<sourcetype>` after `txf`, which gives each event its original
-  sourcetype and its add-on's fields. `tenx_sourcetype=<sourcetype>` before `tx` selects the same
-  events with only the fields Splunk extracts from the event's text, so a field an add-on defines
-  matches nothing there. A search that names the original sourcetype in place of the compact one
-  stops with a message saying so. Splunk shows the first 256 characters of that message, which says
+- The sourcetype before `tx` is the compact sourcetype (`sourcetype=tenx_encoded`); each event's
+  original sourcetype is in the field `tenx_sourcetype`, and `tx` gives it to each event as
+  `sourcetype`. To search by the original sourcetype, write `tenx_sourcetype=<sourcetype>` before
+  `tx`, or `sourcetype=<sourcetype>` after it. A search that names the original sourcetype before
+  `tx` stops with a message saying so. Splunk shows the first 256 characters of that message, which says
   first what to write; it is whole when it names one sourcetype of up to 21 characters.
 - `tx` inside another subsearch (`append`, `join`) or wrapped in another macro cannot read
   its own words. It then expands every compact event in range and applies the words after,
-  with a warning: the same result, more slowly. A search that holds more than one `tx` or `txf`
+  with a warning: the same result, more slowly. A search that holds more than one `tx`
   does the same for each of them. Inside another subsearch, and in a search that holds more than
-  one `tx` or `txf`, a wildcard inside a word (`Se*Privilege`) and `TERM()` of part of a longer term
+  one `tx`, a wildcard inside a word (`Se*Privilege`) and `TERM()` of part of a longer term
   match as after a pipe, so they can return more events than the same search on the original lines.
 - A compact event is one record the forwarder sent: a stack trace the forwarder joined into one
   record is one event, a count counts events, and words joined with AND can match on different lines
   of one event.
 
-When `tx` or `txf` stops a search, the search fails with a message. The search bar, dashboard panels
+When `tx` stops a search, the search fails with a message. The search bar, dashboard panels
 and Jobs show it; a REST job holds it (on Splunk 10.0 through 10.6 the job also ends FAILED), and a
 oneshot job returns it. The REST export endpoint returns it with `output_mode=xml`; with `csv`, and
 on Splunk 10.4 and 10.6 with `json`, it returns HTTP 200 and an empty body, as Splunk does for any
 search that fails while running, so treat an empty export as a failure. A scheduled alert that stops
 does not fire, and its job holds the message: on Splunk 9.4 the job ends DONE and the scheduler log
 records the run as a success with no results; on 10.4 and 10.6 the job ends FAILED and `splunkd.log`
-holds the message. `txf(<sourcetype>)` for a sourcetype without a field
-replay is refused before the search runs, on every path. A saved search with such a macro cannot be
-saved, and one whose replay is removed later is skipped, with the message in the scheduler log.
+holds the message.
 
 **How `tx` chooses the events to expand.** Its subsearch runs `tenxprefilter` once per
 search. The command reads the search's own text, takes the words after `tx`, finds which
@@ -816,7 +812,7 @@ compact events to the compact index.
 ```
 
 The `modify` filter gives each record the sourcetype its raw events have, and
-`event_field tenx_sourcetype $tenx_sourcetype` sends it as an indexed field, which `txf` reads and
+`event_field tenx_sourcetype $tenx_sourcetype` sends it as an indexed field, which `tx` reads and
 [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) uses.
 
 A multi-line source takes a multiline parser with `flush_timeout 30000` on its `tail` input, as the
@@ -839,31 +835,31 @@ events not written` or `forward output closed with events not delivered` names e
 did not hand back to Fluent Bit, which are lost. The HEC token is read by the second Fluent Bit
 process only, and does not reach the Receiver or its log.
 
-## Fields of the Original Sourcetype: `txf`
+## Fields of the Original Sourcetype
 
-`tx` gives an expanded event the fields Splunk extracts from its text. The `txf` macro also
-applies the search-time knowledge of the event's original sourcetype, as its add-on defines it:
-field extractions, aliases, calculated fields, lookups, event types and tags. It is written where
-`tx` goes:
+`tx` gives an expanded event the search-time knowledge of its original sourcetype, as its add-on
+defines it: field extractions, aliases, calculated fields, lookups, event types and tags.
 
 ```spl
-index=wineventlog `txf` tag=authentication action=failure
-index=wineventlog `txf(XmlWinEventLog)` EventCode=4625 | stats count by user
+index=wineventlog `tx` tag=authentication action=failure
+index=wineventlog `tx` EventCode=4625 | stats count by user
 ```
 
-`txf(<sourcetype>)` applies the rules of that one sourcetype and starts faster. It returns the other compact events in range as well, without those rules, so where an index holds other sourcetypes, name the sourcetype too: `tenx_sourcetype=<sourcetype>` before the macro, or `sourcetype=<sourcetype>` after it. `txf` applies the
-rules of every original sourcetype the app has recorded in the compact indexes, up to
-`replay_max_sourcetypes` (tenx_config.conf), the busiest first. Where their rules would take more
+`tx` holds the rules of every original sourcetype the app has recorded in the compact indexes, up
+to `replay_max_sourcetypes` (tenx_config.conf), the busiest first. Where their rules would take more
 commands than one Splunk search runs, or more characters than `replay_max_macro_chars` when it is
-set, it holds the busiest sourcetypes, a `txf` search over an index that holds one of the others
-shows a warning naming it, and `txf(<sourcetype>)` applies that sourcetype's rules.
+set, it holds the busiest sourcetypes, and a `tx` search over an index that holds one of the others
+shows a warning naming it.
 
-When a `txf` search transforms its events (`stats`, `chart`, `timechart`, `top`, `rare`, `table`,
-or `fields` naming the fields kept), `txf` applies only the rules that produce the fields the search
-reads. It applies every rule in verbose mode, when the search returns events, and when it cannot tell
-which fields the search reads.
+Each search runs only the rules it needs. When a search transforms its events (`stats`, `chart`,
+`timechart`, `top`, `rare`, `table`, or `fields` naming the fields kept), `tx` applies only the
+rules that produce the fields the search reads. In verbose mode, when the search returns events, and
+when `tx` cannot tell which fields the search reads, it applies the rules of the original
+sourcetypes recorded for the indexes the search names, event types and tags included, or every
+rule when it names no index. It applies every rule when the search holds more than one `tx`, or
+anything but search terms before `tx`.
 
-A field comparison after `txf` reads every compact event in range. When the value is written in the
+A field comparison after `tx` reads every compact event in range. When the value is written in the
 event (an event code, a user name), write it as a word too (`EventCode=4625 4625`): the same events,
 read from those holding it. With the Windows add-on, a comparison on a Windows field does not narrow
 the search, because the add-on computes or renames those fields; write the value as a word too, as
@@ -952,12 +948,12 @@ To set it up:
    read take their names from the data and are not cleared on replayed events: names that a
    key=value or JSON extraction takes from the text cannot be listed in advance.
 
-A compact event without `tenx_sourcetype` is expanded and extracted exactly as by `tx`.
+A compact event without `tenx_sourcetype` gets the fields Splunk extracts from its text.
 
 Checked with Splunk Add-on for Microsoft Windows 12.0.0, Splunk Add-on for AWS 8.3.1 and the Fortinet FortiGate Add-on for Splunk 1.6.10 against the same events indexed raw; the results are in the [listing's checks](https://github.com/log-10x/splunk-app/blob/main/splunkbase/LISTING.md#checks-run-on-this-package).
 
 With the Windows add-on's index-time XML profile (`XML_INDEXED_EXTRACTIONS_PIPELINE = typing`), raw
-events also carry fields Splunk indexes from the XML. `txf` gives the add-on's search-time fields,
+events also carry fields Splunk indexes from the XML. `tx` gives the add-on's search-time fields,
 so three fields that depend on that indexing (`xmlns`, `vendor_privilege`, `privilege_id`) are not
 on expanded events. `linecount` and `punct` are computed by Splunk from the compact text it indexes,
 so on expanded events they differ from the raw event's.
@@ -970,7 +966,7 @@ and events such a filter drops are indexed and counted against the license. To k
 same holds for the index-time rules of the original sourcetype on the indexers; `tenxreplay` names
 such a mask in `masked_at_index_time`.
 
-Through `txf`, a field whose name holds `*`, such as the JSON key `"a*"`, has each value twice on an
+Through `tx`, a field whose name holds `*`, such as the JSON key `"a*"`, has each value twice on an
 event the sender passed whole; on a compact event it is as on the raw event.
 
 For FortiGate, the sender sets `tenx_sourcetype` to `fortigate_traffic`, `fortigate_utm`,
@@ -1019,13 +1015,12 @@ time terms before it, every other term after it.
 | Verdict | Meaning |
 |---|---|
 | unchanged | Runs as written and returns what it returns on the raw events |
-| needs tx | `tx` in front of its search terms; it reads only the events' text |
-| needs txf | `txf` in front of its search terms |
+| needs tx | `tx` in front of its search terms |
 | limit | A shape this README lists as behaving differently on compact events; the reason quotes it |
 | not classified | A macro the tool cannot expand, `map`, `savedsearch`, a subsearch that writes search terms, a dashboard token without a default, or a shape not measured |
 | not affected | Reads none of the moved data |
 
-Searches of compact events need `tx` or `txf`, except searches that count by index, host and
+Searches of compact events need `tx`, except searches that count by index, host and
 source. Data models and their accelerations read the original sourcetype's fields. A compact event
 does not carry them, so data models do not count it. `tstats` reads the indexed sourcetype, which
 on a compact event stays the compact one. A `tstats` search by or on the original sourcetype
@@ -1062,7 +1057,7 @@ writes holds a folder with the package archive inside.
 The whole app also works on indexers and heavy forwarders, and its scheduled searches then run
 there with nothing to do. Replacing the whole app with the `_indexers` package on the indexers, or
 the reverse, takes one rolling restart; updating the whole app in place takes none. The template
-collection reaches the indexers in the knowledge bundle, so `tx` and `txf` need nothing more on
+collection reaches the indexers in the knowledge bundle, so `tx` needs nothing more on
 them. A template stored by Consume KV reaches them with the next bundle, about a minute later;
 until then its events come back compact, with `tenx_expand_refused` set to `no-template`. For about
 a minute after the app is installed on a search head, its template lookup has not reached the
@@ -1073,7 +1068,7 @@ as events of the search head it runs on. Create that index where the search head
 indexed: on the search head, or on the indexers when the search head forwards its data to them.
 Where it is missing, Splunk drops the copies with a warning in `splunkd.log`, and the search
 rewrite (the `| tx` and `| tenxsearch` commands, the dashboard hook, compiled alerts) misses words
-that only templates hold. The `tx` and `txf` macros read the KV store and do not use the copies.
+that only templates hold. The `tx` macro reads the KV store and does not use the copies.
 
 ### Receiver Beside a Heavy Forwarder
 

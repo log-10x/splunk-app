@@ -244,8 +244,8 @@ pass_t(){ fluent t; uf_pass t; settle t; hops t; kv_load; check_t; }
 check_t(){ expanded t
   spq "| tenxreplay" > "$W/res/replay_t.csv"
   for s in win win2 fgt fgt2; do keys t $s tx; done
-  python3 "$HERE/fields.py" "$W" $SH t_win _rawmd5,host "search index=hfm_tr_win | eval _rawmd5=md5(_raw)" "search index=hfm_t_win \`txf\` | eval _rawmd5=md5(_raw)"
-  python3 "$HERE/fields.py" "$W" $SH t_fgt _rawmd5,host "search index=hfm_tr_fgt | eval _rawmd5=md5(_raw)" "search index=hfm_t_fgt \`txf\` | eval _rawmd5=md5(_raw)" 0 +10y
+  python3 "$HERE/fields.py" "$W" $SH t_win _rawmd5,host "search index=hfm_tr_win | eval _rawmd5=md5(_raw)" "search index=hfm_t_win \`tx\` | eval _rawmd5=md5(_raw)"
+  python3 "$HERE/fields.py" "$W" $SH t_fgt _rawmd5,host "search index=hfm_tr_fgt | eval _rawmd5=md5(_raw)" "search index=hfm_t_fgt \`tx\` | eval _rawmd5=md5(_raw)" 0 +10y
 }
 
 # Receiver stop: a FortiGate file grows at RATE lines/s on the forwarder; the Receiver stops for OUT seconds

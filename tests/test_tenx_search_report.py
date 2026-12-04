@@ -40,7 +40,7 @@ class TestReadmeQuotes:
 
 	def test_reason_names_the_readme(self):
 		res = verdict('index=wineventlog NOT Se*Privilege EventCode=4672 | stats count')
-		assert 'README: "Under `NOT` through the `tx` [...] macros' in res.reason
+		assert 'README: "Under `NOT` through the `tx` macro, two kinds' in res.reason
 
 
 # -------------------------------------------------------------------------------------------

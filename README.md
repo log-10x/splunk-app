@@ -213,7 +213,7 @@ Start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timest
 
 Set the `tenx-events` macro to your compact index under **Settings > Advanced search > Search macros**, for example `index=my_compact_index sourcetype::tenx_encoded`. Every `tx` search starts with this macro too, so it uses the indexed form `sourcetype::`.
 
-Where an index also holds raw events of the same sources, such as those indexed before the Receiver, name them in the `tenx-raw-events` macro so that `tx` and `txf` return them too: see [Raw Events from Before the Receiver](tenx-for-splunk/README.md#raw-events-from-before-the-receiver).
+Where an index also holds raw events of the same sources, such as those indexed before the Receiver, name them in the `tenx-raw-events` macro so that `tx` returns them too: see [Raw Events from Before the Receiver](tenx-for-splunk/README.md#raw-events-from-before-the-receiver).
 
 ### Step 5: Load Existing Templates
 
@@ -246,7 +246,7 @@ index=your_logs_index `tx` | head 10
 
 ## Security Sources
 
-The `txf` macro gives expanded events the fields, event types and tags of their original sourcetype. Setup: [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype-txf), [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier). Before a source moves, [the search report](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) lists which of a search head's saved searches, alerts and dashboard panels need an edit.
+The `tx` macro gives expanded events the fields, event types and tags of their original sourcetype. Setup: [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype), [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier). Before a source moves, [the search report](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) lists which of a search head's saved searches, alerts and dashboard panels need an edit.
 
 ## Pages
 
@@ -254,7 +254,7 @@ The `txf` macro gives expanded events the fields, event types and tags of their 
 |------|---------------|
 | **Overview** | Compact events for the chosen time range, the event text volume they save and the reduction, per index and source type; a row opens a `tx` search of that source. Sizes are estimated from a sample of the events; event counts are exact. |
 | **Health** | Six checks, from compact events arriving to every event expanding, including that a search returns the same event as was indexed, and the template store's last load. When there are any, the page lists templates the app refuses to expand and source types whose index-time masking does not apply to compact events. |
-| **Search** | Splunk's search page; write `tx` or `txf` in front of the search terms. |
+| **Search** | Splunk's search page; write `tx` in front of the search terms. |
 | **Alerts** | Compile a search into a scheduled alert that runs as native SPL. |
 
 ## Components
@@ -263,10 +263,9 @@ The `txf` macro gives expanded events the fields, event types and tags of their 
 |-----------|-------------|
 | **Search Hook** | `dashboard.js`, routing each classic dashboard panel's search to the Search Handler |
 | **Search Handler** | `/tenx-search` REST endpoint rewriting a search for compact events |
-| **tx Macro** | Written in front of a search to search compact events by what the lines say, from the search bar, Dashboard Studio, saved searches and alerts |
-| **txf Macro** | `tx` with the search-time fields of the original sourcetype; see [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype-txf) |
-| **tenxreplay Command** | Writes the replay macros `txf` runs, from the search head's props; run by the Rebuild Field Replay saved searches |
-| **Search Report** | `bin/tenx_search_report.py`: says which saved searches, alerts and dashboard panels run unchanged or need `tx` or `txf` when a source moves to compact events; see [Which Searches Change](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) |
+| **tx Macro** | Written in front of a search to search compact events by what the lines say, with the search-time fields of the original sourcetype, from the search bar, Dashboard Studio, saved searches and alerts; see [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype) |
+| **tenxreplay Command** | Writes the replay macros `tx` runs, from the search head's props; run by the Rebuild Field Replay saved searches |
+| **Search Report** | `bin/tenx_search_report.py`: says which saved searches, alerts and dashboard panels run unchanged or need `tx` when a source moves to compact events; see [Which Searches Change](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) |
 | **tenxprefilter Command** | Run once per search by the `tx` macro; reads the search, looks up the templates that carry its words, and selects the compact events to expand |
 | **tx and tenxsearch Commands** | `\| tx <search>` and `\| tenxsearch searchstring="..."`: generating commands that write every event out through Python, kept so saved searches written with them keep working |
 | **tenxrecompile Command** | Recompiles every compiled alert so it picks up new templates |

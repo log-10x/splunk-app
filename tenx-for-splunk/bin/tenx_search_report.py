@@ -74,15 +74,15 @@ README = {
 		'data finds the events where the word is a value and misses the others.',
 	'no_keywords': 'Without `tx`, a keyword search over compact data returns only the events where the word is a '
 		'value, and a search with no keywords returns compact `~hash,...` rows.',
-	'sourcetype': 'The sourcetype before or after `tx` is the compact sourcetype (`sourcetype=tenx_encoded`); each '
-		'event\'s original sourcetype is in the field `tenx_sourcetype`.',
-	'not_words': 'Under `NOT` through the `tx` [...] macros, two kinds of word can return fewer events than on '
+	'sourcetype': 'The sourcetype before `tx` is the compact sourcetype (`sourcetype=tenx_encoded`); each event\'s '
+		'original sourcetype is in the field `tenx_sourcetype`, and `tx` gives it to each event as `sourcetype`.',
+	'not_words': 'Under `NOT` through the `tx` macro, two kinds of word can return fewer events than on '
 		'the original lines: a wildcard inside a word (`Se*Privilege`), and `TERM()` of part of a longer term [...] '
 		'Outside `NOT`, both match as on the original lines.',
 	'pipe_not': 'Under `NOT` in `| tx`, the same words give the exact opposite of the word, which can be more events '
 		'than Splunk\'s own `NOT` returns on the original lines.',
 	'major_term': '`TERM()` of text that holds a major breaker, outside `NOT`, and `NOT CASE()` can return more events '
-		'than on the original lines, never fewer. Under `NOT` through the macros, such a `TERM()` can return fewer.',
+		'than on the original lines, never fewer. Under `NOT` through the macro, such a `TERM()` can return fewer.',
 	'comma': 'A search word after `tx` with a comma outside quotes, such as `4625,` in `4625, 4624`, is matched '
 		'literally by Splunk, so the search stops with a message. Remove the comma, or put the text in quotes.',
 	'punct': '`linecount` and `punct` are computed by Splunk from the compact text it indexes, so on expanded '

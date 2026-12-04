@@ -276,7 +276,7 @@ class TestTxIsTheShippedMacro:
 
 	def test_only_tx_is_shipped_for_users(self):
 		conf = macros()
-		assert not [n for n in conf.sections() if n.startswith('txf')]
+		assert [n for n in conf.sections() if not n.startswith('tenx-')] == ['tx']
 		assert len(b.unit_macro('x')) == len(b.UNIT_PREFIX) + 12
 
 	def test_the_tags_macro_is_the_builders_text(self):
@@ -692,7 +692,7 @@ class TestPrefilterReadsTx:
 
 	def test_other_macros_are_not_read(self):
 		assert pp.text_after_macro('index=x `txfoo` a') is None
-		assert pp.text_after_macro('index=x `txf` a') is None
+		assert pp.text_after_macro('index=x `tx-other` a') is None
 		assert pp.text_after_macro('index=x "`tx`" a') is None
 
 

@@ -118,7 +118,7 @@ class TestWhatASearchReads:
 		'| tstats summariesonly=false count from datamodel=Network_Traffic by All_Traffic.action',
 		'| from datamodel:Network_Traffic.All_Traffic | stats count',
 		# another macro
-		'index=fw `txf(fortigate_traffic)` dstip=10.1.2.3 | stats count',
+		'index=fw `tx-other(fortigate_traffic)` dstip=10.1.2.3 | stats count',
 		# not readable
 		'index=fw `tx` | stats count by "a b"',
 		# a single quote read as a field name's or as a character cuts the commands differently

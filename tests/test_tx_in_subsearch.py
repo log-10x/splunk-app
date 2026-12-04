@@ -265,7 +265,7 @@ class TestSeveralInOneSearch:
 
 	def test_counted_outside_quotes(self):
 		for search, n in (('index=c `tx` a', 1), ('| union [search i `tx` a] [search j `tx` b]', 2),
-						  ('index=w `tx` x | append [search `tx` y]', 2), ('`tx` "`tx`"', 1), ('index=w `txf` x', 0),
+						  ('index=w `tx` x | append [search `tx` y]', 2), ('`tx` "`tx`"', 1), ('index=w `txy` x', 0),
 						  ('| makeresults | map search="search `tx` $w$"', 0), ('`tx` a | eval s="x `tx` y"', 1),
 						  ('`tenx-inflate` | `tx-other`', 0), ('', 0)):
 			assert p.macro_calls(search) == n, search
