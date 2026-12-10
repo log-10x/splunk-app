@@ -304,9 +304,9 @@ class TestTxIsTheShippedMacro:
 		# values read from _raw (test_inflate_values_from_raw.py), by the step that drops the last CR
 		# (test_inflate_trailing_cr.py), by the split of the values (test_inflate_values_from_raw.py), by the hash
 		# read from _raw (test_original_sourcetype.py), by the sub-second step and by the note on the hash check; tenx-events by its marker term
-		# and by its index default
+		# and by its index default; tenx-templates is removed with the copy it named
 		for name in shipped.sections():
-			if name != 'tx':
+			if name not in ('tx', 'tenx-templates'):
 				assert without_marker(without_index_default(without_split(without_values_from_raw(without_empty_guard(without_subsecond(
 					without_text_events(without_trailing_cr(without_hash_step(without_hash_check(stanza_text(ours, name))))))))))) == (
 					stanza_text(base.stdout, name)), name

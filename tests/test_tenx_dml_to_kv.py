@@ -21,7 +21,6 @@ def test_refuses_to_store_when_the_configuration_cannot_be_read(monkeypatch):
 			calls.append((args, kwargs))
 
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', unreadable_config)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', Recorder)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface', Recorder)
 
 	result = tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k'})
@@ -34,7 +33,7 @@ def test_the_fallback_defaults_match_the_shipped_configuration():
 	import configparser, os
 	conf = configparser.ConfigParser(interpolation=None)
 	conf.read(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk', 'default', 'tenx_config.conf'))
-	for key in ('dest_dml_index', 'dml_source_type', 'collection_name'):
+	for key in ('collection_name',):
 		assert tenx_consts.DEFAULT_CONFIG[key] == conf.get('config', key), key
 
 
@@ -84,19 +83,6 @@ class StoreKV:
 		return self.save_many(records)
 
 
-class PureCopies:
-	def __init__(self, *args, **kwargs):
-		self.writes = 0
-		PureCopies.last = self
-
-	def write_pending(self, known=None, deadline=None):
-		self.writes += 1
-		return 0
-
-	def any_pending(self):
-		return False
-
-
 class Dispatches:
 	"""The connection of a run whose records come in its results: records what it posts."""
 	last = None
@@ -135,7 +121,6 @@ def fill_rows(monkeypatch, tmp_path, rows, kv=None, verify=False, refused=None):
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: Dispatches.last)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
 		lambda collection_name=None, **k: refused if collection_name == 'tenx_dml_refused' else kv)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h'}
 	return tenx_dml_to_kv.update_kv_store(settings)
@@ -229,12 +214,11 @@ def test_a_stored_text_that_does_not_give_its_hash_is_replaced_by_one_that_does(
 	# A record stored without the check: a cut copy of the template.
 	record_hash, text = real_template()
 	kv = StoreKV()
-	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, text[:30]), _key=record_hash, search_copy='written')
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, text[:30]), _key=record_hash)
 
 	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
 
 	assert kv.records[record_hash]['pattern'] == text
-	assert kv.records[record_hash]['search_copy'] == 'pending'
 	assert listed() == []
 
 
@@ -255,14 +239,14 @@ def test_an_upgrade_refreshes_a_record_whose_derived_fields_changed(monkeypatch,
 	kv = StoreKV()
 	record = builder().build_kv_record_data('-Sys1', template)
 	record['timestamp_format'] = '%b  %d %H:%M:%S'
-	record['search_copy'] = 'written'
+	record['search_copy'] = 'written'  # a field the app does not write
 	kv.records['-Sys1'] = dict(record, _key='-Sys1')
 
 	fill(monkeypatch, tmp_path, [('-Sys1', template)], kv=kv)
 	stored = kv.records['-Sys1']
 
 	assert stored['timestamp_format'] == '%b  %-d %H:%M:%S'
-	assert stored['search_copy'] == 'written'
+	assert 'search_copy' not in stored
 	assert kv.updates == ['-Sys1']
 
 
@@ -270,7 +254,7 @@ def test_a_refresh_marks_a_stored_text_that_does_not_give_its_hash(monkeypatch, 
 	record_hash, text = real_template()
 	forged = text + ' rewritten'
 	kv = StoreKV()
-	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, forged), _key=record_hash, search_copy='written')
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, forged), _key=record_hash)
 
 	fill(monkeypatch, tmp_path, [(record_hash, forged)], kv=kv, verify=True)
 
@@ -355,7 +339,6 @@ def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None, verify
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
 		lambda collection_name, **k: collections.get(collection_name, kv))
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h',
 				'configuration': configuration or {}}
@@ -713,48 +696,13 @@ def test_a_checkpoint_that_cannot_be_read_is_not_taken_for_a_first_run(monkeypat
 	assert state.records['consume_kv']['loaded_through'] == through
 
 
-class KVCopies:
-	"""The searchable copy over a StoreKV: copies every pending record and marks it written."""
-
-	def __init__(self, kv):
-		self.kv = kv
-		self.copied = []
-
-	def __call__(self, *args, **kwargs):
-		return self
-
-	def any_pending(self):
-		return any(r.get('search_copy') == 'pending' for r in self.kv.records.values())
-
-	def write_pending(self, known=None, deadline=None):
-		keys = [k for k, r in self.kv.records.items() if r.get('search_copy') == 'pending']
-		for k in keys:
-			self.kv.records[k] = dict(self.kv.records[k], search_copy='written')
-		self.copied.extend(keys)
-		return len(keys)
-
-
-def test_a_run_with_no_new_records_writes_the_copies_an_earlier_run_left(monkeypatch, tmp_path):
+def test_a_run_writes_no_event_into_an_index(monkeypatch, tmp_path):
 	base = int(time.time()) - 3600
 	splunk, kv, state = FakeSplunk(flood(3000, base)), StoreKV(), StoreKV()
-	# a run that stored the templates and stopped before writing any copy
 	consume(monkeypatch, tmp_path, splunk, kv, state)
-	assert all(r['search_copy'] == 'pending' for r in kv.records.values())
-	state.records['consume_kv']['rechecked'] = 1  # nothing to read again: no new record either
 
-	copies = KVCopies(kv)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', copies)
-	config = dict(tenx_consts.DEFAULT_CONFIG)
-	import gzip
-	path = tmp_path / 'trigger2.csv.gz'
-	with gzip.open(path, 'wt') as f:
-		f.write('_time\n1794850000\n')
-	splunk.searches.clear()
-	read = tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'configuration': {}})
-
-	assert read == 0
-	assert [q for q in splunk.searches if 'fields templateHash' in q] == []
-	assert len(copies.copied) == 3000
+	assert len(kv.records) == 3000
+	assert not [q for q in splunk.searches if re.search(r'\b(collect|sendalert|outputlookup|tscollect|mcollect)\b', q)]
 	assert state.records['consume_kv']['status'] == 'current'
 
 
@@ -772,40 +720,14 @@ def test_a_run_stopped_from_outside_is_reported_by_the_next(monkeypatch, tmp_pat
 	assert state.records['consume_kv']['run_ended'] >= state.records['consume_kv']['run_started']
 
 
-def test_a_run_that_ends_with_copies_pending_does_not_say_current(monkeypatch, tmp_path):
-	class Stuck(PureCopies):
-		def any_pending(self):
-			return True
-
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', Stuck)
-	base = int(time.time()) - 3600
-	splunk, kv, state = FakeSplunk(flood(100, base)), StoreKV(), StoreKV()
-	import gzip
-	path = tmp_path / 't.csv.gz'
-	with gzip.open(path, 'wt') as f:
-		f.write('_time\n1\n')
-	config = dict(tenx_consts.DEFAULT_CONFIG)
-	config[tenx_util.CONFIG_LOADED] = True
-	config['verify_template_hash'] = 'false'
-	collections = {'tenx_kv_state': state, 'tenx_dml_refused': StoreKV()}
-	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
-	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name, **k: collections.get(collection_name, kv))
-	tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'configuration': {}})
-
-	assert state.records['consume_kv']['status'] == 'loading'
-	assert 'searchable copies are still pending' in state.records['consume_kv']['detail']
-
-
 def test_the_action_sets_limits_above_splunks_defaults():
 	import configparser, os
 	conf = configparser.RawConfigParser(strict=False, interpolation=None)
 	conf.read(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk', 'default', 'alert_actions.conf'))
 	assert int(conf.get('tenx_dml_to_kv', 'maxresults')) >= 1000000
 	assert conf.get('tenx_dml_to_kv', 'maxtime') == '10m'
-	# a run stops itself, with its last slice and copies, well inside maxtime
-	assert tenx_dml_to_kv.RUN_BUDGET_SECONDS + tenx_dml_to_kv.COPY_GRACE_SECONDS + 120 < 600
+	# a run stops itself, with its last slice, well inside maxtime
+	assert tenx_dml_to_kv.RUN_BUDGET_SECONDS + 120 < 600
 
 
 DISPATCH = '/servicesNS/nobody/tenx-for-splunk/saved/searches/Recompile%20Compiled%20Alerts/dispatch'
@@ -833,7 +755,7 @@ def test_records_piped_to_the_action_dispatch_it_too(monkeypatch, tmp_path):
 def test_a_text_that_replaces_a_stored_one_dispatches_it(monkeypatch, tmp_path):
 	record_hash, text = real_template()
 	kv = StoreKV()
-	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, text[:30]), _key=record_hash, search_copy='written')
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, text[:30]), _key=record_hash)
 
 	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
 

@@ -15,7 +15,7 @@ from support.spl_model import Model
 import tenx_consts
 import tenx_dml_to_kv
 import tenx_util
-from test_tenx_dml_to_kv import FakeSplunk, PureCopies, StoreKV, consume, fill
+from test_tenx_dml_to_kv import FakeSplunk, StoreKV, consume, fill
 
 APP = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk'))
 
@@ -43,7 +43,6 @@ def fill_raw(monkeypatch, tmp_path, rows, kv):
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: None)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
 		lambda collection_name=None, **k: refused if collection_name == 'tenx_dml_refused' else kv)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h'}
 	return tenx_dml_to_kv.update_kv_store(settings)
 

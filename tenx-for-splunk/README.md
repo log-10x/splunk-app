@@ -1,6 +1,6 @@
 # Log10x App
 
-Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 through 10.6 and Splunk Cloud Platform (checked on 10.7). The package passes AppInspect's Splunk Cloud checks. 10x replaces repetitive patterns with compact template hashes, and this app expands them back at search time, so every event stays indexed and searchable.
+Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 through 10.6 and Splunk Cloud Platform (checked on 10.7 and 10.8). The package passes AppInspect's Splunk Cloud checks. 10x replaces repetitive patterns with compact template hashes, and this app expands them back at search time, so every event stays indexed and searchable.
 
 Compact events and their template records come from the Receiver, the Log10x engine running beside a log forwarder such as Fluent Bit or Fluentd; [deploying the Receiver](https://doc.log10x.com/apps/receiver/deploy/) is described in the Log10x documentation.
 
@@ -62,11 +62,41 @@ $(yyyy-MM-dd'T'HH:mm:ss.SSS'Z') INFO [main] com.example.Service - Processing req
 At search time, the `tenx-inflate` macro reconstructs the original event by combining the template with the variable values.
 
 The Receiver sends each template once, the first time it sees it after it starts, an upgrade
-included, and Splunk counts template records like any other data; the licence figures in the
-[listing's checks](https://github.com/log-10x/splunk-app/blob/main/splunkbase/LISTING.md#checks-run-on-this-package)
-include them. Compaction fits steady, high-volume sources, where the count of templates levels
-off. On a small or highly varied source, where new templates keep arriving, the template records
-take a larger share of what Splunk counts.
+included, and Splunk counts template records like any other data; every figure in
+[Measured Licence Reduction by Source](#measured-licence-reduction-by-source) includes them.
+Compaction fits steady, high-volume sources, where the count of templates levels off. On a small
+or highly varied source, where new templates keep arriving, the template records take a larger
+share of what Splunk counts.
+
+### Measured Licence Reduction by Source
+
+In the first two rows the Receiver compacts each set with the five arguments of
+[Receiver-side configuration](https://github.com/log-10x/splunk-app/blob/main/README.md#receiver-side-configuration),
+and Splunk indexes the compact events beside the same events sent raw. The third row is the
+published benchmark run: the 10x engine 1.1.139 wrote the compact events to files with lines of
+one event grouped, and a Universal Forwarder read them. The reduction counts the compact events
+plus one send of every template record, against the raw events.
+
+| Source | Events | Raw bytes | Compact event bytes | Template records | Reduction, template records included | Receiver, app, Splunk | How the bytes were counted |
+|---|---:|---:|---:|---:|---:|---|---|
+| Windows Security in XML (`XmlWinEventLog`), five hosts | 8,311 | 10,744,067 | 1,983,272 | 1,880 records, 2,404,772 bytes | 59.2% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | The event text sent to the HTTP Event Collector, which Splunk indexes as `_raw`; 8,311 of 8,311 events indexed on each side, every compact event expanded through `tx` |
+| OpenTelemetry demo application logs (Kubernetes JSON) | 197,430 | 214,841,731 | 74,802,265 | 3,364 records, 2,889,931 bytes | 63.8% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | As above; 197,430 of 197,430 events indexed on each side, every compact event expanded through `tx` |
+| OpenTelemetry demo application logs, through a Universal Forwarder | 197,430 lines in 157,228 events | 214,841,731 | 74,338,244 | 2,988 records, 3,194,224 bytes | 63.9% | Engine 1.1.139, app 1.1.5, Splunk Enterprise 10.4.3 | Splunk's `license_usage.log`, `type=Usage` lines by index ([log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), `results-2026-10-10`) |
+
+The figures hold for the release named in each row; Receiver 1.1.183 loads a security
+symbol library beside its default one. On the raw side, the text sent to the HTTP Event Collector
+and what `license_usage.log` counted for the same OpenTelemetry lines are the same 214,841,731
+bytes. Without the template records, the compact events are 81.5% smaller than raw on the Windows
+set and 65.2% smaller on the application logs. On 199,464 events made of the Windows set copied
+24 times, the Receiver gave the same compact text, 48,089,024 bytes, with its Windows XML field
+profile and without it; the fields the profile attaches add no licence bytes (see
+[What Splunk Counts](#what-splunk-counts)).
+
+Template records come again after a restart: the Receiver sends each template once after each
+start, so a start followed by the same events adds the set's template bytes once more. On these
+sets that is 2,404,772 bytes, 22.4% of the Windows set's raw bytes, and 2,889,931 bytes, 1.3% of
+the application logs'. These are measured sets of events, and none of them is a full day of a
+production source.
 
 ---
 
@@ -101,15 +131,13 @@ take a larger share of what Splunk counts.
         | tenx_dml_to_kv.py       |                                    |
         +------------------------+                                    |
                      |                                                |
-          +----------+----------+                                     |
-          |                     |                                     |
-          v                     v                                     |
-+------------------+  +------------------+                            |
-| KV Store         |  | tenx_dml_pure    |                            |
-| (tenx_dml)       |  | (searchable)     |                            |
-+------------------+  +------------------+                            |
-          |                                                           |
-          +---------------------------+-------------------------------+
+                     v                                                |
+        +------------------------+                                    |
+        | KV Store               |                                    |
+        | (tenx_dml)             |                                    |
+        +------------------------+                                    |
+                     |                                                |
+                     +------------------------+-----------------------+
                                       |
                                       v
                            +--------------------+
@@ -132,7 +160,6 @@ take a larger share of what Splunk counts.
 | Sourcetype | Purpose |
 |------------|---------|
 | `tenx_dml_raw_json` | Receives template definitions as JSON: `{"templateHash":"...", "template":"..."}` |
-| `tenx_dml_pure` | Searchable copy of each template (hash + stripped pattern text). Written with `collect` as sourcetype `stash` and source `tenx_dml_pure`, which Splunk does not count against the licence; copies an install already holds keep sourcetype `tenx_dml_pure` |
 | `tenx_encoded` | Encoded log events in format: `~<hash>,<var0>,<var1>,...`, or `~<hash>` for a template with no values |
 
 #### KV Store Collection
@@ -150,7 +177,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `timestamp_format` | string | Splunk strftime format for timestamp reconstruction |
 | `expand_unsafe` | string | Empty when the template can be expanded; otherwise the reason it cannot (`back-reference`, `multiple-timestamps`, `hash-mismatch`), and the `tenx-inflate` macro leaves its events compact |
 | `pattern_search` | string | Searchable text of the template: separators removed, line breaks as spaces |
-| `search_copy` | string | `pending` until the searchable copy is written, then `written` |
+| `stored_hour` | string | The hour Consume KV last wrote the record (epoch seconds divided by 3,600) |
 
 #### Macros
 
@@ -162,7 +189,6 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `tx` | Written in front of a search: searches compact events by what the original lines say, with the search-time fields of their original sourcetype (see Usage and [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)) |
 | `tenx-events` | Where the compact events are: the index and sourcetype `tx` and the dashboards read |
 | `tenx-raw-events` | Raw events of the same sources, such as those indexed before the Receiver, that `tx` returns as they are; names none by default (see [Raw Events from Before the Receiver](#raw-events-from-before-the-receiver)) |
-| `tenx-templates` | Where the searchable copies of the templates are, for `tx` |
 
 #### Search Surfaces
 
@@ -251,7 +277,7 @@ forwarders, `nullQueue` filters and index routing are not in it.
 
 ### Prerequisites
 
-- Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7; see [Splunk Cloud Platform](#splunk-cloud-platform))
+- Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7 and 10.8; see [Splunk Cloud Platform](#splunk-cloud-platform))
 - Python 3.9 or later, as shipped with those versions of Splunk
 - Admin access to install apps
 
@@ -278,8 +304,7 @@ forwarders, `nullQueue` filters and index routing are not in it.
      `curl -k -u admin https://localhost:8089/services/data/indexes -d name=tenx_dml`, on an indexer
      cluster a `[tenx_dml]` stanza with `repFactor = auto` in an `indexes.conf` of the cluster
      bundle. Templates arrive there as `tenx_dml_raw_json` and count against the Splunk licence
-     like any indexed event; their searchable copy, written there with `collect` (sourcetype
-     `stash`, source `tenx_dml_pure`), does not. Compact events (`tenx_encoded`) go to any index.
+     like any indexed event. Compact events (`tenx_encoded`) go to any index.
 
 5. **Point the app at your compact index:** set the `tenx-events` macro to the compact index.
    Every `tx` search, the Overview and Health pages and the field replay searches start from this
@@ -380,12 +405,6 @@ Located at `$SPLUNK_HOME/etc/apps/tenx-for-splunk/default/tenx_config.conf`:
 
 ```ini
 [config]
-# Index for processed template data
-dest_dml_index = tenx_dml
-
-# Sourcetype for processed templates
-dml_source_type = tenx_dml_pure
-
 # KV store collection name
 collection_name = tenx_dml
 
@@ -1375,12 +1394,9 @@ until then its events come back compact, with `tenx_expand_refused` set to `no-t
 a minute after the app is installed on a search head, its template lookup has not reached the
 indexers yet: a `tx` search then reads no event and says so; retry in a minute.
 
-Consume KV writes the searchable copies of the templates with `collect` into the `tenx_dml` index,
-as events of the search head it runs on. Create that index where the search head's own events are
-indexed: on the search head, or on the indexers when the search head forwards its data to them.
-Where it is missing, Splunk drops the copies with a warning in `splunkd.log`, and the search
-rewrite (the `| tx` and `| tenxsearch` commands, the dashboard hook, compiled alerts) misses words
-that only templates hold. The `tx` macro reads the KV store and does not use the copies.
+Consume KV reads the template records from the `tenx_dml` index and writes them to the KV store
+only. The `tx` macro and the search rewrite (the `| tx` and `| tenxsearch` commands, the dashboard
+hook, compiled alerts) read the templates from the KV store.
 
 ### Receiver Beside a Heavy Forwarder
 
@@ -1479,6 +1495,12 @@ the raw event's. The listing's screenshots come from this run. A second run, on 
 [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) was set
 through the REST API as sc_admin, as its step 3 describes.
 
+Checked on Splunk Cloud Platform 10.8.0.2 with Receiver 1.1.183: 8,311 Windows Security events in
+XML and 197,430 OpenTelemetry demo lines, each indexed raw and compact, and 199,464 Windows events
+with the Windows XML field profile, indexed compact. Every compact event is indexed and
+expands through `tx`, none refused, and the 199,464 profile events are indexed as `XmlWinEventLog`
+with `EventCode` indexed on every one.
+
 ## Getting Started
 
 ### Step 1: Configure the Receiver
@@ -1573,6 +1595,23 @@ text, time, host and source, and 5,000 of 5,000
 application log lines return byte-identical through the HTTP Event Collector event and raw
 endpoints and a file input.
 
+### What Splunk Counts
+
+Every event the Receiver puts in an index, and what Splunk's `license_usage.log` recorded for it:
+
+| Event | Written by | Index and sourcetype | Counted | Measured |
+|---|---|---|---|---|
+| Compact event, `~<hash>,<values>` | The Receiver, through the forwarder | The target index, `tenx_encoded` or the original sourcetype | Its compact text | 74,338,244 bytes, the size of the compact text, on Splunk Enterprise 10.4.3 (the Universal Forwarder row of [Measured Licence Reduction by Source](#measured-licence-reduction-by-source)) |
+| Fields the Receiver attaches, as HTTP Event Collector indexed fields | The forwarder, with the compact event | The compact event's | No bytes | 8,311 compact Windows events counted 3,067,024 bytes with their fields and without them, on Splunk Enterprise 10.4.3 |
+| Template record, `{"templateHash":...,"template":...}` | The Receiver, once per template after each start | `tenx_dml`, `tenx_dml_raw_json` | Its whole text | 3,194,224 bytes for 2,988 records, on Splunk Enterprise 10.4.3 (the same row) |
+| Event sent as text | The Receiver, for an event of 65,535 characters or more, or under `templateCreateAfter` | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
+
+The app itself writes no event into any index. The template store, its load checkpoint and the `tx`
+word cache are the KV store collections `tenx_dml`, `tenx_kv_state` and `tenx_dict_cache`; the
+replay macros and the compiled alerts are configuration. The reduction in
+[Measured Licence Reduction by Source](#measured-licence-reduction-by-source) comes from the compact
+events and the template records, both counted in full.
+
 ### Template Format
 
 Templates use `$` as the variable separator:
@@ -1646,8 +1685,8 @@ The `tenx_dml_builder.py` script converts Java SimpleDateFormat to Splunk strfti
 | Endpoint | Purpose |
 |----------|---------|
 | `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/` | KV store operations |
-| `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/batch_save` | Mark templates whose searchable copy is written |
-| `/servicesNS/nobody/{app}/search/jobs` | Run the `collect` search that writes the searchable copy |
+| `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/batch_save` | Write template records in batches |
+| `/servicesNS/nobody/{app}/search/jobs/export` | Read the template records indexed since the checkpoint |
 
 ### Certificate Checks on splunkd Calls
 

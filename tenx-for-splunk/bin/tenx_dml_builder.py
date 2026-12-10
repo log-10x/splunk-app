@@ -263,6 +263,10 @@ RECORD_PATTERN_TERMINATOR = "pattern_terminator"
 RECORD_TIMESTAMP_FORMAT = "timestamp_format"
 RECORD_EXPAND_UNSAFE = "expand_unsafe"
 RECORD_PATTERN_SEARCH = "pattern_search"
+# The hour (epoch seconds // 3600, as text) in which Consume KV last wrote the record. The `tx`
+# prefilter reads only the records of recent hours when it holds an earlier answer for its words
+# (tenx_prefilter_parser.cache_hours); collections.conf indexes the field.
+RECORD_STORED_HOUR = "stored_hour"
 
 RECORD_HEADERS = [
 	RECORD_PATTERN_HASH, RECORD_PATTERN, RECORD_PATTERN_PARTS, RECORD_PART_0, RECORD_PATTERN_TERMINATOR, RECORD_TIMESTAMP_FORMAT,
