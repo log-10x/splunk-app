@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.error
 
 import tenx_alert_persist
+import tenx_recompile_pass
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ def list_managed_savedsearches(server_connection, owner):
 	return stanzas
 
 
-def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
+def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_pass=None):
 	"""
 	Recompiles every managed saved search visible to `owner` from its search as written,
 	applying only results whose compiled form changed and that are clean, or need only the review
@@ -117,11 +118,42 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
 	command that kept it from finding anything is rewritten without it (counted as `repaired`,
 	see tenx_alert_persist.repaired_search), whether or not its compile needs review: the scheduled
 	pass, every 15 minutes, repairs those alerts after an upgrade with nobody pressing a button.
+
+	last_pass (tenx_recompile_pass.LastPass, the scheduled pass only): the pass ends after listing the
+	alerts when nothing it reads changed since the last pass that completed (`pass` = 'skipped'), and a
+	pass that completes with every alert settled is recorded there.
 	"""
 	summary = {'examined': 0, 'repaired': 0, 'recompiled': 0, 'migrated': 0, 'unchanged': 0,
-		'needs_review': 0, 'skipped': 0, 'drifted': 0, 'errors': 0, 'updated': []}
+		'needs_review': 0, 'skipped': 0, 'drifted': 0, 'errors': 0, 'updated': [], 'pass': 'full'}
+	stanzas = list_managed_savedsearches(server_connection, owner)
 
-	for stanza in list_managed_savedsearches(server_connection, owner):
+	if last_pass is not None:
+		skip = last_pass.unchanged(stanzas)
+		logger.info("Recompile pass {}: {}.".format('skipped' if skip else 'runs', last_pass.why))
+		if skip:
+			summary['pass'] = 'skipped'
+			return summary
+
+	builder = getattr(compiler, 'builder', None)
+	manager = getattr(builder, 'search_manager', None)
+	probes = tenx_recompile_pass.PassProbes(manager) if manager is not None else None
+	if probes is not None:
+		builder.search_manager = probes
+	try:
+		_recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy)
+	finally:
+		if probes is not None:
+			builder.search_manager = manager
+
+	if last_pass is not None and not (summary['errors'] or summary['skipped'] or (probes and probes.unfinished)):
+		last_pass.record(list_managed_savedsearches(server_connection, owner) if summary['updated'] else stanzas)
+
+	return summary
+
+
+def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy):
+	"""recompile_all's loop over the listed stanzas; counts into summary."""
+	for stanza in stanzas:
 		source = tenx_alert_persist.recompile_source(stanza)
 
 		if source is None:
@@ -181,5 +213,3 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
 		except Exception as e:
 			logger.warning("Recompile failed for {} ({}) - {}".format(name, stanza_owner, e))
 			summary['errors'] += 1
-
-	return summary

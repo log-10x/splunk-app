@@ -704,6 +704,7 @@ class TenxSearchCommand(TenxSplCommand):
 				# The budget is spent. Do not dispatch: report the piece as unusable, which
 				# leaves it out of the prefilter.
 				logger.warning("Dictionary budget spent before probing {}.".format(piece))
+				self._note_unfinished()
 				self._probe_cache[piece] = ([], True)
 				return self._probe_cache[piece]
 
@@ -737,9 +738,17 @@ class TenxSearchCommand(TenxSplCommand):
 			if formats is not None:
 				self._timestamp_patterns = [TimestampPattern(fmt) for fmt in formats if fmt]
 			else:
+				if remaining <= 0:
+					self._note_unfinished()
 				logger.warning("Template timestamp formats not read; widening on the generic timestamp shape.")
 
 		return self._timestamp_patterns
+
+	def _note_unfinished(self):
+		"""Tells a recompile pass (tenx_recompile_pass.PassProbes) that a read was left out for want of time."""
+		note = getattr(self.search_manager, 'note_unfinished', None)
+		if callable(note):
+			note()
 
 	def _term_prefilter(self, term_text):
 		"""

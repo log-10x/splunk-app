@@ -404,7 +404,7 @@ def test_the_recompile_search_named_exists():
 	text = open(os.path.join(APP, 'bin', 'tenxreplay.py'), encoding='utf-8').read()
 	assert "RECOMPILE_SEARCH = 'Recompile Compiled Alerts'" in text
 	assert conf.has_section('Recompile Compiled Alerts')
-	assert conf.get('Recompile Compiled Alerts', 'search').strip() == '| tenxrecompile'
+	assert conf.get('Recompile Compiled Alerts', 'search').strip() == '| tenxrecompile skip_unchanged=true'
 
 
 # ---------------------------------------------------------------------------

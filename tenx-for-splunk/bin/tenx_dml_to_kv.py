@@ -17,7 +17,8 @@ Data Flow
    b. Refuse a record whose text does not give its template hash (tenx_template_hash.py)
    c. Reconcile each record with the stored one (reconcile: new, same, replaced, conflict, refreshed)
    d. Write the records that change with batch_save, and each refused record and conflict to the
-      tenx_dml_refused collection
+      tenx_dml_refused collection; before a write, the record `templates_stored` of `tenx_kv_state`
+      takes the time (stamper)
 5. When the run stored a new or replacing template, dispatch "Recompile Compiled Alerts" (recompile_alerts)
 
 A search that returns template records, piped to `| sendalert tenx_dml_to_kv`, has exactly
@@ -322,6 +323,12 @@ STATE_VERSION_SINCE = 'version_since'
 # restored) started: the `tx` prefilter uses no template answer it kept from before then
 # (tenx_prefilter_parser.cache_valid_from).
 STATE_DICT_RESET = 'dict_reset'
+# When a run last wrote a template record, in a record of its own (tenx_recompile_pass.LastPass reads it):
+# stamped before the first write of a run and again before any write STAMP_SECONDS or more after the
+# last stamp, so every record written is saved less than STAMP_SECONDS after a stamp.
+STORED_KEY = 'templates_stored'
+STORED_AT = 'stored_at'
+STAMP_SECONDS = 60
 STATUS_CURRENT = 'current'
 STATUS_LOADING = 'loading'
 STATUS_FAILED = 'failed'
@@ -411,8 +418,10 @@ class TemplateStore:
 	batch_save. A template stored already is read and not written, so loading a record twice
 	changes nothing.
 	"""
-	def __init__(self, kv_intf, dml_builder, verify=True, refused_intf=None):
+	def __init__(self, kv_intf, dml_builder, verify=True, refused_intf=None, before_write=None):
 		self.kv_intf = kv_intf
+		# Called before each batch_save of template records (stamper).
+		self.before_write = before_write
 		self.dml_builder = dml_builder
 		self.limits = kv_intf.batch_limits()
 		self.counts = dict.fromkeys((RECONCILE_CREATED, RECONCILE_SAME, RECONCILE_REPLACED,
@@ -483,6 +492,8 @@ class TemplateStore:
 				writes[key] = record
 
 		self.seconds['build'] += time.time() - began
+		if writes and self.before_write is not None:
+			self.before_write()
 		began = time.time()
 		if writes and not self.kv_intf.save_many(list(writes.values()), self.limits):
 			raise RuntimeError("the KV store did not take {} template records".format(len(writes)))
@@ -618,6 +629,19 @@ def write_state(state_intf, previous, reset=False, **fields):
 	previous.clear()
 	previous.update(state)
 	return state
+
+
+def stamper(state_intf, clock=time.time):
+	"""The TemplateStore before_write that keeps STORED_AT (see there); raises when it cannot be written."""
+	last = []
+
+	def stamp():
+		t = clock()
+		if not last or t - last[0] >= STAMP_SECONDS:
+			if not state_intf.save_batch([{state_intf.KV_KEY: STORED_KEY, STORED_AT: int(t)}]):
+				raise RuntimeError("the time templates were stored could not be written")
+			last[:] = [t]
+	return stamp
 
 
 def load_since(server_connection, store, state_intf, source, start_from=None, now=None, budget=None):
@@ -811,8 +835,14 @@ def update_kv_store(settings):
 			app_name=APP_NAME,
 			owner='nobody')
 
+		stored_intf = tenx_kv_intf.TenxKVInterface(
+			collection_name=STATE_COLLECTION,
+			server_connection=server_connection,
+			app_name=APP_NAME,
+			owner='nobody')
+
 		store = TemplateStore(kv_intf, dml_builder, verify=config_flag(tenx_config.get('verify_template_hash', 'true')),
-			refused_intf=refused_intf)
+			refused_intf=refused_intf, before_write=stamper(stored_intf))
 
 		if 'templateHash' in (reader.fieldnames or []):
 			records = []

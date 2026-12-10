@@ -257,7 +257,7 @@ class TestRestSurface:
 class TestScheduledRecompile:
 	def test_compiled_alerts_are_recompiled_on_a_schedule(self):
 		saved = conf('savedsearches.conf')
-		assert saved.get('Recompile Compiled Alerts', 'search').strip() == '| tenxrecompile'
+		assert saved.get('Recompile Compiled Alerts', 'search').strip() == '| tenxrecompile skip_unchanged=true'
 		assert saved.get('Recompile Compiled Alerts', 'enableSched') == '1'
 		assert conf('commands.conf').get('tenxrecompile', 'filename') == 'tenxrecompile.py'
 		assert os.path.exists(os.path.join(APP, 'bin', 'tenxrecompile.py'))

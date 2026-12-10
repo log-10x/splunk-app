@@ -38,11 +38,11 @@ def fill_raw(monkeypatch, tmp_path, rows, kv):
 	config[tenx_util.CONFIG_LOADED] = True
 	# The hashes here other than the empty template's are made up.
 	config['verify_template_hash'] = 'false'
-	refused = StoreKV()
+	stores = {'tenx_dml_refused': StoreKV(), 'tenx_kv_state': StoreKV()}
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: None)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name=None, **k: refused if collection_name == 'tenx_dml_refused' else kv)
+		lambda collection_name=None, **k: stores.get(collection_name, kv))
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h'}
 	return tenx_dml_to_kv.update_kv_store(settings)
 

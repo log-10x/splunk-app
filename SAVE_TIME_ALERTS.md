@@ -20,11 +20,17 @@ digest of the search it confirmed and the reasons it was flagged for.
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
 the alert when the alert is compiled again. The **Recompile Compiled Alerts** saved search
-runs `| tenxrecompile` at minutes 2, 17, 32 and 47 of every hour, at the end of a **Consume KV**
+runs `| tenxrecompile skip_unchanged=true` at minutes 2, 17, 32 and 47 of every hour, at the end of a **Consume KV**
 run that stores a new template, and when the field replay changes what the search rewrite
 chooses for an index; each run compiles again, from the
 search as written, every alert in this app that the **Alerts** page or `/tenx-alert` compiled,
-whoever owns it. For each such alert, a run writes only the saved search's `search` text and
+whoever owns it. A run stops after listing the alerts when no template was written since the
+last run that compiled them all started, and nothing else a compile reads changed: the alerts,
+the app's settings and field replay units, the app version, and the macros, event types and tags
+the alerts' searches can name. An alert with a subsearch, or a last full run a day old, makes
+it compile every alert, and `| tenxrecompile` run by hand always does. A run with an alert
+to retry, a failed write or a template read that ran out of time leaves no record, so the next
+run compiles every alert. For each such alert, a run writes only the saved search's `search` text and
 its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace, and only
 while that text still equals the compiled form the app last wrote: it applies a new compile
 that differs from that form when the compile is clean, or when each reason it is flagged for

@@ -114,13 +114,15 @@ def fill_rows(monkeypatch, tmp_path, rows, kv=None, verify=False, refused=None):
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
 	config['verify_template_hash'] = 'true' if verify else 'false'
+	state = StoreKV()
 	refused = refused if refused is not None else StoreKV()
 	kv = kv or StoreKV()
-	fill_rows.refused = refused
+	fill_rows.refused, fill_rows.state = refused, state
+	stores = {'tenx_dml_refused': refused, 'tenx_kv_state': state}
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: Dispatches.last)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name=None, **k: refused if collection_name == 'tenx_dml_refused' else kv)
+		lambda collection_name=None, **k: stores.get(collection_name, kv))
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h'}
 	return tenx_dml_to_kv.update_kv_store(settings)
@@ -770,3 +772,13 @@ def test_a_refused_dispatch_leaves_the_run_stored(monkeypatch, tmp_path, caplog)
 	assert consume(monkeypatch, tmp_path, splunk, kv, state) == 10
 	assert len(kv.records) == 10 and state.records['consume_kv']['status'] == 'current'
 	assert any('could not be dispatched' in r.getMessage() for r in caplog.records if r.levelname == 'WARNING')
+
+
+def test_a_run_that_writes_a_template_stamps_when_and_one_that_writes_none_does_not(monkeypatch, tmp_path):
+	kv = StoreKV()
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
+	stamped = fill_rows.state.records['templates_stored']['stored_at']
+	assert abs(stamped - time.time()) < 5 and kv.writes == ['-Abc123xyz']
+
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
+	assert 'templates_stored' not in fill_rows.state.records and kv.writes == ['-Abc123xyz']
