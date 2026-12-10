@@ -97,12 +97,26 @@ class PureCopies:
 		return False
 
 
+class Dispatches:
+	"""The connection of a run whose records come in its results: records what it posts."""
+	last = None
+
+	def __init__(self):
+		self.posts = []
+		Dispatches.last = self
+
+	def post(self, url, data):
+		self.posts.append(url)
+		return {}
+
+
 def fill(monkeypatch, tmp_path, records, kv=None):
 	return fill_rows(monkeypatch, tmp_path, [{'_raw': '', 'templateHash': h, 'template': t} for h, t in records], kv)
 
 
 def fill_rows(monkeypatch, tmp_path, rows, kv=None):
 	import csv, gzip
+	Dispatches()
 	path = tmp_path / 'results.csv.gz'
 	with gzip.open(path, 'wt', newline='') as f:
 		writer = csv.DictWriter(f, fieldnames=['_raw', 'templateHash', 'template'])
@@ -113,7 +127,7 @@ def fill_rows(monkeypatch, tmp_path, rows, kv=None):
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
-	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: None)
+	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: Dispatches.last)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface', (lambda *a, **k: kv) if kv else StoreKV)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 
@@ -251,11 +265,18 @@ import pytest
 class FakeSplunk:
 	"""search/jobs/export over template records held as (index time, hash, template)."""
 
-	def __init__(self, records):
+	def __init__(self, records, refuse_dispatch=False):
 		self.records = list(records)
 		self.searches = []
+		self.dispatched = []
+		self.refuse_dispatch = refuse_dispatch
 
 	def post(self, url, data, params=None, output_mode='json', read_result=True):
+		if url.endswith('/dispatch'):
+			if self.refuse_dispatch:
+				raise RuntimeError('HTTP Error 403')
+			self.dispatched.append(url)
+			return {}
 		assert url.endswith('/search/jobs/export') and not read_result
 		search = data['search']
 		self.searches.append(search)
@@ -732,3 +753,41 @@ def test_the_action_sets_limits_above_splunks_defaults():
 	assert conf.get('tenx_dml_to_kv', 'maxtime') == '10m'
 	# a run stops itself, with its last slice and copies, well inside maxtime
 	assert tenx_dml_to_kv.RUN_BUDGET_SECONDS + tenx_dml_to_kv.COPY_GRACE_SECONDS + 120 < 600
+
+
+DISPATCH = '/servicesNS/nobody/tenx-for-splunk/saved/searches/Recompile%20Compiled%20Alerts/dispatch'
+
+
+def test_a_run_that_stores_a_new_template_dispatches_the_recompile(monkeypatch, tmp_path):
+	base = int(time.time()) - 3600
+	splunk, kv, state = FakeSplunk(flood(300, base)), StoreKV(), StoreKV()
+
+	consume(monkeypatch, tmp_path, splunk, kv, state)
+	assert splunk.dispatched == [DISPATCH]
+
+	# the next run reads the overlap, stores nothing new, and dispatches nothing
+	consume(monkeypatch, tmp_path, splunk, kv, state)
+	assert splunk.dispatched == [DISPATCH]
+
+
+def test_records_piped_to_the_action_dispatch_it_too(monkeypatch, tmp_path):
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)])
+	assert Dispatches.last.posts == [DISPATCH]
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=StoreKV.last)
+	assert Dispatches.last.posts == []
+
+
+def test_a_longer_text_under_a_stored_hash_dispatches_it(monkeypatch, tmp_path):
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', '$(yyyy-MM-dd HH:mm:ss) INFO payment')])
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=StoreKV.last)
+	assert StoreKV.last.records['-Abc123xyz']['pattern'] == TEMPLATE_A
+	assert Dispatches.last.posts == [DISPATCH]
+
+
+def test_a_refused_dispatch_leaves_the_run_stored(monkeypatch, tmp_path, caplog):
+	base = int(time.time()) - 3600
+	splunk, kv, state = FakeSplunk(flood(10, base), refuse_dispatch=True), StoreKV(), StoreKV()
+
+	assert consume(monkeypatch, tmp_path, splunk, kv, state) == 10
+	assert len(kv.records) == 10 and state.records['consume_kv']['status'] == 'current'
+	assert any('could not be dispatched' in r.getMessage() for r in caplog.records if r.levelname == 'WARNING')

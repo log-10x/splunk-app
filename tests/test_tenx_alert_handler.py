@@ -178,3 +178,35 @@ class TestApplyPartialFailure(object):
 def tenx_alert_compiler_module():
 	import tenx_alert_compiler
 	return tenx_alert_compiler
+
+
+class TestConfirmationIsRecorded(object):
+	def _handle(self, monkeypatch, result, confirm):
+		monkeypatch.setattr(tenx_alert_compiler_module(), 'TenxAlertCompiler', lambda builder: FakeCompiler(result))
+		monkeypatch.setattr(tenx_alert_handler.tenx_util, 'get_tenx_config', lambda **k: {})
+		conn = MockConn()
+		monkeypatch.setattr(tenx_alert_handler.tenx_util, 'ServerConnection', lambda **k: conn)
+		form = [('search', result.original_search), ('name', 'n')] + ([('confirm', 'true')] if confirm else [])
+		out = _handler().handle(TestApplyPartialFailure()._in_string(form))
+		return out, conn
+
+	def test_a_confirmed_review_is_stored_with_the_search_it_covers(self, monkeypatch):
+		result = AlertCompileResult(AlertStrategy.NATIVE, 'NATIVE', 'sourcetype=tenx_encoded x NOT y',
+									needs_review=True, reason='NOT', review_codes=('not',))
+		out, conn = self._handle(monkeypatch, result, confirm=True)
+		assert out['payload']['applied'] is True
+		meta = conn.posts_to(CONF)[0][2]
+		assert meta[tenx_alert_persist.CONFIRMED_REVIEW_KEY] == tenx_alert_persist.confirmation(result)
+		assert tenx_alert_persist.confirmed_codes(meta[tenx_alert_persist.CONFIRMED_REVIEW_KEY],
+												  result.original_search) == frozenset(['not'])
+
+	def test_a_clean_compile_clears_it(self, monkeypatch):
+		result = AlertCompileResult(AlertStrategy.NATIVE, 'NATIVE', 'sourcetype=tenx_encoded x')
+		out, conn = self._handle(monkeypatch, result, confirm=False)
+		assert conn.posts_to(CONF)[0][2][tenx_alert_persist.CONFIRMED_REVIEW_KEY] == ''
+
+	def test_the_compile_page_still_asks_without_confirm(self, monkeypatch):
+		result = AlertCompileResult(AlertStrategy.NATIVE, 'NATIVE', 'sourcetype=tenx_encoded x NOT y',
+									needs_review=True, reason='NOT', review_codes=('not',))
+		out, conn = self._handle(monkeypatch, result, confirm=False)
+		assert out['payload']['applied'] is False and conn.calls == []

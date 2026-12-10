@@ -92,6 +92,7 @@ import logging
 import json
 import gzip
 import csv
+import urllib.parse
 
 
 # ============================================================================
@@ -704,6 +705,29 @@ def load_since(server_connection, store, state_intf, dml_intf, source, start_fro
 	return read
 
 
+# The saved search that recompiles the compiled alerts (savedsearches.conf).
+RECOMPILE_SEARCH = 'Recompile Compiled Alerts'
+
+
+def recompile_alerts(server_connection, store):
+	"""
+	Dispatches RECOMPILE_SEARCH when this run stored a new template, or a longer text under a stored
+	hash, so compiled alerts select its events from their next run on. Returns whether it dispatched.
+	"""
+	stored = store.counts[RECONCILE_CREATED] + store.counts[RECONCILE_REPLACED]
+	if not stored:
+		return False
+	try:
+		server_connection.post('/servicesNS/nobody/%s/saved/searches/%s/dispatch' % (
+			APP_NAME, urllib.parse.quote(RECOMPILE_SEARCH, safe='')), {})
+	except Exception as e:
+		logger.warning("{} new templates stored, but '{}' could not be dispatched ({}); compiled alerts take "
+			"them at its next scheduled run.".format(stored, RECOMPILE_SEARCH, e))
+		return False
+	logger.info("{} new templates stored; dispatched '{}'.".format(stored, RECOMPILE_SEARCH))
+	return True
+
+
 def update_kv_store(settings):
 	"""
 	Stores template records in the KV store and writes the searchable copy of new templates.
@@ -716,6 +740,8 @@ def update_kv_store(settings):
 	  indexed since the checkpoint is read by this action itself and stored, and the checkpoint
 	  moves past them (load_since). The parameter `from` (an index time; 0 for all) loads from
 	  there instead: `| makeresults | sendalert tenx_dml_to_kv param.from=0`.
+
+	A run that stores a new template dispatches the recompile of compiled alerts (recompile_alerts).
 
 	Returns the number of records read, or -1 in case of unexpected errors.
 	"""
@@ -798,6 +824,7 @@ def update_kv_store(settings):
 			read = load_since(server_connection, store, state_intf, dml_intf, source, start_from=start_from)
 
 		logger.info("Processing summary: read={}, written={}, {}".format(read, store.written, store.summary()))
+		recompile_alerts(server_connection, store)
 
 		return read
 	except Exception as e:

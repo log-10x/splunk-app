@@ -182,7 +182,7 @@ Four saved searches run on a schedule, on the search head:
 | Saved search | Schedule | What it reads and does |
 |--------------|----------|------------------------|
 | Consume KV | every 5 minutes | Reads the template records indexed since the last one it stored, and stores them in the KV store. A longer interval delays new templates and skips none |
-| Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates, and rewrites an alert only when its compiled form changed |
+| Recompile Compiled Alerts | every 15 minutes, and after a Consume KV run that stores a new template | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates, and rewrites an alert only when its compiled form changed |
 | Rebuild Field Replay | every hour | Runs `tenxreplay`, a `tstats` over the compact events indexed in the last 7 days, which writes the replay macros `tx` runs; it writes nothing when nothing changed |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay only for an original sourcetype it does not cover yet |
 
@@ -208,6 +208,7 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 | `tenx_dml_to_kv.py` | Alert action that populates KV store from template JSON |
 | `tenx_dml_builder.py` | Core logic for parsing templates into KV-storable format |
 | `tenx_util.py` | Utility functions (REST client, logging, config loading) |
+| `tenx_tls.py` | The certificate check of every call to splunkd, from `server.conf` |
 | `tenx_consts.py` | Default configuration constants |
 | `tenx_kv_intf.py` | KV store interface (get/create entries) |
 | `tenx_dml_intf.py` | DML sourcetype interface (submit events) |
@@ -685,9 +686,29 @@ whether they are values or template text. A wildcard inside a word and `TERM()` 
 longer term match as on the original lines outside `NOT`; [Words Under `NOT`](#words-under-not)
 covers them under `NOT`.
 
-**Classic dashboards.** `dashboard.js` loads on every classic dashboard of this app and routes
-the panel's search through the app's REST endpoint. Panels keep their SPL. Panels in other apps
-put the `tx` macro in their SPL, as Dashboard Studio panels do.
+**Classic dashboards.** Panels of a classic dashboard in this app keep their SPL. Panels in other
+apps put the `tx` macro in their SPL, as Dashboard Studio panels do. What the hook does:
+
+- **Where.** Splunk loads `appserver/static/dashboard.js` on every classic (Simple XML) dashboard
+  of this app. The file runs the hook on each of them except Overview and Health, which read the compact
+  form. A copy of the file in another app routes every classic panel search of that app, panels
+  over raw events included.
+- **Which requests.** The hook registers one jQuery prefilter, beside any other the page registers,
+  and sets no global jQuery settings. A jQuery request whose method is POST and whose address ends
+  in `/search/jobs` or `/search/v2/jobs` goes to the app's `/tenx-search` endpoint at the same base
+  address. A request whose search calls `tx` goes to Splunk unchanged. Requests with other methods
+  or addresses, and requests made outside jQuery, are left as they are. The hook then starts the
+  page's search managers again, so a search started before it loaded goes the same way.
+- **What `/tenx-search` runs.** It creates the job as the user, with the request's parameters. A
+  search that names a compact sourcetype or source runs rewritten to expand compact events. A
+  search that names neither runs as typed once a `tstats` count finds no compact events in the
+  indexes it reads. Any other search runs as typed.
+- **What it refuses.** The panel shows a message, and no job runs, for a search that reads compact
+  events and cannot be rewritten, one whose `tstats` count finds compact events while it names no
+  compact sourcetype, one that names the original sourcetype of compact events, and one whose
+  template lookup did not finish. A search the endpoint cannot parse is refused too, compact
+  events or not, because without the parse it cannot tell what the search reads; when splunkd
+  itself refused the search, the panel shows splunkd's message.
 
 **Rules.**
 
@@ -737,7 +758,12 @@ searches written with them keep working. The search they run must name the compa
   five minutes, stores it in the dictionary; in a distributed deployment the next knowledge bundle
   carries it to the indexers, about a minute later; from then on a word of its text selects its
   events. Until it is stored, its events stay compact, with `tenx_expand_refused` set to
-  `no-template`. Compiled alerts take it at the next recompile, within 15 minutes.
+  `no-template`. The Consume KV run that stores it starts Recompile Compiled Alerts, and compiled
+  alerts find its events from their first run after that recompile and the knowledge bundle. When
+  that start fails, the next scheduled recompile, within 15 minutes, takes the template.
+- A compiled alert whose time range is at most its schedule interval can run before a new
+  template is stored, and miss that template's events in its range; the Receiver's
+  `templateCreateAfter` option in the next item sends those events as text.
 - With the Receiver's `templateCreateAfter` option, an event whose template the Receiver has not
   made yet arrives as its own text, and the `tx` macro, the `| tx` command, the dashboard hook and
   compiled alerts find it by its words (see [Events Sent as Text](#events-sent-as-text)).
@@ -1060,6 +1086,18 @@ step 3 set through the REST API as sc_admin:
 
 Without `tx`, a search reads the fields the Receiver attached and the tags and event types built on
 them. An add-on field the profile does not attach, and the original text, come through `tx`.
+
+The app's `props.conf` gives compact events of three sources the fields the add-ons read from event
+text, from the fields the Receiver attaches. The settings are exported to every app and apply to
+every event of these sources, raw events included:
+
+| Stanza | Settings |
+|---|---|
+| `source::XmlWinEventLog:Security` | `dest` from `Computer`, on an event with no `dest` |
+| `source::WinEventLog:Security` | `dest` from `ComputerName`, on an event with no `dest`; `src_nt_domain` from the add-on's first three steps and then `Subject_Security_ID`; `src_subject_security_id` from `Subject_Security_ID`; `vendor_privilege` rewritten on compact events only |
+| `source::stream:*` | `src` from `src_ip` and `dest` from `dest_ip`, each on an event with no value for it |
+
+Every transform these settings name is defined in this app's `transforms.conf`.
 
 ### Field Replay
 
@@ -1558,6 +1596,25 @@ The `tenx_dml_builder.py` script converts Java SimpleDateFormat to Splunk strfti
 | `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/` | KV store operations |
 | `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/batch_save` | Mark templates whose searchable copy is written |
 | `/servicesNS/nobody/{app}/search/jobs` | Run the `collect` search that writes the searchable copy |
+
+### Certificate Checks on splunkd Calls
+
+The app's Python code calls splunkd at the address Splunk gives each command, endpoint and alert
+action. Each call follows the certificate settings in the search head's `server.conf`, read from
+Splunk's merged configuration on disk before the first call (`bin/tenx_tls.py`):
+
+| `server.conf` | Certificate check on each call |
+|---|---|
+| `sslVerifyServerCert = false` in `[sslConfig]` and in `[pythonSslClientConfig]` | None |
+| `sslVerifyServerCert = true` in either stanza, with `sslRootCAPath` (or `caCertFile` in `caPath`) | The chain is checked against that CA file; a call that fails the check sends nothing |
+| `sslVerifyServerCert = true` in either stanza, with no CA file set | The chain is checked against the default CA store of Splunk's Python |
+
+With the chain check on, `sslVerifyServerName = true` in either stanza adds a check of the
+address's host name against the certificate, and `sslCommonNameToCheck` or `sslAltNameToCheck`
+requires the certificate's common name or one of its alternative names to be listed there. When
+the merged configuration cannot be read, the app reads the `server.conf` files under
+`$SPLUNK_HOME/etc` and turns a check on when any of them turns it on; when no file can be read,
+it checks the chain and the host name against the default CA store.
 
 ---
 

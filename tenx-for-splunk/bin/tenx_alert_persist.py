@@ -14,7 +14,8 @@ decision logic here means it is unit-testable offline, exactly like the compiler
 Actions
 -------
 - APPLY:  the compiled search is storable and either clean or the caller confirmed a
-          needs_review candidate. The handler should write it to saved/searches.
+          needs_review candidate, in this request or earlier for the same search and review reasons
+          (CONFIRMED_REVIEW_KEY). The handler should write it to saved/searches.
 - REVIEW: storable but needs_review and the caller did not confirm. The handler returns the
           candidate WITHOUT writing it, so a human can confirm first.
 - RETRY:  a transient DML failure (RETRYABLE). The handler keeps the existing alert and the
@@ -29,6 +30,7 @@ See Also
 - SAVE_TIME_ALERTS.md in the app repository: how compiled alerts work.
 """
 
+import hashlib
 import re
 
 from tenx_alert_compiler import AlertStrategy
@@ -80,6 +82,11 @@ ORIGINAL_SEARCH_KEY = 'tenx_original_search'
 # longer equals this fingerprint, a human changed it, and recompile must NOT overwrite that.
 COMPILED_SEARCH_KEY = 'tenx_compiled_search'
 
+# The review its owner confirmed for this alert: the search it was compiled from and the review
+# codes of that compile (confirmation). A recompile of the same search whose review codes are among
+# them is applied; a new code waits for the owner to confirm again.
+CONFIRMED_REVIEW_KEY = 'tenx_confirmed_review'
+
 
 # Action constants (plain strings so payloads/logs are readable and tests are obvious).
 APPLY = 'apply'
@@ -126,13 +133,33 @@ def _base_payload(result):
 	}
 
 
-def decide(result, confirm=False):
+def _search_digest(original_search):
+	return hashlib.sha256((original_search or '').strip().encode('utf-8')).hexdigest()[:16]
+
+
+def confirmation(result):
+	"""The CONFIRMED_REVIEW_KEY value for a confirmed needs_review result: '<search digest>:<codes>'."""
+	return '%s:%s' % (_search_digest(result.original_search), ','.join(result.review_codes))
+
+
+def confirmed_codes(value, original_search):
+	"""The review codes `value` (a CONFIRMED_REVIEW_KEY value) confirmed for this search, or None."""
+	digest, _, codes = (value or '').strip().partition(':')
+	if not digest or digest != _search_digest(original_search):
+		return None
+	return frozenset(c for c in codes.split(',') if c)
+
+
+def decide(result, confirm=False, confirmed=None):
 	"""
 	Decide what to do with a compile result.
 
 	confirm=True means the caller has already seen a needs_review candidate and wants it
 	applied anyway (the UI's "confirm and schedule" action). It has no effect on a clean
 	compile (already applied) or on RETRYABLE/REJECTED (never applied).
+
+	confirmed: the review codes confirmed earlier for this search (confirmed_codes), or None. A
+	needs_review result whose codes are all among them is applied as if confirmed in this request.
 
 	Returns a PersistDecision. Only action == APPLY should trigger a saved/searches write;
 	for every other action the handler writes nothing.
@@ -151,6 +178,10 @@ def decide(result, confirm=False):
 		return PersistDecision(RETRY, 503, False, payload)
 
 	# From here the result is storable (NATIVE or PASSTHROUGH).
+	codes = set(getattr(result, 'review_codes', ()) or ())
+	if result.needs_review and not confirm and confirmed is not None and codes and codes <= set(confirmed):
+		confirm = True
+
 	if result.needs_review and not confirm:
 		payload = _base_payload(result)
 		payload['applied'] = False
@@ -189,15 +220,19 @@ def build_saved_search_data(form, result):
 	return data
 
 
-def build_tenx_metadata(original_search, compiled_search):
+def build_tenx_metadata(original_search, compiled_search, confirmed=None):
 	"""
 	The payload that stashes the alert's 10x metadata: the human-authored original (for
 	recompilation and UI display) and a fingerprint of the compiled SPL we wrote (for drift
 	detection). Written via configs/conf-savedsearches - a raw conf write that accepts arbitrary
 	stanza keys, because the saved/searches EAI endpoint rejects unknown arguments. Both keys
-	read back on the saved-search content, so the recompile pass can recover them.
+	read back on the saved-search content, so the recompile pass can recover them. confirmed, when
+	given, is written as CONFIRMED_REVIEW_KEY ('' clears it).
 	"""
-	return {ORIGINAL_SEARCH_KEY: original_search, COMPILED_SEARCH_KEY: compiled_search}
+	data = {ORIGINAL_SEARCH_KEY: original_search, COMPILED_SEARCH_KEY: compiled_search}
+	if confirmed is not None:
+		data[CONFIRMED_REVIEW_KEY] = confirmed
+	return data
 
 
 def is_drifted(saved_search):

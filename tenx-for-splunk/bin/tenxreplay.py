@@ -72,7 +72,6 @@ import json
 import logging
 import os
 import re
-import ssl
 import sys
 import time
 import urllib.error
@@ -88,6 +87,7 @@ sys.path.append(os.path.join(apphome, 'lib'))
 
 from splunklib.searchcommands import dispatch, GeneratingCommand, Configuration, Option, validators
 
+import tenx_tls
 import tenx_util
 import tenx_replay_builder as builder
 import tenx_prefilter_parser as prefilter
@@ -188,15 +188,12 @@ class TenxReplayCommand(GeneratingCommand):
 
 	def _rest(self, path, data=None, method=None):
 		info = self._metadata.searchinfo
-		context = ssl.create_default_context()
-		context.check_hostname = False
-		context.verify_mode = ssl.CERT_NONE
 		request = urllib.request.Request(
 			info.splunkd_uri + json_path(path),
 			data=urllib.parse.urlencode(data).encode() if data is not None else None,
 			method=method or ('POST' if data is not None else 'GET'),
 			headers={'Authorization': 'Splunk ' + info.session_key})
-		with urllib.request.urlopen(request, context=context, timeout=120) as response:
+		with urllib.request.urlopen(request, context=tenx_tls.context_for(info.splunkd_uri), timeout=120) as response:
 			body = response.read().decode()
 			return json.loads(body) if body.strip() else {}
 
