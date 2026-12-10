@@ -73,11 +73,11 @@ if __name__ == "__main__" and INFO is None:
 
 import http.client
 import re
-import ssl
 import time
 import urllib.parse
 
 import tenx_prefilter_parser as parser
+import tenx_tls
 import tenx_replay_plan as replay_plan
 
 # Splunk names a subsearch's job subsearch_<parent sid>_<epoch>.<n>.
@@ -94,17 +94,9 @@ SUBSEARCH_SID = re.compile(r"^subsearch_(.+)_\d+\.\d+$")
 UNREAD = object()
 
 
-_tls_context = None
-
-
 def tls_context():
-	"""The TLS context of every request to splunkd: the certificate is not checked, so no CA store is loaded."""
-	global _tls_context
-	if _tls_context is None:
-		_tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-		_tls_context.check_hostname = False
-		_tls_context.verify_mode = ssl.CERT_NONE
-	return _tls_context
+	"""The TLS context of every request to splunkd: server.conf's certificate settings (tenx_tls)."""
+	return tenx_tls.context()
 
 
 class HTTPError(Exception):

@@ -28,8 +28,9 @@ if __name__ == "__main__" and INFO is None:
 import http.client
 import json
 import re
-import ssl
 import urllib.parse
+
+import tenx_tls
 
 SUBSEARCH_SID = re.compile(r"^subsearch_(.+)_\d+\.\d+$")
 PLAN_FIELDS = re.compile(r"^tenx_nd[A-Za-z0-9_ ]+$")
@@ -65,10 +66,7 @@ def read_job(splunkd_uri, session_key, sid):
 	"""The content of the job's REST entry, read as the searching user."""
 	parts = urllib.parse.urlsplit(splunkd_uri)
 	if parts.scheme == "https":
-		context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-		context.check_hostname = False
-		context.verify_mode = ssl.CERT_NONE
-		connection = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=30, context=context)
+		connection = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=30, context=tenx_tls.context())
 	else:
 		connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
 	try:

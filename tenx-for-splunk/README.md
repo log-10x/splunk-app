@@ -208,6 +208,7 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 | `tenx_dml_to_kv.py` | Alert action that populates KV store from template JSON |
 | `tenx_dml_builder.py` | Core logic for parsing templates into KV-storable format |
 | `tenx_util.py` | Utility functions (REST client, logging, config loading) |
+| `tenx_tls.py` | The certificate check of every call to splunkd, from `server.conf` |
 | `tenx_consts.py` | Default configuration constants |
 | `tenx_kv_intf.py` | KV store interface (get/create entries) |
 | `tenx_dml_intf.py` | DML sourcetype interface (submit events) |
@@ -1477,6 +1478,25 @@ The `tenx_dml_builder.py` script converts Java SimpleDateFormat to Splunk strfti
 | `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/` | KV store operations |
 | `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/batch_save` | Mark templates whose searchable copy is written |
 | `/servicesNS/nobody/{app}/search/jobs` | Run the `collect` search that writes the searchable copy |
+
+### Certificate Checks on splunkd Calls
+
+The app's Python code calls splunkd at the address Splunk gives each command, endpoint and alert
+action. Each call follows the certificate settings in the search head's `server.conf`, read from
+Splunk's merged configuration on disk before the first call (`bin/tenx_tls.py`):
+
+| `server.conf` | Certificate check on each call |
+|---|---|
+| `sslVerifyServerCert = false` in `[sslConfig]` and in `[pythonSslClientConfig]` | None |
+| `sslVerifyServerCert = true` in either stanza, with `sslRootCAPath` (or `caCertFile` in `caPath`) | The chain is checked against that CA file; a call that fails the check sends nothing |
+| `sslVerifyServerCert = true` in either stanza, with no CA file set | The chain is checked against the default CA store of Splunk's Python |
+
+With the chain check on, `sslVerifyServerName = true` in either stanza adds a check of the
+address's host name against the certificate, and `sslCommonNameToCheck` or `sslAltNameToCheck`
+requires the certificate's common name or one of its alternative names to be listed there. When
+the merged configuration cannot be read, the app reads the `server.conf` files under
+`$SPLUNK_HOME/etc` and turns a check on when any of them turns it on; when no file can be read,
+it checks the chain and the host name against the default CA store.
 
 ---
 
