@@ -12,9 +12,7 @@ The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=re
 
 **Activity-based pricing: 10x cuts ingest, keeps every event.** 10x compacts events before Splunk ingests them in the same way, and this app auto-expands them at search time.
 
-**Workload pricing: keep Splunk compute on budget.** A burst of logs from one service raises the indexing load for the whole stack. 10x caps the burst and keeps every line: 10x routes the part of a burst above the budget to low-cost storage. A budget is set once per service, and 10x enforces it before logs reach Splunk.
-
-[Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read compact events without expanding them and how `tx` narrows the events it expands.
+**Workload pricing: searches that skip expansion, and a budget per service.** [Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read compact events as indexed, with no expansion: `tstats` and counts by index, host, source or `tenx_sourcetype`, and the CIM data models for Windows Security and FortiGate events under their original sourcetype. The same section shows how `tx` narrows the events it expands. The Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/) gives each log pattern a budget per window, its cap, and each service an optional total per window; outside Kubernetes the cap applies to each pattern across the node. The operator sets the caps, the totals and the action for the lines over them, per service, in the regulator's cap, total and action files, and lines over a budget pass to Splunk where no action is set. For Splunk, [the action for the lines over a limit](https://doc.log10x.com/faq/stacks/splunk/optimization/#what-happens-to-the-lines-over-a-limit) can be compact, which keeps them in Splunk for this app to expand, or offload, which writes them to an S3 bucket the customer owns, from which the [Retriever](https://doc.log10x.com/apps/retriever/) fetches matching events back to Splunk on demand, each counted against the license like a new line; drop is a lossy action chosen per service.
 
 ## How It Works
 
@@ -259,7 +257,7 @@ index=your_logs_index `tx` | head 10
 
 ## Security Sources
 
-In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all of them: the compact events and the events the Receiver sends as their own text. A per-service budget acts on the services it is set for, and a source without one sends Splunk every event.
+In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all of them: the compact events and the events the Receiver sends as their own text. Where the operator sets a rate-regulator budget and an action for a service, its lines over the budget take that action (see [Splunk Pricing Types](#splunk-pricing-types)).
 
 The `tx` macro gives expanded events the fields, event types and tags of their original sourcetype. Windows Security and FortiGate events indexed under their original sourcetype are read by the CIM data models, accelerated or not and through `tstats`.
 

@@ -18,18 +18,20 @@ after **Confirm and schedule**.
 
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
-the alert when the alert is compiled again. A new template reaches an alert in three steps: the next
-**Consume KV** run, every five minutes, stores it in the KV Store; the **Recompile Compiled
-Alerts** saved search, every 15 minutes for every user's alerts, compiles it into the alerts
-whose words it carries, through the `| tenxrecompile` command; and from that run on, the
-alert selects its events. In all, a new template reaches an alert within about 15 minutes
-of reaching the KV Store.
+the alert when the alert is compiled again. The **Recompile Compiled Alerts** saved search
+runs `| tenxrecompile` at minutes 2, 17, 32 and 47 of every hour, and also when the field
+replay changes what the search rewrite chooses for an index; each run compiles again, from the
+search as written, every alert in this app that the **Alerts** page or `/tenx-alert` compiled,
+whoever owns it. For each such alert, a run writes only the saved search's `search` text and
+its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace, and only
+while that text still equals the compiled form the app last wrote: it applies a new compile
+that is clean and differs from that form, and removes a `search` command stored ahead of the
+alert's terms. A compile that needs review is never applied, and an alert edited by hand, a
+`| tx` or `| tenxsearch` saved search, and every other setting of an alert, its schedule, time
+range and actions included, stay as they are.
 **Recompile all managed alerts** in the view runs the same pass at once for the current
-user. Both recompile from the search as originally written, rewrite an alert only when its
-compiled form changed, leave an alert a person edited by hand alone, and never apply a
-result that needs review. The button also converts an existing `| tx ...` or
-`| tenxsearch searchstring="..."` alert into a compiled one, with the rest of its pipeline;
-the scheduled pass leaves those as they are.
+user, and also converts an existing `| tx ...` or `| tenxsearch searchstring="..."` alert
+into a compiled one, with the rest of its pipeline.
 
 The same actions are available at the `/tenx-alert` REST endpoint:
 

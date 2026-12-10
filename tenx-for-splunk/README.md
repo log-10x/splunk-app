@@ -28,7 +28,7 @@ In compact mode every event of a source reaches Splunk and is indexed. [Sources 
 
 ### What is 10x?
 
-10x compacts each event before Splunk indexes it, and this app expands it back at search time. Under ingest and activity-based pricing, Splunk counts the compact bytes; under workload pricing, a per-service budget keeps indexing load on budget (see [Splunk Pricing Types](https://github.com/log-10x/splunk-app/blob/main/README.md#splunk-pricing-types) in the repository README). The 10x Receiver sends each event as a compact event, the hash of its template and its variable values, and sends each template once as a template record:
+10x compacts each event before Splunk indexes it, and this app expands it back at search time. Under ingest and activity-based pricing, Splunk counts the compact bytes. Under workload pricing, [Search Cost on Compact Events](#search-cost-on-compact-events) lists the searches that read compact events with no expansion, and the budget per service is a setting the operator makes in the Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/) (see [Splunk Pricing Types](https://github.com/log-10x/splunk-app/blob/main/README.md#splunk-pricing-types) in the repository README). The 10x Receiver sends each event as a compact event, the hash of its template and its variable values, and sends each template once as a template record:
 
 1. **Templates**: the static text of a pattern, with placeholders for its variable values
 2. **Compact events**: the template hash and the event's variable values
@@ -1111,7 +1111,7 @@ For FortiGate, the sender sets `tenx_sourcetype` to `fortigate_traffic`, `fortig
 | Source | `_time` of a compact event |
 |---|---|
 | Windows Security, rendered XML | The event's `SystemTime` |
-| FortiGate | The line's own date and time, from its two fields `date=` and `time=` |
+| FortiGate | With the Receiver at release 1.1.181 or later, the line's own date and time, from its two fields `date=` and `time=`: equal to the raw event's on every FortiGate event of the [Splunk Cloud Platform](#splunk-cloud-platform) check. An earlier Receiver reads `time=` and supplies the date itself, so `_time` can fall on another day |
 | Any other line with a timestamp, without `tenx_time=sender` | The first timestamp the Receiver found in the line |
 | An event marked `tenx_time=sender`: the heavy-forwarder route, relay lines, or an HEC sender that sets the field | The time the sender gave the event |
 | A line without a timestamp | The time Splunk indexed it |
