@@ -489,6 +489,41 @@ compact history stays readable with this app alone, whether or not a Receiver st
   and the raw events of the later one (see
   [Raw Events from Before the Receiver](#raw-events-from-before-the-receiver)).
 
+#### Re-expanding History to Raw
+
+One search reads compact events through `tx` and writes the expanded events into another index as
+new events, each with its own text, `_time`, host, source and original sourcetype. Create the
+destination index first. The search, as checked, with the compact index `m_sec_10x` and the
+destination `m_reexp_hec`:
+
+```spl
+search index=m_sec_10x `tx` | eval sourcetype=coalesce(tenx_sourcetype, sourcetype) | fields _time host source sourcetype | collect index=m_reexp_hec output_format=hec | stats count
+```
+
+`output_format=hec` makes `collect` keep each event's `_time`, host, source and sourcetype; the
+`eval` gives events indexed as `tenx_encoded` their original sourcetype from `tenx_sourcetype`.
+Without `output_format=hec`, `collect` gives the events the time they were written. The text is the
+original line as `tx` returns it: through Fluent Bit, with LF line ends and a final LF (see
+[Technical Reference](#technical-reference)). The final `stats count` returns one row, the number
+of events written.
+
+The re-expanded events are new data, and Splunk counts their text against the licence under
+their original sourcetype. The compact events and their template records stay where they are and
+stay counted as before.
+
+On a large index, run the search one time slice at a time, an hour or a day, with `earliest` and
+`latest` before `` `tx` `` (`` index=<compact index> earliest=-30d@d latest=-29d@d `tx` | ... ``), and
+compare each slice's count with `| tstats count where index=<compact index>` over the same range.
+`collect` adds events and replaces none, so a slice run twice is written twice.
+
+Checked on Splunk Cloud Platform 10.8.0.2 with app 1.3.5 and Receiver 1.1.183, on the 8,311 Windows
+Security events in XML of [Measured Licence Reduction by Source](#measured-licence-reduction-by-source),
+read from a file through Fluent Bit's `tail` input and the same events sent raw to the HTTP Event
+Collector: 8,311 of 8,311 re-expanded events equal a raw event in `_time`, host, source and
+sourcetype, and in text with LF line ends and a final LF (7,652 of them had CR LF line ends in the
+file). Splunk counted 10,744,702 bytes for the re-expanded events against 10,744,067 for the same
+events indexed raw; the 635 more are those line ends.
+
 ### Directory Structure
 
 ```
