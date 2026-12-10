@@ -108,8 +108,8 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 	Recompiles every managed saved search visible to `owner` from its search as written,
 	applying only results whose compiled form changed and that are clean, or need only the review
 	its owner confirmed for the same search (tenx_alert_persist.CONFIRMED_REVIEW_KEY). A result with
-	a review reason not confirmed is counted `needs_review` and not applied; one that failed or was
-	rejected is not touched, nor an alert a person has edited by hand (counted as `drifted`).
+	a review reason not confirmed is counted `needs_review` and not applied; one to retry (`skipped`) or
+	rejected (`rejected`) is not touched, nor an alert a person has edited by hand (counted as `drifted`).
 
 	migrate_legacy=False leaves `| tenxsearch` saved searches alone: the scheduled pass only
 	refreshes alerts already compiled through the app, and converting a saved search is left
@@ -132,7 +132,7 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 	alerts (`pass` = 'busy' otherwise), and stops before a write once the lock is lost (`pass` = 'stopped').
 	"""
 	summary = {'examined': 0, 'repaired': 0, 'recompiled': 0, 'migrated': 0, 'unchanged': 0,
-		'needs_review': 0, 'skipped': 0, 'drifted': 0, 'errors': 0, 'updated': [], 'pass': 'full',
+		'needs_review': 0, 'skipped': 0, 'rejected': 0, 'drifted': 0, 'errors': 0, 'updated': [], 'pass': 'full',
 		'template_reads': 0, 'answers_shared': 0, 'answers_kept': 0}
 	if lock is not None and not lock.take():
 		logger.info("Recompile pass not run: {}.".format(lock.why))
@@ -223,7 +223,8 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 			decision = tenx_alert_persist.decide(result, confirmed=confirmed)
 
 			if decision.action != tenx_alert_persist.APPLY:
-				summary['needs_review' if decision.action == tenx_alert_persist.REVIEW else 'skipped'] += 1
+				summary[{tenx_alert_persist.REVIEW: 'needs_review', tenx_alert_persist.REJECT: 'rejected'}.get(
+					decision.action, 'skipped')] += 1
 				continue
 
 			# Hashes are sorted, so an unchanged template set gives the identical string.

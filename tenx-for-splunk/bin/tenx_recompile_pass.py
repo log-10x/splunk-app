@@ -20,8 +20,9 @@ scheduled pass (`tenxrecompile skip_unchanged=true`) then ends after listing the
 - no alert's search as written has a subsearch (its text can depend on what the subsearch finds),
 - and the recorded pass started less than FULL_PASS_SECONDS ago.
 
-A pass with an alert to retry or refused, a failed write, or a dictionary read left unfinished for
-want of time (PassProbes) records nothing, so the next one runs in full. A pass run by hand, and the
+A pass with an alert to retry, a failed write, or a dictionary read left unfinished for want of time
+(PassProbes) records nothing, so the next one runs in full. An alert the compiler rejects is left as it
+is and does not keep the pass from being recorded: it is compiled again when an input above changes. A pass run by hand, and the
 Compile Alert view's "Recompile all managed alerts", always run.
 
 PassProbes: within one pass, each dictionary read (one lookup term, and the timestamp formats) runs

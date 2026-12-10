@@ -33,7 +33,8 @@ time: a run that starts while another holds the record `recompile_lock` of the `
 collection ends without compiling, and a record left by a run that was stopped expires 10 minutes
 after that run last renewed it. A run with an alert
 to retry, a failed write or a template read that ran out of time leaves no record, so the next
-run compiles every alert. A run reads the templates once for each distinct word of the alerts,
+run compiles every alert. An alert whose search can no longer be compiled keeps its last compiled
+form and is compiled again when one of these inputs changes. A run reads the templates once for each distinct word of the alerts,
 or takes the answer the `tx` prefilter keeps for the word where that answer is complete and
 gives what the read gives, and every alert compiles to the text a read of its own gives. For each such alert, a run writes only the saved search's `search` text and
 its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace, and only

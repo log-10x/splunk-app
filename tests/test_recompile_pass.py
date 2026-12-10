@@ -281,6 +281,29 @@ def test_a_pass_with_an_alert_to_retry_or_a_failed_write_is_not_recorded():
 	assert summary['errors'] == 1 and 'recompile' not in splunk.kv
 
 
+def test_a_rejected_alert_leaves_the_pass_recorded_and_the_next_one_skipped():
+	from tenx_alert_compiler import AlertCompileResult, AlertStrategy
+
+	class Rejecting:
+		def __init__(self, inner, source):
+			self.inner, self.source, self.builder = inner, source, inner.builder
+
+		def compile(self, source):
+			if source == self.source:
+				return AlertCompileResult(AlertStrategy.REJECTED, None, source, reason='search is too complex')
+			return self.inner.compile(source)
+
+	splunk = Splunk()
+	before = [s['search'] for s in splunk.stanzas]
+	for now in (T0, T0 + 900):
+		last = tenx_recompile_pass.LastPass(splunk, CONFIG, started=now, version='1.4.0')
+		summary = tenx_alert_recompile.recompile_all(splunk, tenx_alert_recompile.ALL_OWNERS,
+			Rejecting(compiler_for(TEMPLATES), SEARCHES['Pay']), migrate_legacy=False, last_pass=last)
+		assert summary['pass'] == ('full' if now == T0 else 'skipped')
+	assert splunk.kv['recompile']['started'] == T0
+	assert [s['search'] for s in splunk.stanzas] == before
+
+
 def test_the_budget_spent_before_a_read_leaves_the_pass_unrecorded(monkeypatch):
 	monkeypatch.setattr(tenx_search_builder, 'PROBE_BUDGET_MS', 0)
 	splunk = Splunk()
