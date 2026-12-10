@@ -78,8 +78,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >
 > **Data models**
 >
-> Security sources with a field profile are indexed under their original sourcetype. The Receiver, at release 1.1.183
-> or later, takes the source's field profile and attaches the fields that the CIM models read, and
+> Security sources with a field profile are indexed under their original sourcetype. The Receiver, at release 1.1.183,
+> takes the source's field profile and attaches the fields that the CIM models read, and
 > one `props.conf` line where events are parsed, `TRANSFORMS-tenx_type = tenx-original-sourcetype`
 > on `tenx_encoded`, indexes each compact event under its original sourcetype. On Splunk Cloud
 > Platform the line is set through the REST API as sc_admin. Searches on those models, accelerated
@@ -90,10 +90,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - FortiGate: Network_Traffic
 > - AWS CloudTrail: searched through `tx`, with the AWS add-on's search-time fields
 >
-> Searches on the tags and attached fields of compact Windows Security events run without `tx`: on
-> Splunk Cloud Platform 10.8, `tag=authentication action=failure` and `EventCode=4625 | stats count by
-> user` returned the raw events' counts. Searches that read the
-> event text, such as a notable event's drilldown, take `tx`.
+> Searches that read the event text, such as a notable event's drilldown, take `tx`; the Search
+> cost note below lists the searches that run without it.
 >
 > **Search coverage**
 >
@@ -128,7 +126,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > (Splunk Cloud Platform, 199,464 events). `tx` reads the original text: it expands the events its
 > words select, at about 2 seconds per search plus a time per expanded event. Through `tx`, keyword
 > searches took 13 to 22 times the raw time, counts over every event 7 to 13 times, and a field
-> comparison or tag, which expands every event in range, up to 182 times. Alerts compiled on the
+> comparison or tag, which expands every event in range, up to 256 times. Alerts compiled on the
 > Alerts page run as native SPL. Tables and per-event figures:
 > https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#search-cost-on-compact-events
 >
@@ -269,7 +267,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 | Check | Result |
 |---|---|
-| 1.3.5 unit tests | 2,862 passed |
+| 1.3.5 unit tests | 2,884 passed |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
 | 1.3.5 template store on Splunk Cloud Platform 10.8.0.2, the template records of the runs above, written by Receiver 1.1.183 | the template hash Consume KV computes equals the Receiver's on 9,004 of 9,004 indexed template records and 5,244 of 5,244 stored; Template Store Integrity returns no row; Template Store Writes lists each batch write of Consume KV with its user, record and status 200 |
@@ -285,7 +283,6 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 | 1.2.1 as packaged on Splunk 10.4.3, upgraded in place over 1.1.7 with Splunk's app install; Windows Security, OpenTelemetry demo and synthetic key=value events with their templates | every stored template kept; 64 of 75 searches unchanged; 10 now equal raw; one, a wildcard inside a word (`Se*Privilege`), follows the limit stated in the README: 3 events on raw, 662 through `tx`; after the upgrade step, records sent with 2022 event times are stored and their events expand (200 of 200) |
 | 1.2.1 as packaged, fresh install on Splunk 9.4.15, 10.4.3 and 10.6.0.5; the same events | no error from the app in `splunkd.log` outside Splunk's restarts and the one line Splunk writes for each search the app stops; the 75 `tx` searches return the same events on all three versions; 16 field comparisons with and without spaces equal the same 5,500 events indexed raw; the field replay on 662 Windows Security events gives the raw counts of tags, event types, `EventCode` and `action` |
 | 1.2.1 with engine 1.1.180 on Splunk 9.4.15, 10.4.3 and 10.6.0.5, through Fluent Bit 5.1.5 and the Receiver, the add-ons as downloaded, against the same events indexed raw | Windows Security, 662 and 7,649 events: text equal on every event; field replay 181 of 181 and 75 of 75 fields equal on every event; 18 of 18 detection base searches. AWS CloudTrail, 25,566 events: text equal on every event; field replay 607 of 607 fields equal on 25,534 events; 64 of 64 detection base searches with the field replay. FortiGate, 239 events sent by log type: field replay 393 of 393 fields equal |
-| 1.2.1 license usage with engine 1.1.180, from Splunk's `license_usage.log` on Splunk Enterprise 10.4.3 | with the template records counted, 50.5% less than raw for 662 Windows Security events (96 template records), 51.2% less for 7,649 events of event ID 4663 (1,783 template records), and 53.2% less for 25,566 CloudTrail events (4,386 template records) |
 | 1.1.7 unit tests | 397 passed, among them each of the 1.1.7 changes: the field extraction and the highlight in `tx`, unpadded date letters, epoch timestamps, and refreshing a stored template whose derived fields changed |
 | 1.1.7 as packaged on Splunk 10.4.3, upgraded in place over 1.1.6; nine log shapes (Apache, Proxifier, Kubernetes JSON, Java with stack traces, key=value application logs, BSD syslog, CSV, Windows event text, and lines with `$`, `/`, `~`, quotes, Unicode, tabs, leading zeros, UUIDs and 8 KB values), each encoded by edge-10x 1.1.142 and indexed raw beside its compact form | every line expands back as it was; the fields of every single-line event equal Splunk's own on the raw line (21,804 events); 25 of 25 key=value field searches and 155 of 162 word, value, phrase, OR, NOT and wildcard searches return the raw lines exactly, the other 7 differing only where lines are grouped into one event or a number sits inside a timestamp; one run of the template load after the upgrade rewrites the records stored by 1.1.6 |
 | 1.1.7 as packaged, fresh install on Splunk 9.4.15 and on 10.6.0.5; eight of the same log shapes | every line expands back as it was; fields equal Splunk's on 10,825 events; 11 of 11 field searches as raw; `status=600` on key=value text found; no search highlights every event; the risky-command check, the Search app, both stops, an unpadded syslog day and an epoch timestamp as on 10.4.3 |
@@ -305,7 +302,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 | 1.1.4 Recompile all managed alerts on Splunk 10.4.3: one alert saved as `\| tx ... \| stats count`, one as `\| tenxsearch ... \| stats count` | both converted to native SPL that ends in `\| stats count`, each returning 217, the expanded truth |
 | 1.1.4 on Splunk 10.6.0.5, fresh install: the template set of the licence run published in log-10x/benchmarks (`splunk-license/`) and 20,000 compact events through the HEC event endpoint, truth from the same events decoded by the engine | `tx`, `tenxsearch` and the truth agree on 12 of 12 searches, among them a phrase with `NOT`, a parenthesised group, a field value, a time modifier and a subsearch; `\| tx` with no search and an escaped quote are refused with a message; `tests/live_endpoints.py` 3 of 3; Recompile all managed alerts converts a `\| tx` and a `\| tenxsearch` alert to native SPL ending in `\| stats count`, each returning 217, the truth |
 | 1.1.5 event time on Splunk 9.4.15, 10.4.3 and 10.6.0.5, each a fresh install: the OpenTelemetry demo sample, 157,228 compact events from engine 1.1.139, truth from Splunk's own timestamp extraction on the same lines indexed raw | the same on each version: of the 134,668 events whose original line carries a timestamp Splunk recognizes, 134,340 get that time as `_time` to the second and 133,658 to the millisecond; the other 328 are lines without a full date (glog carries no year, three lines only a time of day) and three lines where Splunk reads a number as a time; events without a timestamp keep their index time; no field added to the index |
-| 1.1.5 licence usage on Splunk 10.4.3: the licence run published in log-10x/benchmarks (`splunk-license/`), the OpenTelemetry demo sample through a Universal Forwarder, engine 1.1.139, 197,430 lines in 157,228 events | raw 214,841,731 bytes; compact events metered 74,338,244 bytes, exactly their raw text, with the event time set, and 2,988 template records 3,194,224; licence-metered reduction 63.91% |
+| 1.1.5 licence usage on Splunk 10.4.3: the licence run published in log-10x/benchmarks (`splunk-license/`), the OpenTelemetry demo sample through a Universal Forwarder, engine 1.1.139, 197,430 lines in 157,228 events | raw 214,841,731 bytes; compact events metered 74,338,244 bytes, exactly their raw text, with the event time set, and 2,988 template records 3,194,224; licence-metered reduction 63.9% |
 | 1.1.5 timestamp rendering on Splunk 9.4.15, 10.4.3 and 10.6.0.5: 10,708 events at 2,677 instants, every ten minutes for 14 hours either side of the 2026 daylight-saving transitions plus every six hours through 2026, four timestamp formats, viewers in UTC, America/New_York, Europe/London, Australia/Sydney, Pacific/Chatham, America/Adak, Asia/Kolkata and Etc/GMT-4 | every line the UTC text in every zone on each version |
 | 1.1.4 on Splunk 10.6.0.5: 1.1.3 from Splunkbase (sha256 fe0e2ba2...) installed and filled, then upgraded in place to 1.1.4 | re-sending all 2,991 templates marks none; 6 of 6 terms give the same count through `tenxsearch` on 1.1.3 and through `tx` and `tenxsearch` on 1.1.4, equal to the truth |
 | 1.1.4 as packaged, with the `tx` examples naming the compact sourcetype, on Splunk 10.6.0.5, fresh install | the search assistant shows `\| tx index=app_logs sourcetype=tenx_encoded "connection refused" NOT retry`, and `\| tx` with no search names the same form; 2,991 templates in the KV; `tx`, `tenxsearch` and the truth agree on 6 of 6 searches; AppInspect 4.3.1: 0 failures and 0 errors on the default, cloud, future, private_app, private_classic and private_victoria tag sets, the same results as the package before the change |

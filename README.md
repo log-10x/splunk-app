@@ -283,7 +283,7 @@ Correlation searches, risk rules and data models read only what Splunk has index
 
 **Index-time masks, filters and index routing.** Sources whose raw events depend on a heavy forwarder's `SEDCMD` masks, `nullQueue` filters or index routing take the Receiver beside the heavy forwarder. There the heavy forwarder applies those rules to the raw events before compaction: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs).
 
-**Data models.** For security sources, index compact events under their original sourcetype, with the fields the Receiver attaches: one field profile on the Receiver, and one `props.conf` line where the events are parsed, on Splunk Enterprise or Splunk Cloud Platform. [Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype) gives the steps. Windows Security and FortiGate events indexed this way are read by the CIM data models, accelerated or not and through `tstats`. Windows Security events indexed this way are also read by searches on their tags and attached fields written without `tx`. The `tx` macro returns the original text, with the fields, event types and tags of the original sourcetype.
+**Data models.** For security sources, index compact events under their original sourcetype, with the fields the Receiver attaches: one field profile on the Receiver, and one `props.conf` line where the events are parsed, on Splunk Enterprise or Splunk Cloud Platform. [Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype) gives the steps, and [Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read events indexed this way without `tx`, among them the CIM data models of Windows Security and FortiGate. The `tx` macro returns the original text, with the fields, event types and tags of the original sourcetype.
 
 - Sources, routes and measured results: [Sources and Routes](tenx-for-splunk/README.md#sources-and-routes)
 - Index-time masks, filters and routing: [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs)
@@ -319,6 +319,8 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 | **tenx-inflate Macro** | Expands each compact event with its template |
 | **Consume KV Search** | Scheduled search storing new templates in the template store, each only when its text gives its template hash |
 | **Backfill KV Search** | The same template load from the start of the index, after the template store was emptied or restored |
+| **Keep Template Answers Search** | Runs `tenxdictwarm` every 15 minutes, keeping the `tx` prefilter's template answers for the words any role searched |
+| **Template Store Integrity and Template Store Writes** | Reports run by hand: the template store against the template index, and the writes to the store |
 | **Recompile Compiled Alerts Search** | Runs `tenxrecompile` every 15 minutes, and after a Consume KV run that stores a new template |
 | **Rebuild Field Replay Searches** | Run `tenxreplay` every hour, and every five minutes for sourcetypes not yet covered |
 | **Overview Page** | Compact events, volume saved and reduction per source |

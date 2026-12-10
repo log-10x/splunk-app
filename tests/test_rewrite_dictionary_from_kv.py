@@ -1,14 +1,11 @@
 """
 The search rewrite (the dashboard hook, compiled alerts, `| tx` saved searches) resolves a word to
 the templates that hold it from the KV store, the store tenx-inflate expands from, as the `tx`
-prefilter does (test_prefilter_dictionary_from_kv.py). It read the searchable copies before: a
-template in the KV store whose copy the Consume KV alert action had not written yet expanded its
-events, yet a word in its text selected none of them.
+prefilter does (test_prefilter_dictionary_from_kv.py), so a word finds every template whose events
+the search can expand.
 
-The lookup's own SPL is applied here in Python to KV records, with the copies pending, partly
-written and complete: the hashes found are the same in all three states, and are every template
-whose text holds the word. A word this way can only find more templates than the index did,
-never fewer.
+The lookup's own SPL is applied here in Python to KV records: the hashes found are every template
+whose text holds the word, and a wildcard, a capital or another character finds more, never fewer.
 """
 import os
 import re
@@ -70,24 +67,14 @@ def records(n):
 
 class TestTheRewriteReadsTheKvStore:
 
-	def test_three_states_of_the_copies_give_the_same_templates(self):
+	def test_the_lookup_finds_every_stored_template_holding_the_word(self):
 		kv = records(3000)
 		expected = sorted([r.get('pattern_hash') or r['_key'] for r in kv
 			if re.search(r'(^|[^a-z0-9])jsmith([^a-z0-9]|$)', (r.get('pattern_search') or r['pattern'].replace('$', '')).lower())])
 		search = lookup_search('jsmith')
-		for written in (0, 1500, 3001):
-			# the copies are not an input of the lookup: whatever is written, the answer is the KV store's
-			copies = kv[:written]
-			assert 'tenx_dml_pure' not in search and 'index=' not in search
-			assert run_lookup(search, kv) == expected, written
-			assert len(copies) == written
+		assert 'tenx_dml_pure' not in search and 'index=' not in search
+		assert run_lookup(search, kv) == expected
 		assert len(expected) == 2001 and 'old' in expected
-
-	def test_the_old_copy_search_missed_what_the_kv_lookup_finds(self):
-		kv = records(300)
-		copies = kv[:100]
-		search = lookup_search('jsmith')
-		assert len(run_lookup(search, kv)) > len(run_lookup(search, copies))
 
 	def test_wildcards_case_and_other_characters_find_more_never_fewer(self):
 		kv = [{'_key': 'a', 'pattern_search': 'Error in module'}, {'_key': 'b', 'pattern_search': 'errors: 3'},
@@ -104,7 +91,7 @@ class TestTheRewriteReadsTheKvStore:
 
 
 class TestTheCompiledSearchSelectsEveryTemplate:
-	"""The builder over a search manager that answers from the KV store, in the three states."""
+	"""The builder over a search manager that answers from the KV store."""
 
 	class KvManager:
 		def __init__(self, kv):
@@ -115,15 +102,14 @@ class TestTheCompiledSearchSelectsEveryTemplate:
 
 	def test_hash_clause_names_every_template_holding_the_word(self):
 		kv = records(30)
-		for written in (0, 15, 31):
-			builder = b.TenxSearchCommand.__new__(b.TenxSearchCommand)
-			builder.search_manager = self.KvManager(kv)
-			builder._probe_cache, builder._probe_deadline, builder._template_hits = {}, None, 0
-			builder._timestamp_patterns, builder._timestamp_patterns_read = [], True
-			builder.timestamp_text = builder.dml_truncated = False
-			builder.saved_search = False
-			clause = builder._term_prefilter('jsmith')
-			for r in kv:
-				text = (r.get('pattern_search') or r['pattern'].replace('$', '')).lower()
-				if re.search(r'(^|[^a-z0-9])jsmith([^a-z0-9]|$)', text):
-					assert b.hash_predicate(r.get('pattern_hash') or r['_key']) in clause, (written, r['_key'])
+		builder = b.TenxSearchCommand.__new__(b.TenxSearchCommand)
+		builder.search_manager = self.KvManager(kv)
+		builder._probe_cache, builder._probe_deadline, builder._template_hits = {}, None, 0
+		builder._timestamp_patterns, builder._timestamp_patterns_read = [], True
+		builder.timestamp_text = builder.dml_truncated = False
+		builder.saved_search = False
+		clause = builder._term_prefilter('jsmith')
+		for r in kv:
+			text = (r.get('pattern_search') or r['pattern'].replace('$', '')).lower()
+			if re.search(r'(^|[^a-z0-9])jsmith([^a-z0-9]|$)', text):
+				assert b.hash_predicate(r.get('pattern_hash') or r['_key']) in clause, r['_key']

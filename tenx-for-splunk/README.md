@@ -198,6 +198,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `` `tx` <search> `` | Macro: searches compact events by what the original lines say, from the search bar, Dashboard Studio, saved searches and alerts (see Usage) |
 | `tenxprefilter` | Generating command the `tx` macro runs once per search, in its subsearch, to select the compact events to expand; not typed |
 | `tenxjobfield` | Generating command the `tx` macro runs in the subsearches of its later steps, to read back what `tenxprefilter` stored on the search; not typed |
+| `tenxdictwarm` | Generating command the Keep Template Answers saved search runs, to keep the prefilter's template answers; not typed |
 | `\| tx <search>`, `\| tenxsearch searchstring="..."` | Generating commands that run a rewritten search and write every event out through Python; kept so saved searches written with them keep working |
 | `appserver/static/dashboard.js` + `javascript/search/tenx_search_hook.js` | Loaded on every classic dashboard in an app that carries `dashboard.js`; routes panel searches through `/tenx-search` |
 | `/tenx-search` REST endpoint | Rewrites a search and returns an ordinary job id; what the dashboard hook calls |
@@ -476,13 +477,13 @@ tenx-for-splunk/
 │   ├── alert_actions.conf       # Alert action definition
 │   ├── app.conf                 # App metadata
 │   ├── collections.conf         # KV store schema
-│   ├── commands.conf            # The tenxprefilter, tenxjobfield, tx, tenxsearch, tenxrecompile and tenxreplay commands
+│   ├── commands.conf            # The tenxprefilter, tenxjobfield, tx, tenxsearch, tenxrecompile, tenxreplay and tenxdictwarm commands
 │   ├── macros.conf              # SPL macros, including tx
 │   ├── props.conf               # Sourcetype definitions
 │   ├── restmap.conf, web.conf   # The /tenx-search and /tenx-alert endpoints
 │   ├── savedsearches.conf       # Consume KV, Backfill KV, Template Store Gap, Template Store Integrity,
 │   │                            # Template Store Writes, Recompile Compiled Alerts, Rebuild Field Replay,
-│   │                            # Rebuild Field Replay When New
+│   │                            # Rebuild Field Replay When New, Keep Template Answers
 │   ├── searchbnf.conf, server.conf  # Command help; tenx_config and tenx_replay replicated in a search head cluster
 │   ├── tenx_config.conf         # App configuration
 │   ├── transforms.conf          # Field extractions and lookups
@@ -646,18 +647,15 @@ macro; see the next section.
 Security sources with a field profile take this mode. An add-on keys its event types, tags and field rules on its
 sourcetype, so its data models do not read compact events indexed as `tenx_encoded`. In this mode the
 Receiver attaches the fields the add-on's models read, and the instances that parse the compact events
-index each one under its original sourcetype. Without `tx`, the data models and their accelerations,
-`tstats`, and searches on the events' tags, event types and attached fields then read the compact
-events as indexed. Searches that read the event text, such as a notable event's drilldown, a
-contributing-events search or a correlation search on words of the raw event, take `tx` in front of
-their terms; without it they return the compact text. `tx` also gives the add-on's fields that the
-Receiver does not attach. [Sources and Routes](#sources-and-routes) names the sources checked against
+index each one under its original sourcetype. [Search Cost on Compact Events](#search-cost-on-compact-events)
+lists the searches that then read the compact events without `tx`, and those that take it.
+[Sources and Routes](#sources-and-routes) names the sources checked against
 the same events indexed raw, with the results.
 
 The setup is the same on Splunk Enterprise and Splunk Cloud Platform except for step 3.
 
-**Step 1. Give the Receiver the source's field profile.** This needs the Receiver at release 1.1.183
-or later. Add the profile to the Receiver's arguments, such as `@run/fields/windows-security-xml.yaml`.
+**Step 1. Give the Receiver the source's field profile.** This needs the Receiver at release
+1.1.183. Add the profile to the Receiver's arguments, such as `@run/fields/windows-security-xml.yaml`.
 The image `log10x/edge-10x` ships eight profiles in `/etc/tenx/config/pipelines/run/fields/`:
 `fortigate`, `kubernetes-json`, `stream-dns`, `stream-ip`, `stream-tcp`, `sysmon`,
 `windows-security-classic` and `windows-security-xml`. The data models were checked against raw with
@@ -971,15 +969,18 @@ Which searches expand events depends on how a source's compact events are indexe
   models were also checked, for equal results, on Windows Security as classic text and on FortiGate
   (see [Sources and Routes](#sources-and-routes)).
 
-**`tx` reads the original text.** A keyword search, a field the Receiver does not attach, and any
-search over a source without a field profile need `tx`, which expands the compact events its
-prefilter selects. Its cost is a part per search plus a part per selected event (see
-[Sizing a Search](#sizing-a-search)).
+**`tx` reads the original text.** A keyword search, a search that reads the event text (such as a
+notable event's drilldown, a contributing-events search or a correlation search on words of the raw
+event), a field the Receiver does not attach, and any search over a source without a field profile
+take `tx` in front of their terms; without it they read the compact text. `tx` expands the compact
+events its prefilter selects, and gives the add-on's fields that the Receiver does not attach. Its
+cost is a part per search plus a part per selected event (see [Sizing a Search](#sizing-a-search)).
 
 **Compiled alerts.** An alert saved on the **Alerts** page runs as native SPL: a prefilter of the
 template hashes that carried its words when it was compiled, then `tenx-inflate`, with no Python at
 run time (see [Save-time alert compilation](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md)).
-An alert with field conditions and no keyword has no prefilter: each run expands every compact event
+Recompile Compiled Alerts compiles it again after a Consume KV run that stores a new template, and
+every 15 minutes. An alert with field conditions and no keyword has no prefilter: each run expands every compact event
 of its sourcetype in range, and the Alerts page flags it for review when it is saved.
 
 #### What `tx` Runs
@@ -1421,9 +1422,6 @@ step 3 set through the REST API as sc_admin:
   both, and over the Change data model, 8,448 events on both. The search times are in
   [Search Cost on Compact Events](#search-cost-on-compact-events).
 
-Without `tx`, a search reads the fields the Receiver attached and the tags and event types built on
-them. An add-on field the profile does not attach, and the original text, come through `tx`.
-
 The app's `props.conf` gives compact events of three sources the fields the add-ons read from event
 text, from the fields the Receiver attaches. The settings are exported to every app and apply to
 every event of these sources, raw events included:
@@ -1564,7 +1562,7 @@ For FortiGate, the sender sets `tenx_sourcetype` to `fortigate_traffic`, `fortig
 | Source | `_time` of a compact event |
 |---|---|
 | Windows Security, rendered XML | The event's `SystemTime` |
-| FortiGate | With the Receiver at release 1.1.181 or later, the line's own date and time, from its two fields `date=` and `time=`: equal to the raw event's on every FortiGate event of the [Splunk Cloud Platform](#splunk-cloud-platform) check. An earlier Receiver reads `time=` and supplies the date itself, so `_time` can fall on another day |
+| FortiGate | The line's own date and time, from its two fields `date=` and `time=`: equal to the raw event's on every FortiGate event of the [Splunk Cloud Platform](#splunk-cloud-platform) check |
 | Any other line with a timestamp, without `tenx_time=sender` | The first timestamp the Receiver found in the line |
 | An event marked `tenx_time=sender`: the heavy-forwarder route, relay lines, or an HEC sender that sets the field | The time the sender gave the event |
 | A line without a timestamp | The time Splunk indexed it |
@@ -1623,11 +1621,9 @@ source. Data models and their accelerations read the original sourcetype's field
 does not carry them, so data models do not count it. `tstats` reads the indexed sourcetype, which
 on a compact event stays the compact one. A `tstats` search by or on the original sourcetype
 therefore counts no compact events. The original sourcetype is in `tenx_sourcetype`, for example
-`where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`. A compact event indexed under
-its original sourcetype, as
-[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)
-describes, is read by `tstats` and the data models under that sourcetype, with the fields its
-Receiver attached.
+`where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`. For compact events indexed
+under their original sourcetype, [Search Cost on Compact Events](#search-cost-on-compact-events)
+lists the searches that read them without `tx`.
 
 Checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0, the AWS add-on 8.3.1, the
 FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them ESCU detections, and two

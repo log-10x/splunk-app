@@ -2,13 +2,6 @@
 The template dictionary of the `tx` prefilter is read from the KV store, the store tenx-inflate expands
 from, so it can never leave out a template whose events the search expands.
 
-It was read from the searchable copy in the template index (`tenx-templates`), which the Consume KV
-alert action writes after it stores a template, and only while new template records keep arriving.
-A template in the KV store without its copy expanded its events, yet a word in its text selected none
-of them: measured on Splunk Enterprise 10.4.3 with the access-control source of the scoped test
-(175,480 templates, 2,171 holding `jsmith`): copies pending, `tx` jsmith 0 events against 905 raw; copies
-written, 905.
-
 The answer is checked as a whole: a message saying the lookup failed or cut its rows makes the
 prefilter select every compact event, never a narrower set.
 """

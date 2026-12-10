@@ -61,8 +61,7 @@ def test_resolution_search_reads_the_kv_store(manager, monkeypatch):
 
 
 def test_resolution_search_reads_no_index(manager, monkeypatch):
-	# The KV store is the same wherever the template index is kept, and holds templates whose
-	# searchable copy is not written yet.
+	# The template search reads the KV store and names no index, whatever index a setting names.
 	manager.tenx_config['dest_dml_index'] = 'somewhere_else'
 	captured = {}
 	monkeypatch.setattr(manager, 'create_search_job', lambda data: captured.update(data))
