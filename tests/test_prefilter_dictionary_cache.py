@@ -182,7 +182,7 @@ class TestConsumeKvStampsTheHour:
 
 	def test_every_record_it_writes_carries_its_hour(self, monkeypatch):
 		kv = StoreKV()
-		store = tenx_dml_to_kv.TemplateStore(kv, tenx_dml_builder.TenxDMLBuilder('__TENX_TS__', '$'))
+		store = tenx_dml_to_kv.TemplateStore(kv, tenx_dml_builder.TenxDMLBuilder('__TENX_TS__', '$'), verify=False)
 		monkeypatch.setattr(tenx_dml_to_kv.time, 'time', lambda: NOW + 5)
 		store.store([('h1', 'a $ b'), ('h2', 'c $ d')])
 		assert {r[tenx_dml_intf.STORED_HOUR] for r in kv.records.values()} == {str(p.hour_of(NOW + 5))}

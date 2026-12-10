@@ -36,9 +36,13 @@ def fill_raw(monkeypatch, tmp_path, rows, kv):
 			writer.writerow({'_raw': raw, 'templateHash': template_hash, 'template': template})
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	# The hashes here other than the empty template's are made up.
+	config['verify_template_hash'] = 'false'
+	refused = StoreKV()
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: None)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface', lambda *a, **k: kv)
+	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
+		lambda collection_name=None, **k: refused if collection_name == 'tenx_dml_refused' else kv)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h'}
 	return tenx_dml_to_kv.update_kv_store(settings)
@@ -81,7 +85,7 @@ class TestConsumeKV:
 		reads = [q for q in splunk.searches if 'fields templateHash' in q]
 		assert reads
 		for q in reads:
-			assert ' | ' + tenx_dml_to_kv.NULL_TEMPLATE_EVAL + ' | fields templateHash, template, _indextime | fields - _raw' in q
+			assert ' | ' + tenx_dml_to_kv.NULL_TEMPLATE_EVAL + ' | fields templateHash, template, _indextime, host, source | fields - _raw' in q
 
 
 class TestTheInflateGuard:

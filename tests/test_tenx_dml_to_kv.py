@@ -97,11 +97,12 @@ class PureCopies:
 		return False
 
 
-def fill(monkeypatch, tmp_path, records, kv=None):
-	return fill_rows(monkeypatch, tmp_path, [{'_raw': '', 'templateHash': h, 'template': t} for h, t in records], kv)
+def fill(monkeypatch, tmp_path, records, kv=None, verify=False, refused=None):
+	return fill_rows(monkeypatch, tmp_path, [{'_raw': '', 'templateHash': h, 'template': t} for h, t in records], kv, verify, refused)
 
 
-def fill_rows(monkeypatch, tmp_path, rows, kv=None):
+def fill_rows(monkeypatch, tmp_path, rows, kv=None, verify=False, refused=None):
+	"""Pipes rows to the action. verify: the hash check on (the hashes of most rows here are made up)."""
 	import csv, gzip
 	path = tmp_path / 'results.csv.gz'
 	with gzip.open(path, 'wt', newline='') as f:
@@ -112,9 +113,14 @@ def fill_rows(monkeypatch, tmp_path, rows, kv=None):
 
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'true' if verify else 'false'
+	refused = refused if refused is not None else StoreKV()
+	kv = kv or StoreKV()
+	fill_rows.refused = refused
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: None)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface', (lambda *a, **k: kv) if kv else StoreKV)
+	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
+		lambda collection_name=None, **k: refused if collection_name == 'tenx_dml_refused' else kv)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h'}
@@ -271,7 +277,7 @@ class FakeSplunk:
 		return [(json.dumps(line) + '\n').encode() for line in lines]
 
 
-def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None):
+def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None, verify=False, refused=None):
 	import gzip
 	path = tmp_path / 'trigger.csv.gz'
 	with gzip.open(path, 'wt') as f:
@@ -279,10 +285,13 @@ def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None):
 
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'true' if verify else 'false'
+	refused = refused if refused is not None else StoreKV()
+	collections = {'tenx_kv_state': state, 'tenx_dml_refused': refused}
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name, **k: state if collection_name == 'tenx_kv_state' else kv)
+		lambda collection_name, **k: collections.get(collection_name, kv))
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h',
@@ -714,10 +723,12 @@ def test_a_run_that_ends_with_copies_pending_does_not_say_current(monkeypatch, t
 		f.write('_time\n1\n')
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'false'
+	collections = {'tenx_kv_state': state, 'tenx_dml_refused': StoreKV()}
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name, **k: state if collection_name == 'tenx_kv_state' else kv)
+		lambda collection_name, **k: collections.get(collection_name, kv))
 	tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'configuration': {}})
 
 	assert state.records['consume_kv']['status'] == 'loading'

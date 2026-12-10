@@ -74,6 +74,9 @@ DEFAULT_CONFIG = {
 	# Templates look like: $INFO User $ logged in from $
 	'variable_separator':		'$',
 
+	# Consume KV stores a template only when its text gives its template hash
+	'verify_template_hash':		'true',
+
 	# props.conf key name for field extraction reference
 	TENX_EXTRACTION_NAME:		'REPORT-tenx',
 
