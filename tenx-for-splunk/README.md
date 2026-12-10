@@ -1005,6 +1005,18 @@ The data models read compact events accelerated or not, and through `tstats`. Th
 Receiver at release 1.1.183 or later with the source's field profile, and the one `props.conf` line
 in [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype).
 
+The app's `props.conf` gives compact events of three sources the fields the add-ons read from event
+text, from the fields the Receiver attaches. The settings are exported to every app and apply to
+every event of these sources, raw events included:
+
+| Stanza | Settings |
+|---|---|
+| `source::XmlWinEventLog:Security` | `dest` from `Computer`, on an event with no `dest` |
+| `source::WinEventLog:Security` | `dest` from `ComputerName`, on an event with no `dest`; `src_nt_domain` from the add-on's first three steps and then `Subject_Security_ID`; `src_subject_security_id` from `Subject_Security_ID`; `vendor_privilege` rewritten on compact events only |
+| `source::stream:*` | `src` from `src_ip` and `dest` from `dest_ip`, each on an event with no value for it |
+
+Every transform these settings name is defined in this app's `transforms.conf`.
+
 ### Field Replay
 
 `tx` holds the rules of every original sourcetype the app has recorded in the compact indexes, up
