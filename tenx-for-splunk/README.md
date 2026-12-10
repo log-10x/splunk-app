@@ -148,7 +148,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `part_0` | string | First template segment (before first variable) |
 | `pattern_terminator` | string | Last template segment (after last variable) |
 | `timestamp_format` | string | Splunk strftime format for timestamp reconstruction |
-| `expand_unsafe` | string | Empty when the template can be expanded; otherwise the reason it cannot (`back-reference`, `multiple-timestamps`, `hash-conflict`), and the `tenx-inflate` macro leaves its events compact |
+| `expand_unsafe` | string | Empty when the template can be expanded; otherwise the reason it cannot (`back-reference`, `multiple-timestamps`, `hash-mismatch`), and the `tenx-inflate` macro leaves its events compact |
 | `pattern_search` | string | Searchable text of the template: separators removed, line breaks as spaces |
 | `search_copy` | string | `pending` until the searchable copy is written, then `written` |
 

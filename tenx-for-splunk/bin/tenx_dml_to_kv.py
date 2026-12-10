@@ -353,49 +353,45 @@ CHUNK_RECORDS = 2000
 COPY_EVERY = 20000
 
 
-def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
+def reconcile(dml_builder, existing, record_key, pattern, refresh=True, verify=False):
 	"""
 	Decides what an incoming template means for the record stored under its key, and returns
 	(outcome, record): one of the RECONCILE_* outcomes, and the whole record to write, or None
-	when nothing is written.
+	when nothing is written. verify: the caller stores only texts that give their hash, and a
+	stored text is checked the same way.
 
 	No stored record: the template is stored, its searchable copy pending.
 
-	The key is the template hash, trimmed. The same key with the same text is a template sent
-	again, which is normal: every Receiver sends each template once per start. The same key
-	with different text is two templates under one hash, or two hashes that differ only by
-	surrounding whitespace. Expanding their events with either text prints a line that was
-	never written, so the record is marked hash-conflict and the inflate macro leaves those
-	events compact.
+	The key is the template hash, trimmed. The same text under the key is a template sent again,
+	which is normal: every Receiver sends each template once per start. It is rebuilt, and the
+	record is rewritten when a field derived from the text differs, as it does after an upgrade
+	that changes how a field is derived (a timestamp format, say); the searchable copy is kept.
+	With verify, a stored text that does not give its hash is marked hash-mismatch there, and the
+	inflate macro leaves its events compact. With refresh False (a record this version of the
+	app has already compared) the same text changes nothing.
 
-	One different-text case is not a conflict: under the same hash, a text that is a strict
-	prefix of the other was cut by a TRUNCATE limit on the way in. The longer one is kept; an
-	incoming whole template replaces a stored cut one.
-
-	The same text sent again is rebuilt, and the record is rewritten when a field derived from
-	the text differs, as it does after an upgrade that changes how a field is derived (a
-	timestamp format, say). The searchable copy and a hash-conflict mark are kept. With refresh
-	False (a record this version of the app has already compared) the same text changes nothing.
+	A different text under the key leaves the stored record as it is (RECONCILE_CONFLICT, None),
+	and the caller lists the incoming record as a hash conflict. One case replaces the stored
+	record: with verify, a stored text that does not give its hash (a template cut on its way in,
+	or a record stored without the check) is replaced by the incoming text, which does. A text
+	that is a strict prefix of the stored one is a cut copy of it and changes nothing.
 	"""
 	if not isinstance(existing, dict):
 		record = dml_builder.build_kv_record_data(record_key, pattern)
 		record[tenx_dml_intf.SEARCH_COPY] = tenx_dml_intf.SEARCH_COPY_PENDING
 		return RECONCILE_CREATED, record
 
-	stored_hash = existing.get(tenx_dml_builder.RECORD_PATTERN_HASH)
+	stored_hash = existing.get(tenx_dml_builder.RECORD_PATTERN_HASH) or record_key
 	stored_pattern = existing.get(tenx_dml_builder.RECORD_PATTERN)
 
-	same_hash = stored_hash is None or stored_hash == record_key
-	same_pattern = stored_pattern is None or stored_pattern == pattern
+	if stored_pattern is None or stored_pattern == pattern:
+		if not refresh:
+			return RECONCILE_SAME, None
 
-	if same_hash and same_pattern and not refresh:
-		return RECONCILE_SAME, None
+		rebuilt = dml_builder.build_kv_record_data(stored_hash, pattern)
 
-	if same_hash and same_pattern:
-		rebuilt = dml_builder.build_kv_record_data(record_key, pattern)
-
-		if existing.get(tenx_dml_builder.RECORD_EXPAND_UNSAFE) == tenx_dml_builder.UNSAFE_HASH_CONFLICT:
-			rebuilt[tenx_dml_builder.RECORD_EXPAND_UNSAFE] = tenx_dml_builder.UNSAFE_HASH_CONFLICT
+		if verify and not tenx_template_hash.matches(stored_hash, pattern):
+			rebuilt[tenx_dml_builder.RECORD_EXPAND_UNSAFE] = tenx_dml_builder.UNSAFE_HASH_MISMATCH
 
 		stale = [k for k, v in rebuilt.items() if existing.get(k) != v]
 
@@ -408,29 +404,19 @@ def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
 		logger.info("Refreshed the stored record for {}: {}.".format(record_key, ", ".join(sorted(stale))))
 		return RECONCILE_REFRESHED, rebuilt
 
-	if same_hash and stored_pattern.startswith(pattern):
-		logger.info("Template {} arrived cut ({} of {} characters); the stored whole one is kept.".format(
-			record_key, len(pattern), len(stored_pattern)))
-		return RECONCILE_SAME, None
-
-	if same_hash and pattern.startswith(stored_pattern):
+	if verify and not tenx_template_hash.matches(stored_hash, stored_pattern):
 		whole = dml_builder.build_kv_record_data(record_key, pattern)
 		whole[tenx_dml_intf.SEARCH_COPY] = tenx_dml_intf.SEARCH_COPY_PENDING
-		logger.info("Replaced the cut template stored for {} ({} of {} characters) with the whole one.".format(
+		logger.info("Replaced the template stored for {} ({} characters), whose text does not give its hash, with the one that does ({} characters).".format(
 			record_key, len(stored_pattern), len(pattern)))
 		return RECONCILE_REPLACED, whole
 
-	if existing.get(tenx_dml_builder.RECORD_EXPAND_UNSAFE) == tenx_dml_builder.UNSAFE_HASH_CONFLICT:
+	if stored_pattern.startswith(pattern):
 		return RECONCILE_SAME, None
 
-	flagged = {k: v for k, v in existing.items() if not k.startswith('_')}
-	flagged[tenx_dml_builder.RECORD_EXPAND_UNSAFE] = tenx_dml_builder.UNSAFE_HASH_CONFLICT
-
-	logger.warning("Template hash conflict on key {!r}: stored hash {!r} with {} characters of text, incoming hash {!r} with {} characters of different text. "
-		"Events under this key now stay compact, marked hash-conflict.".format(
-			record_key.strip(), stored_hash, len(stored_pattern or ''), record_key, len(pattern)))
-
-	return RECONCILE_CONFLICT, flagged
+	logger.warning("Template hash conflict on key {!r}: the stored text ({} characters) stays; a different text ({} characters) under hash {!r} was not stored.".format(
+		record_key.strip(), len(stored_pattern), len(pattern), record_key))
+	return RECONCILE_CONFLICT, None
 
 
 class TemplateStore:
@@ -501,8 +487,11 @@ class TemplateStore:
 				entry = refused_record(record_key, pattern, REASON_HASH_MISMATCH, meta)
 				refused[entry['_key']] = entry
 				continue
-			outcome, record = reconcile(self.dml_builder, existing, record_key, pattern, refresh)
+			outcome, record = reconcile(self.dml_builder, existing, record_key, pattern, refresh, self.verify)
 			self.counts[outcome] += 1
+			if outcome == RECONCILE_CONFLICT:
+				entry = refused_record(record_key, pattern, REASON_HASH_CONFLICT, meta)
+				refused[entry['_key']] = entry
 
 			if record is not None:
 				record = dict(record)

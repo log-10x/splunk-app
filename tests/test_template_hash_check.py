@@ -76,14 +76,17 @@ def test_a_record_piped_to_the_action_is_checked_from_its_raw_text(monkeypatch, 
 
 
 def test_a_template_sent_again_after_a_restart_is_not_hashed_or_written_again(monkeypatch, tmp_path):
-	kv = StoreKV()
-	fill(monkeypatch, tmp_path, [(HASH, TEXT)], kv=kv, verify=True)
+	base = int(time.time()) - 3600
+	splunk, kv, state = FakeSplunk([(base, HASH, TEXT)]), StoreKV(), StoreKV()
+	consume(monkeypatch, tmp_path, splunk, kv, state, verify=True)
 	writes = list(kv.writes)
 	calls = []
 	real = tenx_template_hash.matches
 	monkeypatch.setattr(tenx_template_hash, 'matches', lambda h, t: calls.append(h) or real(h, t))
+	# The Receiver restarts and sends the template again.
+	splunk.records += [(int(time.time()) - 60, HASH, TEXT)]
 
-	fill(monkeypatch, tmp_path, [(HASH, TEXT), (HASH, TEXT)], kv=kv, verify=True)
+	consume(monkeypatch, tmp_path, splunk, kv, state, verify=True)
 
 	assert kv.writes == writes
 	assert calls == []

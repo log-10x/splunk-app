@@ -1462,7 +1462,7 @@ def dictionary_from_rows(rows, pieces=None):
 # readable at S; a record that became readable later was stamped with its hour before it was saved,
 # at most CACHE_LAG_SECONDS before it became readable, so its stored_hour is at least the hour of
 # S - CACHE_LAG_SECONDS, which is the first hour a later search reads again (through_hour). A record
-# written again (refreshed, replaced, marked hash-conflict) gets a new hour and is read again; a
+# written again (refreshed, replaced, marked hash-mismatch) gets a new hour and is read again; a
 # template removed from the store stays in the kept answer, which can only select more events. A
 # record counted twice can only raise n past MAX_TEMPLATES, which narrows less. Every
 # CACHE_FULL_SECONDS, or when a piece has no kept answer, every record is read again, and so it is after

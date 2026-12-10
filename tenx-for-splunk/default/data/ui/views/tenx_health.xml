@@ -89,7 +89,7 @@
         <option name="useColors">1</option>
         <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
         <option name="rangeValues">[0.5]</option>
-        <option name="underLabel">should be 0; a Receiver setting causes these</option>
+        <option name="underLabel">should be 0; the table below names each reason</option>
       </single>
     </panel>
     <panel>

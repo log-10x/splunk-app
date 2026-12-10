@@ -124,12 +124,12 @@ unchanged.
 
 ### Store-time checks
 
-Back-references, multi-timestamp templates and two different templates under one template hash
-are detected when stored. Their events stay compact and carry `tenx_expand_refused` naming the
-reason, `back-reference`, `multiple-timestamps` or `hash-conflict`, so every expanded line is the
-original line. The Health page lists every refused template. To clear a `hash-conflict`
-after deciding which template is right, delete that key from the `tenx_dml` collection and run the
-backfill search in Step 5. A Receiver's clock zone leaves no trace in the data, so
+Back-references and multi-timestamp templates are detected when stored. Their events stay compact
+and carry `tenx_expand_refused` naming the reason, `back-reference` or `multiple-timestamps`, so
+every expanded line is the original line. The Health page lists every refused template. A template
+is stored only when its text gives its template hash, and the first text stored under a hash stays;
+[Template Store Integrity](tenx-for-splunk/README.md#template-store-integrity) describes the
+checks. A Receiver's clock zone leaves no trace in the data, so
 `timestampZone: UTC` is required rather than checked.
 
 An event whose template is found but whose expansion gives no text also stays compact, with

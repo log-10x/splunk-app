@@ -120,8 +120,8 @@ class TestTheInflateGuard:
 		assert out['_raw'] == '~h' and out['tenx_expand_refused'] == 'empty-expansion'
 
 	def test_a_refused_empty_template_keeps_its_reason(self):
-		out = self.run(tenx_log_term='', tenx_part_0='', tenx_expand_refused='hash-conflict', tenx_text=None)
-		assert out['_raw'] == '~h' and out['tenx_expand_refused'] == 'hash-conflict'
+		out = self.run(tenx_log_term='', tenx_part_0='', tenx_expand_refused='hash-mismatch', tenx_text=None)
+		assert out['_raw'] == '~h' and out['tenx_expand_refused'] == 'hash-mismatch'
 
 	def test_a_word_null_template_expands_to_null(self):
 		out = self.run(tenx_log_term='null', tenx_part_0='', tenx_expand_refused='', tenx_text='null')
