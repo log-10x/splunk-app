@@ -632,9 +632,29 @@ whether they are values or template text. A wildcard inside a word and `TERM()` 
 longer term match as on the original lines outside `NOT`; [Words Under `NOT`](#words-under-not)
 covers them under `NOT`.
 
-**Classic dashboards.** `dashboard.js` loads on every classic dashboard of this app and routes
-the panel's search through the app's REST endpoint. Panels keep their SPL. Panels in other apps
-put the `tx` macro in their SPL, as Dashboard Studio panels do.
+**Classic dashboards.** Panels of a classic dashboard in this app keep their SPL. Panels in other
+apps put the `tx` macro in their SPL, as Dashboard Studio panels do. What the hook does:
+
+- **Where.** Splunk loads `appserver/static/dashboard.js` on every classic (Simple XML) dashboard
+  of this app. It runs the hook on each of them except Overview and Health, which read the compact
+  form. A copy of the file in another app routes every classic panel search of that app, panels
+  over raw events included.
+- **Which requests.** The hook registers one jQuery prefilter, beside any other the page registers,
+  and sets no global jQuery settings. A jQuery request whose method is POST and whose address ends
+  in `/search/jobs` or `/search/v2/jobs` goes to the app's `/tenx-search` endpoint at the same base
+  address. A request whose search calls `tx` goes to Splunk unchanged. Requests with other methods
+  or addresses, and requests made outside jQuery, are left as they are. The hook then starts the
+  page's search managers again, so a search started before it loaded goes the same way.
+- **What `/tenx-search` runs.** It creates the job as the user, with the request's parameters. A
+  search that names a compact sourcetype or source runs rewritten to expand compact events. A
+  search that names neither runs as typed once a `tstats` count finds no compact events in the
+  indexes it reads. Any other search runs as typed.
+- **What it refuses.** The panel shows a message, and no job runs, for a search that reads compact
+  events and cannot be rewritten, one whose `tstats` count finds compact events while it names no
+  compact sourcetype, one that names the original sourcetype of compact events, and one whose
+  template lookup did not finish. A search the endpoint cannot parse is refused too, compact
+  events or not, because without the parse it cannot tell what the search reads; when splunkd
+  itself refused the search, the panel shows splunkd's message.
 
 **Rules.**
 
