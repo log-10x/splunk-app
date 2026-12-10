@@ -1041,7 +1041,8 @@ The sets, each indexed raw and compact:
   3,364 templates).
 
 Windows Security XML, 199,464 events, with the Receiver's profile `@run/fields/windows-security-xml.yaml`
-(42 attached fields) and the compact events indexed as `XmlWinEventLog`. The compact side is searched as
+(42 field names over the set, 15.9 attached to an event on average) and the compact events indexed as
+`XmlWinEventLog`. The compact side is searched as
 typed, without `tx`, except in the last row, which read all 199,464 compact events where the raw
 search read 4,272:
 
