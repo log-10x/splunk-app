@@ -81,6 +81,17 @@ class AlertStrategy(Enum):
 	REJECTED = auto()      # could not parse/resolve, or cannot be compiled safely - do not store
 
 
+# The review reasons, one code each.
+REVIEW_NOT = 'not'
+REVIEW_LOOKUP_CUT = 'lookup_cut'
+REVIEW_NO_PREFILTER = 'no_prefilter'
+REVIEW_NO_KEYWORDS = 'no_keywords'
+REVIEW_NO_TEMPLATE = 'no_template'
+REVIEW_FIELD_CONDITION = 'field_condition'
+REVIEW_NAMES_COMPACT = 'names_compact'
+REVIEW_READS_COMPACT = 'reads_compact'
+
+
 # Strategies whose compiled_search is safe to persist into savedsearches.conf.
 # RETRYABLE and REJECTED are NOT storable: RETRYABLE means "keep the existing alert and retry
 # later", REJECTED means "surface the reason and store nothing".
@@ -107,14 +118,19 @@ class AlertCompileResult:
 		able to compile them with full confidence.
 	reason : str or None
 		Human-readable explanation, set whenever the outcome is not a clean compile.
+	review_codes : tuple of str
+		One code per review reason (the REVIEW_* constants), sorted: what a confirmation covers
+		(tenx_alert_persist.confirmation).
 	"""
-	def __init__(self, strategy, compiled_search, original_search, state=None, needs_review=False, reason=None):
+	def __init__(self, strategy, compiled_search, original_search, state=None, needs_review=False, reason=None,
+				 review_codes=()):
 		self.strategy = strategy
 		self.compiled_search = compiled_search
 		self.original_search = original_search
 		self.state = state
 		self.needs_review = needs_review
 		self.reason = reason
+		self.review_codes = tuple(sorted(set(review_codes)))
 
 	@property
 	def storable(self):
@@ -315,8 +331,10 @@ class TenxAlertCompiler:
 		"""
 		compiled = _normalize_native(result.resolved)
 		review_reasons = []
+		codes = []
 
 		if _has_negation(original):
+			codes.append(REVIEW_NOT)
 			# Correct, and wider than it looks: the exclusion is applied after expansion, so
 			# it does not narrow the compact events the way the positive terms do.
 			review_reasons.append(
@@ -325,6 +343,7 @@ class TenxAlertCompiler:
 				"than the same alert without the exclusion")
 
 		if result.dml_truncated:
+			codes.append(REVIEW_LOOKUP_CUT)
 			# The builder leaves a keyword whose lookup was cut short out of the prefilter
 			# entirely (a cut hash list can be relied on neither way), so the compiled search
 			# is correct and wider than it could be.
@@ -335,6 +354,7 @@ class TenxAlertCompiler:
 				"on a less busy instance may restore it")
 
 		if result.no_prefilter:
+			codes.append(REVIEW_NO_PREFILTER)
 			review_reasons.append(
 				"none of this alert's keywords restricts the compact events (each is negated, "
 				"could be text printed from a timestamp, or its template lookup was cut short), so the compiled search scans the entire "
@@ -343,10 +363,12 @@ class TenxAlertCompiler:
 			# No keyword search terms at all (a field-only search like 'status=500', or no
 			# filter beyond sourcetype) means no DML probe ever ran, so the compiled search
 			# carries no hash prefilter - it scans the entire compact sourcetype every run.
+			codes.append(REVIEW_NO_KEYWORDS)
 			review_reasons.append(
 				"this alert has no keyword search terms, so the compiled search has no hash "
 				"prefilter and scans the entire compact sourcetype on every run")
 		elif result.no_dml_results:
+			codes.append(REVIEW_NO_TEMPLATE)
 			review_reasons.append(
 				"no message type currently matches these terms; this alert will only fire "
 				"if a term appears as a variable value, not as template text. Confirm "
@@ -359,6 +381,7 @@ class TenxAlertCompiler:
 		# not there, and the alert would silently never fire. Flag for a human to confirm against
 		# real data rather than certifying it clean.
 		if result.field_terms:
+			codes.append(REVIEW_FIELD_CONDITION)
 			review_reasons.append(
 				"filters on field condition(s) {} using the fields extracted from the decoded event "
 				"text (key=value pairs, JSON, XML paths); confirm the decoded events carry them, "
@@ -367,7 +390,7 @@ class TenxAlertCompiler:
 		if review_reasons:
 			return AlertCompileResult(
 				AlertStrategy.NATIVE, compiled, original, result.state,
-				needs_review=True, reason="; ".join(review_reasons))
+				needs_review=True, reason="; ".join(review_reasons), review_codes=codes)
 
 		return AlertCompileResult(AlertStrategy.NATIVE, compiled, original, result.state)
 
@@ -387,7 +410,7 @@ class TenxAlertCompiler:
 		if referenced:
 			return AlertCompileResult(
 				AlertStrategy.PASSTHROUGH, original, original, result.state,
-				needs_review=True,
+				needs_review=True, review_codes=(REVIEW_NAMES_COMPACT,),
 				reason=("search selects compact sourcetype/source {} but could not be compiled "
 						"for expansion (too ambiguous to resolve safely); review before scheduling "
 						"- it would otherwise alert on un-inflated compact events").format(
@@ -403,6 +426,6 @@ class TenxAlertCompiler:
 			if rows:
 				return AlertCompileResult(
 					AlertStrategy.PASSTHROUGH, original, original, result.state,
-					needs_review=True, reason=message(rows, refused=False))
+					needs_review=True, reason=message(rows, refused=False), review_codes=(REVIEW_READS_COMPACT,))
 
 		return AlertCompileResult(AlertStrategy.PASSTHROUGH, original, original, result.state)

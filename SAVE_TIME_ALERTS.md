@@ -14,7 +14,8 @@ through Python. Compiling avoids that cost.
 Open **Alerts** in the app's navigation, enter the search and the alert settings,
 and select **Compile**. The view shows the compiled search, its strategy, and any reason
 to review it. A clean result is saved at once. A result flagged for review is saved only
-after **Confirm and schedule**.
+after **Confirm and schedule**, which also stores on the alert, as `tenx_confirmed_review`, the
+search it confirmed and the reasons it was flagged for.
 
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
@@ -25,10 +26,12 @@ search as written, every alert in this app that the **Alerts** page or `/tenx-al
 whoever owns it. For each such alert, a run writes only the saved search's `search` text and
 its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace, and only
 while that text still equals the compiled form the app last wrote: it applies a new compile
-that is clean and differs from that form, and removes a `search` command stored ahead of the
-alert's terms. A compile that needs review is never applied, and an alert edited by hand, a
-`| tx` or `| tenxsearch` saved search, and every other setting of an alert, its schedule, time
-range and actions included, stay as they are.
+that differs from that form when the compile is clean, or when each reason it is flagged for
+was confirmed for the same search, and it removes a `search` command stored ahead of the
+alert's terms. A compile flagged for a reason that was not confirmed is not applied, and the
+alert keeps its last compiled form until it is compiled and confirmed again on the **Alerts**
+page. An alert edited by hand, a `| tx` or `| tenxsearch` saved search, and every other setting
+of an alert, its schedule, time range and actions included, stay as they are.
 **Recompile all managed alerts** in the view runs the same pass at once for the current
 user, and also converts an existing `| tx ...` or `| tenxsearch searchstring="..."` alert
 into a compiled one, with the rest of its pipeline.
@@ -38,7 +41,7 @@ The same actions are available at the `/tenx-alert` REST endpoint:
 | Request | Result |
 |---|---|
 | `POST search=... name=... <alert attributes>` | Compiles and saves the alert |
-| the same with `confirm=true` | Saves a result flagged for review |
+| the same with `confirm=true` | Saves a result flagged for review, and stores the reasons confirmed |
 | `POST action=recompile` | Recompiles every managed alert |
 
 The search as written is stored on the saved search as `tenx_original_search`.

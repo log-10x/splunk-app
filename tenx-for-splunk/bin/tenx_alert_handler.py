@@ -129,8 +129,8 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 		except Exception:
 			return str(http_error)
 
-	def write_tenx_metadata(self, server_connection, user, name, original_search, compiled_search):
-		tenx_alert_recompile.write_tenx_metadata(server_connection, user, name, original_search, compiled_search)
+	def write_tenx_metadata(self, server_connection, user, name, original_search, compiled_search, confirmed=None):
+		tenx_alert_recompile.write_tenx_metadata(server_connection, user, name, original_search, compiled_search, confirmed)
 
 	def write_saved_search(self, server_connection, user, name, data):
 		return tenx_alert_recompile.write_saved_search(server_connection, user, name, data)
@@ -235,10 +235,12 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 				# The compiled alert is now live. Stash the human original + compiled fingerprint
 				# (conf-savedsearches, since the EAI endpoint rejects unknown args). If ONLY this
 				# fails, the alert is still applied - report it honestly rather than as applied=false,
-				# and warn that the recompile pass will not manage it until it is re-saved.
+				# and warn that the recompile pass will not manage it until it is re-saved. A confirmed
+				# review is recorded for the recompile pass to carry; a clean compile clears it.
+				confirmed = tenx_alert_persist.confirmation(result) if result.needs_review else ''
 				try:
 					self.write_tenx_metadata(
-						server_connection, user, name, result.original_search, result.compiled_search)
+						server_connection, user, name, result.original_search, result.compiled_search, confirmed)
 				except urllib.error.HTTPError as meta_error:
 					detail = self._read_error_body(meta_error)
 					logger.warning("Metadata stash failed - name={} status={} detail={}".format(
