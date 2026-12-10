@@ -43,6 +43,23 @@ The app provides the infrastructure to:
 3. **Expand** compact events back to their original form at search time
 4. **Search** compact data by what the lines say: the `tx` macro in front of an ordinary search, and classic dashboards unchanged
 
+### How Each Source Is Searched
+
+- **Scheduled detections, data models and field searches.** A source with a field profile (see
+  [Sources and Routes](#sources-and-routes)), indexed under its original sourcetype (see
+  [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)), takes
+  these searches as typed, without `tx`: they read the attached fields, and on the measured sets they
+  returned the raw index's results and scanned no more events than on it (see
+  [Measured on Splunk Cloud Platform](#measured-on-splunk-cloud-platform) and
+  [Events Scanned](#events-scanned)).
+- **Free-text search.** `tx` in front of the words, on any source, and for the fields a profile does
+  not attach. `tx` expands the events its prefilter selects: the events of the templates that carry a
+  word, and every compact event in range for a field comparison or a tag. On a source without a
+  profile, a compiled alert with no keyword also reads every compact event in range.
+- **Index size of the profile.** The attached fields add no licence bytes and do add index size:
+  8,311 Windows Security events took 2.684 MB on disk raw, 1.781 MB compact and 3.863 MB compact with
+  the profile (see [Indexing CPU and Index Size](#indexing-cpu-and-index-size)).
+
 ### Reduction Example
 
 **Original log event:**
