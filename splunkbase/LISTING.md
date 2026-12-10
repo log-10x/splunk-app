@@ -68,8 +68,10 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all
 > of them. The Receiver's rate regulator (https://doc.log10x.com/run/receive/rate/) ships with no
 > budget, so a burst, such as a brute-force run or a scan, reaches Splunk whole unless an operator
-> sets one. Security sources get no budget. Where a budget covers a source, the action `compact`
-> keeps every line indexed; `offload` sends the lines over the budget to an S3 bucket the customer
+> sets one. Security sources get no budget: outside Kubernetes, two Fluent Bit filters key the
+> budgets by sourcetype, and a security sourcetype with no cap row and no `*` row, or with a cap
+> of 0, passed every line of a burst at 10 times its rate. Where a budget covers a source, the
+> action `compact` keeps every line indexed; `offload` sends the lines over the budget to an S3 bucket the customer
 > owns, where correlation searches, risk rules and data models read them only after the Retriever
 > loads them back into Splunk as new data. Sources with index-time masks, filters or index routing
 > run the Receiver beside a heavy forwarder, where those rules apply before compaction.

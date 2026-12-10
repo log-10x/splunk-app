@@ -4,13 +4,14 @@ Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 throu
 
 Compact events and their template records come from the Receiver, the Log10x engine running beside a log forwarder such as Fluent Bit or Fluentd; [deploying the Receiver](https://doc.log10x.com/apps/receiver/deploy/) is described in the Log10x documentation.
 
-In compact mode every event of a source reaches Splunk and is indexed. The Receiver's rate regulator ships with no budget, so a burst reaches Splunk whole unless an operator sets one; security sources get none (see [Security Sources](https://github.com/log-10x/splunk-app/blob/main/README.md#security-sources) in the repository README). Security sources with a field profile are indexed under their original sourcetype, as [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) describes, and [Sources and Routes](#sources-and-routes) lists those whose add-on fields and data models were checked against the same events indexed raw. [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks, filters or index routing.
+In compact mode every event of a source reaches Splunk and is indexed. The Receiver's rate regulator ships with no budget, so a burst reaches Splunk whole unless an operator sets one; security sources get none (see [Security Sources](https://github.com/log-10x/splunk-app/blob/main/README.md#security-sources) in the repository README). Outside Kubernetes, [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype) keys the budgets by sourcetype. Security sources with a field profile are indexed under their original sourcetype, as [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) describes, and [Sources and Routes](#sources-and-routes) lists those whose add-on fields and data models were checked against the same events indexed raw. [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks, filters or index routing.
 
 ## Table of Contents
 
 - [Overview](#overview)
 - [Architecture](#architecture)
 - [Where the Receiver Runs](#where-the-receiver-runs)
+- [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Usage](#usage)
@@ -270,6 +271,99 @@ carry an index-time mask: a `SEDCMD-` key, or a `TRANSFORMS-` class whose transf
 a stanza shared with every app. `tenxreplay` records them in `masked_at_index_time`. The check reads
 the search head's own `props.conf` and `transforms.conf`; masks set only on indexers or heavy
 forwarders, `nullQueue` filters and index routing are not in it.
+
+---
+
+## Budgets by Splunk Sourcetype
+
+The Receiver's rate regulator gives each budget key its own cap, total and action. On the Fluent Bit
+input, the regulator reads the key from the record's `kubernetes.container_name`, the Kubernetes
+container name. A record from outside Kubernetes carries no such key, so every source on a Receiver
+falls under one budget, and a `*` row in the cap file caps every source on that Receiver, security
+sources included. Setting `rateReceiverContainerField sourcetype` gives the same single budget: the
+regulator does not read a top-level `sourcetype` key of the record.
+
+To give each sourcetype its own budget, write the sourcetype as the container name in the first
+Fluent Bit process, ahead of its `forward` output. On the route of
+[Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver), add one `modify` filter per input
+and one `nest` filter for all of them:
+
+```
+[FILTER]
+    Name              modify
+    Match             src.app
+    Add               k8s_container_name <sourcetype>
+
+[FILTER]
+    Name              nest
+    Match             src.*
+    Operation         nest
+    Wildcard          k8s_*
+    Nest_under        kubernetes
+    Remove_prefix     k8s_
+```
+
+On the route of [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder), each line of
+the file destination carries `sourcetype`, `index` and `host`, and the first filter copies the key from
+the line:
+
+```
+[FILTER]
+    Name              modify
+    Match             <tag of the input>
+    Copy              sourcetype k8s_container_name
+
+[FILTER]
+    Name              nest
+    Match             <tag of the input>
+    Operation         nest
+    Wildcard          k8s_*
+    Nest_under        kubernetes
+    Remove_prefix     k8s_
+```
+
+Writing `index` or `host` in place of `sourcetype` keys the budgets by index or by host. The cap,
+total and action files then name sourcetypes in their first column, and the Receiver reads them from
+the paths in `CAP_LOOKUP_FILE`, `TOTAL_LOOKUP_FILE` and `ACTION_LOOKUP_FILE`. A cap file with a `*` row
+and a security sourcetype held out of every cap:
+
+```
+container,cap
+app_kafka,1000000000
+XmlWinEventLog,0
+*,1000000000
+```
+
+The `kubernetes` key does not reach the index. The HTTP Event Collector outputs in this README send
+`$log` as the event, or only the keys their last filter keeps, and on the heavy forwarder's route
+`[tenx-record-unwrap]` makes the line's `event` the event text.
+
+**A security sourcetype that is never capped.** With the key in place, a sourcetype is never capped
+when the cap file has no row for it, no `*` row, and `rateReceiverAbsoluteCap` is unset. A row with a
+cap of 0 exempts its sourcetype under a `*` row too.
+
+**Compact for Splunk, full text for the bucket.** With `receiverOptimize true`, `outputSoftDrop true`
+and the action `offload`, the lines under a budget reach Splunk as compact events and the lines over
+it reach the bucket in full text. Template records go only to the Splunk side. `outputOffload true`
+in place of `outputSoftDrop true` sends every line in full text.
+
+These were checked with Receiver 1.1.183 and Fluent Bit 5.1.5 on a Kafka application log (`app_kafka`)
+and on Windows Security events in XML (`XmlWinEventLog`), in the record shape of the HTTP Event
+Collector route and in the file shape of the heavy forwarder's route, with files standing in for
+Splunk and the bucket. Budgets were keyed by sourcetype, by index and by host, with a total of 1,500
+events per 60-second window for the application sourcetype:
+
+- In the window of a burst at 10 times its rate, the application sourcetype passed 1,500 of 8,401
+  lines. The other 6,901 took the action set for it, compact or offload, and each offloaded line was
+  byte-identical to its original line. In the next window every line passed.
+- With no row for `XmlWinEventLog`, all 4,200 lines of its own burst at 10 times its rate reached the
+  Splunk side, with `receiverOptimize true` and without it.
+- With a `*` row and a `*` total of 900 events, 900 lines of that burst passed and 3,300 were
+  offloaded. With the row `XmlWinEventLog,0` added, all 4,200 passed.
+- With `receiverOptimize true` and `outputSoftDrop true`, 14,695 of 14,695 passed records reached the
+  Splunk side compact, and 6,900 of 6,900 offloaded lines reached the bucket byte-identical.
+
+The Universal Forwarder relay route was not run.
 
 ---
 
