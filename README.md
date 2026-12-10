@@ -47,7 +47,7 @@ Search bar, Dashboard Studio, saved search:  `tx` macro  -->  prefilter (tenxpre
 Classic dashboard panel:  dashboard.js hook  -->  /tenx-search rewrite  -------------------/
 ```
 
-[Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read compact events without expansion, how `tx` narrows the events it expands, and a measured timing.
+[Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) says which searches read compact events as indexed and which source setup they need, what `tx` runs and what it costs per search and per expanded event, and gives search times measured on Splunk Cloud Platform against the same events indexed raw.
 
 Scheduled alerts run server-side, where the browser hook never fires. An alert created on the **Alerts** page, or through the `/tenx-alert` endpoint, is **compiled once at save time** into native SPL, a template hash prefilter plus the `tenx-inflate` macro, so the scheduler runs an ordinary saved search. This is handled by the `/tenx-alert` REST endpoint and the **Alerts** page (with a recompile pass that converts `| tx` and `| tenxsearch` alerts and refreshes prefilters as templates appear). See [SAVE_TIME_ALERTS.md](SAVE_TIME_ALERTS.md).
 
