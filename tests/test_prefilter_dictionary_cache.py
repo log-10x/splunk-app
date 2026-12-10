@@ -182,7 +182,7 @@ class TestConsumeKvStampsTheHour:
 
 	def test_every_record_it_writes_carries_its_hour(self, monkeypatch):
 		kv = StoreKV()
-		store = tenx_dml_to_kv.TemplateStore(kv, tenx_dml_builder.TenxDMLBuilder('__TENX_TS__', '$'))
+		store = tenx_dml_to_kv.TemplateStore(kv, tenx_dml_builder.TenxDMLBuilder('__TENX_TS__', '$'), verify=False)
 		monkeypatch.setattr(tenx_dml_to_kv.time, 'time', lambda: NOW + 5)
 		store.store([('h1', 'a $ b'), ('h2', 'c $ d')])
 		assert {r[tenx_dml_intf.STORED_HOUR] for r in kv.records.values()} == {str(p.hour_of(NOW + 5))}
@@ -190,8 +190,12 @@ class TestConsumeKvStampsTheHour:
 		monkeypatch.setattr(tenx_dml_to_kv.time, 'time', lambda: NOW + 3 * H)
 		store.store([('h1', 'a $ b')], refresh=False)
 		assert kv.records['h1'][tenx_dml_intf.STORED_HOUR] == str(p.hour_of(NOW + 5))
-		# a hash conflict rewrites the record, with the new hour
+		# a second text under the hash writes nothing, so the hour stays
 		store.store([('h1', 'other $ text')])
+		assert kv.records['h1'][tenx_dml_intf.STORED_HOUR] == str(p.hour_of(NOW + 5))
+		# a refresh that changes a derived field rewrites the record, with the new hour
+		kv.records['h1']['timestamp_format'] = 'stale'
+		store.store([('h1', 'a $ b')])
 		assert kv.records['h1'][tenx_dml_intf.STORED_HOUR] == str(p.hour_of(NOW + 3 * H))
 		assert p.STORED_HOUR == tenx_dml_intf.STORED_HOUR
 

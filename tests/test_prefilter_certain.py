@@ -187,7 +187,7 @@ class TestCertainEventsAreKept:
 	def test_events_the_expansion_leaves_compact(self):
 		record = BUILDER.build_kv_record_data('h1', 'failed $ x')
 		assert p.skeleton(record, '~h1,') is None and p.skeleton(record, 'text sent whole failed') is None
-		assert p.skeleton(dict(record, expand_unsafe='hash-conflict'), '~h1,v') is None
+		assert p.skeleton(dict(record, expand_unsafe='hash-mismatch'), '~h1,v') is None
 		assert p.skeleton(None, '~h1,v') is None
 
 

@@ -274,9 +274,9 @@ RECORD_HEADERS = [
 # text that is wrong.
 UNSAFE_BACK_REFERENCE = "back-reference"
 UNSAFE_MULTIPLE_TIMESTAMPS = "multiple-timestamps"
-# Two different templates reached the store under one key, so neither text can be trusted for
-# that key's events.
-UNSAFE_HASH_CONFLICT = "hash-conflict"
+# The stored text does not give its template hash (tenx_template_hash.py), so it is not the text
+# the Receiver used for the key's events.
+UNSAFE_HASH_MISMATCH = "hash-mismatch"
 
 
 class TenxDMLBuilder:

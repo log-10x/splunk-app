@@ -205,6 +205,27 @@ def without_index_default(text):
 		'definition = index=* (sourcetype::tenx_encoded OR tenx_sourcetype::*)')
 
 
+# The comment on the reasons the inflate macros refuse, before and after the template hash check
+# (test_template_hash_check.py).
+REFUSAL_LINES = ("""# one timestamp, and a stored text that does not give its template hash (hash-mismatch). Each
+# is a silent failure if expanded anyway: the search returns a result, just not the line that
+# went in. When the field is set the macro leaves the compact event as it is and keeps
+# tenx_expand_refused in the output, so a searcher can see that this event was not expanded
+# and why. The first two are prevented at the Receiver, by varMaxRecurIndexes: 0 and
+# maxPerObject: 1; Consume KV stores only texts that give their hash (tenx_dml_to_kv.py).
+""", """# one timestamp, and two different templates stored under one hash (hash-conflict). Each is a
+# silent failure if expanded anyway: the search returns a result, just not the line that went
+# in. When the field is set the macro leaves the compact event as it is and keeps
+# tenx_expand_refused in the output, so a searcher can see that this event was not expanded
+# and why. The first two are prevented at the Receiver, by varMaxRecurIndexes: 0 and
+# maxPerObject: 1; a hash conflict needs two different templates with one 64-bit hash.
+""")
+
+
+def without_hash_check(text):
+	return text.replace(*REFUSAL_LINES)
+
+
 def macros():
 	conf = configparser.RawConfigParser(strict=False)
 	conf.read(MACROS)
@@ -246,7 +267,7 @@ class TestTheRefusedStep:
 		assert 'tenx_expand_refused' not in self.run('')
 
 	def test_a_refused_event_keeps_its_reason(self):
-		for reason in ('back-reference', 'multi-timestamp', 'hash-conflict'):
+		for reason in ('back-reference', 'multi-timestamp', 'hash-mismatch'):
 			assert self.run(reason)['tenx_expand_refused'] == reason
 
 	def test_an_event_of_an_unknown_template_is_unchanged(self):
@@ -282,12 +303,12 @@ class TestTxIsTheShippedMacro:
 		# macros differ by the empty-expansion guard (test_inflate_one_row_no_silent_empty.py), by the
 		# values read from _raw (test_inflate_values_from_raw.py), by the step that drops the last CR
 		# (test_inflate_trailing_cr.py), by the split of the values (test_inflate_values_from_raw.py), by the hash
-		# read from _raw (test_original_sourcetype.py) and by the sub-second step; tenx-events by its marker term
+		# read from _raw (test_original_sourcetype.py), by the sub-second step and by the note on the hash check; tenx-events by its marker term
 		# and by its index default
 		for name in shipped.sections():
 			if name != 'tx':
 				assert without_marker(without_index_default(without_split(without_values_from_raw(without_empty_guard(without_subsecond(
-					without_text_events(without_trailing_cr(without_hash_step(stanza_text(ours, name)))))))))) == (
+					without_text_events(without_trailing_cr(without_hash_step(without_hash_check(stanza_text(ours, name))))))))))) == (
 					stanza_text(base.stdout, name)), name
 
 	def test_only_tx_is_shipped_for_users(self):

@@ -14,8 +14,10 @@ Data Flow
    slices of index time, and moves the checkpoint after each slice (load_since)
 4. For each chunk of records:
    a. Read what the KV store holds under their keys, in one batch_find
-   b. Reconcile each record with it (reconcile: new, same, cut, conflict, refreshed)
-   c. Write the records that change with batch_save, new ones with their searchable copy pending
+   b. Refuse a record whose text does not give its template hash (tenx_template_hash.py)
+   c. Reconcile each record with the stored one (reconcile: new, same, replaced, conflict, refreshed)
+   d. Write the records that change with batch_save, new ones with their searchable copy pending,
+      and each refused record and conflict to the tenx_dml_refused collection
 5. Write the searchable copy of every pending template with `collect` (tenx_dml_intf.py)
 
 A search that returns template records, piped to `| sendalert tenx_dml_to_kv`, has exactly
@@ -71,6 +73,7 @@ Settings are loaded from tenx_config.conf via tenx_util.get_tenx_config():
     - collection_name: KV store collection name (default: tenx_dml)
     - dest_dml_index: Index for the searchable copy (default: tenx_dml)
     - dml_source_type: Source of the searchable copy (default: tenx_dml_pure)
+    - verify_template_hash: store a template only when its text gives its hash (default: true)
 
 Logging
 -------
@@ -106,10 +109,13 @@ apphome = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(apphome, 'bin'))
 sys.path.append(os.path.join(apphome, 'lib'))
 
+import hashlib
+
 import tenx_util
 import tenx_kv_intf
 import tenx_dml_intf
 import tenx_dml_builder
+import tenx_template_hash
 
 # Configure logging to write to $SPLUNK_HOME/var/log/splunk/tenx_dml_to_kv.log
 tenx_util.setup_logger('tenx_dml_to_kv', logging.INFO)
@@ -243,6 +249,47 @@ def record_of(result):
 
 LOOKUP_NAME = 'tenx-dml-lookup'
 
+# Template records Consume KV did not store, one record per hash and text (collections.conf
+# [tenx_dml_refused]); Health lists them. At most REFUSED_PER_RUN are written in one run.
+REFUSED_COLLECTION = 'tenx_dml_refused'
+REFUSED_PER_RUN = 1000
+REFUSED_TEXT_CHARS = 2000
+REASON_HASH_MISMATCH = 'hash-mismatch'
+REASON_HASH_CONFLICT = 'hash-conflict'
+
+
+def config_flag(value):
+	"""A boolean setting of tenx_config.conf, as Splunk writes booleans."""
+	return str(value).strip().lower() in ('1', 'true', 't', 'yes', 'y', 'on')
+
+
+def refused_record(record_key, pattern, reason, meta=None):
+	"""The tenx_dml_refused record of a template record that was not stored, keyed on its hash and text."""
+	meta = meta or {}
+	key = hashlib.sha256((record_key.strip() + '\n' + pattern).encode('utf-8', 'surrogatepass')).hexdigest()
+	record = {
+		'_key': key,
+		'pattern_hash': record_key,
+		'template_key': record_key.strip(),
+		'reason': reason,
+		'text_length': len(pattern),
+		'pattern': pattern[:REFUSED_TEXT_CHARS],
+	}
+	for field in ('indexed', 'host', 'source'):
+		if meta.get(field) not in (None, ''):
+			record[field] = meta[field]
+	return record
+
+
+def record_meta(result):
+	"""Index time, host and source of a template record in search results."""
+	meta = {'host': result.get('host'), 'source': result.get('source')}
+	try:
+		meta['indexed'] = int(float(result.get('_indextime')))
+	except (TypeError, ValueError):
+		pass
+	return meta
+
 RECONCILE_CREATED = "created"
 RECONCILE_SAME = "same"
 RECONCILE_REPLACED = "replaced"
@@ -307,49 +354,45 @@ CHUNK_RECORDS = 2000
 COPY_EVERY = 20000
 
 
-def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
+def reconcile(dml_builder, existing, record_key, pattern, refresh=True, verify=False):
 	"""
 	Decides what an incoming template means for the record stored under its key, and returns
 	(outcome, record): one of the RECONCILE_* outcomes, and the whole record to write, or None
-	when nothing is written.
+	when nothing is written. verify: the caller stores only texts that give their hash, and a
+	stored text is checked the same way.
 
 	No stored record: the template is stored, its searchable copy pending.
 
-	The key is the template hash, trimmed. The same key with the same text is a template sent
-	again, which is normal: every Receiver sends each template once per start. The same key
-	with different text is two templates under one hash, or two hashes that differ only by
-	surrounding whitespace. Expanding their events with either text prints a line that was
-	never written, so the record is marked hash-conflict and the inflate macro leaves those
-	events compact.
+	The key is the template hash, trimmed. The same text under the key is a template sent again,
+	which is normal: every Receiver sends each template once per start. It is rebuilt, and the
+	record is rewritten when a field derived from the text differs, as it does after an upgrade
+	that changes how a field is derived (a timestamp format, say); the searchable copy is kept.
+	With verify, a stored text that does not give its hash is marked hash-mismatch there, and the
+	inflate macro leaves its events compact. With refresh False (a record this version of the
+	app has already compared) the same text changes nothing.
 
-	One different-text case is not a conflict: under the same hash, a text that is a strict
-	prefix of the other was cut by a TRUNCATE limit on the way in. The longer one is kept; an
-	incoming whole template replaces a stored cut one.
-
-	The same text sent again is rebuilt, and the record is rewritten when a field derived from
-	the text differs, as it does after an upgrade that changes how a field is derived (a
-	timestamp format, say). The searchable copy and a hash-conflict mark are kept. With refresh
-	False (a record this version of the app has already compared) the same text changes nothing.
+	A different text under the key leaves the stored record as it is (RECONCILE_CONFLICT, None),
+	and the caller lists the incoming record as a hash conflict. One case replaces the stored
+	record: with verify, a stored text that does not give its hash (a template cut on its way in,
+	or a record stored without the check) is replaced by the incoming text, which does. A text
+	that is a strict prefix of the stored one is a cut copy of it and changes nothing.
 	"""
 	if not isinstance(existing, dict):
 		record = dml_builder.build_kv_record_data(record_key, pattern)
 		record[tenx_dml_intf.SEARCH_COPY] = tenx_dml_intf.SEARCH_COPY_PENDING
 		return RECONCILE_CREATED, record
 
-	stored_hash = existing.get(tenx_dml_builder.RECORD_PATTERN_HASH)
+	stored_hash = existing.get(tenx_dml_builder.RECORD_PATTERN_HASH) or record_key
 	stored_pattern = existing.get(tenx_dml_builder.RECORD_PATTERN)
 
-	same_hash = stored_hash is None or stored_hash == record_key
-	same_pattern = stored_pattern is None or stored_pattern == pattern
+	if stored_pattern is None or stored_pattern == pattern:
+		if not refresh:
+			return RECONCILE_SAME, None
 
-	if same_hash and same_pattern and not refresh:
-		return RECONCILE_SAME, None
+		rebuilt = dml_builder.build_kv_record_data(stored_hash, pattern)
 
-	if same_hash and same_pattern:
-		rebuilt = dml_builder.build_kv_record_data(record_key, pattern)
-
-		if existing.get(tenx_dml_builder.RECORD_EXPAND_UNSAFE) == tenx_dml_builder.UNSAFE_HASH_CONFLICT:
-			rebuilt[tenx_dml_builder.RECORD_EXPAND_UNSAFE] = tenx_dml_builder.UNSAFE_HASH_CONFLICT
+		if verify and not tenx_template_hash.matches(stored_hash, pattern):
+			rebuilt[tenx_dml_builder.RECORD_EXPAND_UNSAFE] = tenx_dml_builder.UNSAFE_HASH_MISMATCH
 
 		stale = [k for k, v in rebuilt.items() if existing.get(k) != v]
 
@@ -362,29 +405,19 @@ def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
 		logger.info("Refreshed the stored record for {}: {}.".format(record_key, ", ".join(sorted(stale))))
 		return RECONCILE_REFRESHED, rebuilt
 
-	if same_hash and stored_pattern.startswith(pattern):
-		logger.info("Template {} arrived cut ({} of {} characters); the stored whole one is kept.".format(
-			record_key, len(pattern), len(stored_pattern)))
-		return RECONCILE_SAME, None
-
-	if same_hash and pattern.startswith(stored_pattern):
+	if verify and not tenx_template_hash.matches(stored_hash, stored_pattern):
 		whole = dml_builder.build_kv_record_data(record_key, pattern)
 		whole[tenx_dml_intf.SEARCH_COPY] = tenx_dml_intf.SEARCH_COPY_PENDING
-		logger.info("Replaced the cut template stored for {} ({} of {} characters) with the whole one.".format(
+		logger.info("Replaced the template stored for {} ({} characters), whose text does not give its hash, with the one that does ({} characters).".format(
 			record_key, len(stored_pattern), len(pattern)))
 		return RECONCILE_REPLACED, whole
 
-	if existing.get(tenx_dml_builder.RECORD_EXPAND_UNSAFE) == tenx_dml_builder.UNSAFE_HASH_CONFLICT:
+	if stored_pattern.startswith(pattern):
 		return RECONCILE_SAME, None
 
-	flagged = {k: v for k, v in existing.items() if not k.startswith('_')}
-	flagged[tenx_dml_builder.RECORD_EXPAND_UNSAFE] = tenx_dml_builder.UNSAFE_HASH_CONFLICT
-
-	logger.warning("Template hash conflict on key {!r}: stored hash {!r} with {} characters of text, incoming hash {!r} with {} characters of different text. "
-		"Events under this key now stay compact, marked hash-conflict.".format(
-			record_key.strip(), stored_hash, len(stored_pattern or ''), record_key, len(pattern)))
-
-	return RECONCILE_CONFLICT, flagged
+	logger.warning("Template hash conflict on key {!r}: the stored text ({} characters) stays; a different text ({} characters) under hash {!r} was not stored.".format(
+		record_key.strip(), len(stored_pattern), len(pattern), record_key))
+	return RECONCILE_CONFLICT, None
 
 
 class TemplateStore:
@@ -395,7 +428,7 @@ class TemplateStore:
 	batch_save. A template stored already is read and not written, so loading a record twice
 	changes nothing.
 	"""
-	def __init__(self, kv_intf, dml_builder):
+	def __init__(self, kv_intf, dml_builder, verify=True, refused_intf=None):
 		self.kv_intf = kv_intf
 		self.dml_builder = dml_builder
 		self.limits = kv_intf.batch_limits()
@@ -403,6 +436,11 @@ class TemplateStore:
 			RECONCILE_CONFLICT, RECONCILE_REFRESHED), 0)
 		self.invalid = 0
 		self.written = 0
+		# verify: a template is stored only when its text gives its hash (tenx_template_hash.matches).
+		self.verify = verify
+		self.refused_intf = refused_intf
+		self.refused = 0
+		self.refused_written = 0
 		# Records written with their searchable copy pending since the last copy (copy_pending).
 		self.pending = {}
 		# Seconds spent reading the store, building records, writing them, and writing copies.
@@ -410,39 +448,51 @@ class TemplateStore:
 
 	def store(self, records, refresh=True):
 		"""
-		records: (template hash, template) pairs in arrival order. refresh: compare a stored
-		record with the same text against what this version builds from it (see reconcile).
-		Raises when the KV store cannot be read or written, so a caller does not move its
-		checkpoint past them.
+		records: (template hash, template) pairs, or (template hash, template, record_meta) triples,
+		in arrival order. refresh: compare a stored record with the same text against what this
+		version builds from it (see reconcile). Raises when the KV store cannot be read or written,
+		so a caller does not move its checkpoint past them.
 		"""
 		for start in range(0, len(records), CHUNK_RECORDS):
 			self._store_chunk(records[start:start + CHUNK_RECORDS], refresh)
 
 	def _store_chunk(self, records, refresh=True):
 		valid = []
-		for record_key, pattern in records:
-			record_key, pattern = get_result_parts({'templateHash': record_key, 'template': pattern})
+		for record in records:
+			record_key, pattern = get_result_parts({'templateHash': record[0], 'template': record[1]})
 			if record_key is None:
 				self.invalid += 1
 				continue
-			valid.append((record_key, pattern))
+			valid.append((record_key, pattern, record[2] if len(record) > 2 else None))
 
 		if not valid:
 			return
 
 		began = time.time()
-		current = self.kv_intf.find_many([self.kv_intf.kv_key(k) for k, _ in valid])
+		current = self.kv_intf.find_many([self.kv_intf.kv_key(k) for k, _, _ in valid])
 		self.seconds['find'] += time.time() - began
 		began = time.time()
 		writes = {}
+		refused = {}
 		# Taken before the records are built and saved, so every record of the chunk becomes readable
 		# after the start of its hour, which the prefilter's partial reads rely on.
 		hour = str(int(began) // 3600)
 
-		for record_key, pattern in valid:
+		for record_key, pattern, meta in valid:
 			key = self.kv_intf.kv_key(record_key)
-			outcome, record = reconcile(self.dml_builder, current.get(key), record_key, pattern, refresh)
+			existing = current.get(key)
+			# A template sent again with the text stored under its key is not hashed again.
+			stored_same = isinstance(existing, dict) and existing.get(tenx_dml_builder.RECORD_PATTERN) == pattern
+			if self.verify and not stored_same and not tenx_template_hash.matches(record_key, pattern):
+				self.refused += 1
+				entry = refused_record(record_key, pattern, REASON_HASH_MISMATCH, meta)
+				refused[entry['_key']] = entry
+				continue
+			outcome, record = reconcile(self.dml_builder, existing, record_key, pattern, refresh, self.verify)
 			self.counts[outcome] += 1
+			if outcome == RECONCILE_CONFLICT:
+				entry = refused_record(record_key, pattern, REASON_HASH_CONFLICT, meta)
+				refused[entry['_key']] = entry
 
 			if record is not None:
 				record = dict(record)
@@ -464,6 +514,28 @@ class TemplateStore:
 			else:
 				self.pending.pop(key, None)
 
+		self.note_refused(list(refused.values()))
+
+	def note_refused(self, entries):
+		"""Logs and writes refused records and conflicts to tenx_dml_refused, at most REFUSED_PER_RUN a run."""
+		room = REFUSED_PER_RUN - self.refused_written
+		if not entries or room <= 0:
+			return
+		entries = entries[:room]
+		for entry in entries:
+			logger.warning("Template record not stored ({}): hash {!r}, {} characters of text, indexed {}, host {}, source {}.".format(
+				entry['reason'], entry['pattern_hash'], entry['text_length'], entry.get('indexed'), entry.get('host'), entry.get('source')))
+		if self.refused_intf is None:
+			self.refused_written += len(entries)
+			return
+		try:
+			if self.refused_intf.save_many(entries, self.limits):
+				self.refused_written += len(entries)
+			else:
+				logger.warning("The tenx_dml_refused collection did not take {} records.".format(len(entries)))
+		except Exception:
+			logger.warning("The tenx_dml_refused collection could not be written.", exc_info=1)
+
 	def copy_pending(self, dml_intf, deadline=None):
 		"""
 		Writes the searchable copy of the templates stored since the last call, and of any other
@@ -480,9 +552,9 @@ class TemplateStore:
 		return copied
 
 	def summary(self):
-		return "added={}, refreshed={}, replaced={}, conflicts={}, unchanged={}, invalid={}; seconds find={:.1f} build={:.1f} save={:.1f} copy={:.1f}".format(
+		return "added={}, refreshed={}, replaced={}, conflicts={}, unchanged={}, invalid={}, refused={}; seconds find={:.1f} build={:.1f} save={:.1f} copy={:.1f}".format(
 			self.counts[RECONCILE_CREATED], self.counts[RECONCILE_REFRESHED], self.counts[RECONCILE_REPLACED],
-			self.counts[RECONCILE_CONFLICT], self.counts[RECONCILE_SAME], self.invalid,
+			self.counts[RECONCILE_CONFLICT], self.counts[RECONCILE_SAME], self.invalid, self.refused,
 			self.seconds['find'], self.seconds['build'], self.seconds['save'], self.seconds['copy'])
 
 	def changed(self):
@@ -653,11 +725,11 @@ def load_since(server_connection, store, state_intf, dml_intf, source, start_fro
 		count = 0
 		slice_began = time.time()
 		if planned:
-			search = 'search {} _index_earliest={} _index_latest={} | {} | fields templateHash, template, _indextime | fields - _raw'.format(source, int(a), int(b), NULL_TEMPLATE_EVAL)
+			search = 'search {} _index_earliest={} _index_latest={} | {} | fields templateHash, template, _indextime, host, source | fields - _raw'.format(source, int(a), int(b), NULL_TEMPLATE_EVAL)
 			chunk = []
 			refresh = a < refresh_until
 			for result in export_results(server_connection, search):
-				chunk.append((result.get('templateHash'), result.get('template')))
+				chunk.append((result.get('templateHash'), result.get('template'), record_meta(result)))
 				try:
 					seen = int(float(result.get('_indextime')))
 					last = seen if last is None else max(last, seen)
@@ -794,12 +866,19 @@ def update_kv_store(settings):
 			# Logging already happens inside get_results_reader
 			return -1
 
-		store = TemplateStore(kv_intf, dml_builder)
+		refused_intf = tenx_kv_intf.TenxKVInterface(
+			collection_name=REFUSED_COLLECTION,
+			server_connection=server_connection,
+			app_name=APP_NAME,
+			owner='nobody')
+
+		store = TemplateStore(kv_intf, dml_builder, verify=config_flag(tenx_config.get('verify_template_hash', 'true')),
+			refused_intf=refused_intf)
 
 		if 'templateHash' in (reader.fieldnames or []):
 			records = []
 			for result in reader:
-				records.append(record_of(result))
+				records.append(record_of(result) + (record_meta(result),))
 				if len(records) >= CHUNK_RECORDS:
 					store.store(records)
 					records = []

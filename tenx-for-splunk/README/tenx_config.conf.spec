@@ -20,6 +20,12 @@ timestamp_placeholder = <string>
 variable_separator = <string>
 * Variable separator in the raw 10x pattern
 
+verify_template_hash = <boolean>
+* Whether Consume KV stores a template record only when its text gives its template hash, the
+  hash the Receiver computes from the text. A record that does not is written to the
+  tenx_dml_refused collection, which the Health page lists, and its events stay compact.
+* Default: true
+
 tenx_extraction_name = <string>
 * props.conf key of the search-time extraction that splits a compact event into its hash and values
 

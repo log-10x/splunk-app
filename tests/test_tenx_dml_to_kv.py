@@ -110,11 +110,12 @@ class Dispatches:
 		return {}
 
 
-def fill(monkeypatch, tmp_path, records, kv=None):
-	return fill_rows(monkeypatch, tmp_path, [{'_raw': '', 'templateHash': h, 'template': t} for h, t in records], kv)
+def fill(monkeypatch, tmp_path, records, kv=None, verify=False, refused=None):
+	return fill_rows(monkeypatch, tmp_path, [{'_raw': '', 'templateHash': h, 'template': t} for h, t in records], kv, verify, refused)
 
 
-def fill_rows(monkeypatch, tmp_path, rows, kv=None):
+def fill_rows(monkeypatch, tmp_path, rows, kv=None, verify=False, refused=None):
+	"""Pipes rows to the action. verify: the hash check on (the hashes of most rows here are made up)."""
 	import csv, gzip
 	Dispatches()
 	path = tmp_path / 'results.csv.gz'
@@ -126,9 +127,14 @@ def fill_rows(monkeypatch, tmp_path, rows, kv=None):
 
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'true' if verify else 'false'
+	refused = refused if refused is not None else StoreKV()
+	kv = kv or StoreKV()
+	fill_rows.refused = refused
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: Dispatches.last)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface', (lambda *a, **k: kv) if kv else StoreKV)
+	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
+		lambda collection_name=None, **k: refused if collection_name == 'tenx_dml_refused' else kv)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h'}
@@ -139,14 +145,18 @@ TEMPLATE_A = '$(yyyy-MM-dd HH:mm:ss) INFO payment $ declined'
 TEMPLATE_B = '$(yyyy-MM-dd HH:mm:ss) INFO refund $ approved'
 
 
-def test_a_second_template_under_one_hash_marks_the_key_and_keeps_its_events_compact(monkeypatch, tmp_path, caplog):
+def listed():
+	return sorted((r['template_key'], r['reason'], r['pattern']) for r in fill_rows.refused.records.values())
+
+
+def test_a_second_text_under_a_stored_hash_leaves_the_first_and_is_listed(monkeypatch, tmp_path, caplog):
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A), ('-Abc123xyz', TEMPLATE_B)])
 	record = StoreKV.last.records['-Abc123xyz']
 
-	assert record['expand_unsafe'] == 'hash-conflict'
 	assert record['pattern'] == TEMPLATE_A
-	assert record['search_copy'] == 'pending'
-	assert PureCopies.last.writes == 1
+	assert record['expand_unsafe'] == ''
+	assert StoreKV.last.writes == ['-Abc123xyz']
+	assert listed() == [('-Abc123xyz', 'hash-conflict', TEMPLATE_B)]
 	assert any('hash conflict' in r.getMessage() for r in caplog.records if r.levelname == 'WARNING')
 
 
@@ -156,54 +166,42 @@ def test_the_same_template_sent_again_changes_nothing(monkeypatch, tmp_path):
 	assert StoreKV.last.records['-Abc123xyz']['expand_unsafe'] == ''
 	assert StoreKV.last.updates == []
 	assert StoreKV.last.writes == ['-Abc123xyz']
+	assert listed() == []
 
 
-def test_two_hashes_that_trim_to_one_key_are_a_conflict(monkeypatch, tmp_path):
+def test_two_hashes_that_trim_to_one_key_keep_the_first_text(monkeypatch, tmp_path):
 	fill(monkeypatch, tmp_path, [('Abc123xyz ', TEMPLATE_A), ('Abc123xyz', TEMPLATE_B)])
 
-	assert StoreKV.last.records['Abc123xyz']['expand_unsafe'] == 'hash-conflict'
+	assert StoreKV.last.records['Abc123xyz']['pattern'] == TEMPLATE_A
+	assert listed() == [('Abc123xyz', 'hash-conflict', TEMPLATE_B)]
 
 
-def test_a_conflict_is_marked_once(monkeypatch, tmp_path):
+def test_a_conflict_sent_again_is_listed_once(monkeypatch, tmp_path):
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A), ('-Abc123xyz', TEMPLATE_B), ('-Abc123xyz', TEMPLATE_B)])
 
 	assert StoreKV.last.writes == ['-Abc123xyz']
-	assert StoreKV.last.records['-Abc123xyz']['expand_unsafe'] == 'hash-conflict'
+	assert len(listed()) == 1
 
 
-def test_a_conflict_with_a_stored_template_is_marked_once(monkeypatch, tmp_path):
+def test_a_conflict_with_a_template_stored_on_an_earlier_run_writes_nothing(monkeypatch, tmp_path):
 	kv = StoreKV()
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_B), ('-Abc123xyz', TEMPLATE_B)], kv=kv)
 
-	assert kv.updates == ['-Abc123xyz']
+	assert kv.updates == []
+	assert kv.records['-Abc123xyz']['pattern'] == TEMPLATE_A
+	assert listed() == [('-Abc123xyz', 'hash-conflict', TEMPLATE_B)]
 
 
-def test_a_stored_template_cut_short_is_replaced_by_the_whole_one(monkeypatch, tmp_path):
-	whole = TEMPLATE_A + ' for order $ after $ retries'
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A[:30]), ('-Abc123xyz', whole)])
-	record = StoreKV.last.records['-Abc123xyz']
-
-	assert record['pattern'] == whole
-	assert record['expand_unsafe'] == ''
-
-
-def test_a_conflict_on_an_earlier_run_is_found_on_a_later_one(monkeypatch, tmp_path):
+def test_a_longer_text_starting_with_the_stored_one_does_not_replace_it(monkeypatch, tmp_path):
+	extended = TEMPLATE_A + ' for order $ after $ retries'
 	kv = StoreKV()
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_B)], kv=kv)
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', extended)], kv=kv)
 
-	assert kv.records['-Abc123xyz']['expand_unsafe'] == 'hash-conflict'
-
-
-def test_a_whole_template_replacing_a_cut_one_gets_a_new_searchable_copy(monkeypatch, tmp_path):
-	whole = TEMPLATE_A + ' for order $ after $ retries'
-	kv = StoreKV()
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A[:30])], kv=kv)
-	kv.records['-Abc123xyz']['search_copy'] = 'written'
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', whole)], kv=kv)
-
-	assert kv.records['-Abc123xyz']['search_copy'] == 'pending'
+	assert kv.updates == []
+	assert kv.records['-Abc123xyz']['pattern'] == TEMPLATE_A
+	assert listed() == [('-Abc123xyz', 'hash-conflict', extended)]
 
 
 def test_a_cut_re_send_of_a_stored_whole_template_is_not_a_conflict(monkeypatch, tmp_path):
@@ -214,13 +212,48 @@ def test_a_cut_re_send_of_a_stored_whole_template_is_not_a_conflict(monkeypatch,
 	assert record['pattern'] == whole
 	assert record['expand_unsafe'] == ''
 	assert StoreKV.last.updates == []
+	assert listed() == []
+
+
+def builder():
+	import tenx_dml_builder
+	return tenx_dml_builder.TenxDMLBuilder(timestamp_placeholder='__TENX_TS__', variable_separator='$')
+
+
+def real_template():
+	from test_template_hash import VECTORS
+	return next(v for v in VECTORS if 'GetCartAsync' in v[1])
+
+
+def test_a_stored_text_that_does_not_give_its_hash_is_replaced_by_one_that_does(monkeypatch, tmp_path):
+	# A record stored without the check: a cut copy of the template.
+	record_hash, text = real_template()
+	kv = StoreKV()
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, text[:30]), _key=record_hash, search_copy='written')
+
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
+
+	assert kv.records[record_hash]['pattern'] == text
+	assert kv.records[record_hash]['search_copy'] == 'pending'
+	assert listed() == []
+
+
+def test_a_stored_text_that_gives_its_hash_is_never_replaced(monkeypatch, tmp_path):
+	record_hash, text = real_template()
+	kv = StoreKV()
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
+	fill(monkeypatch, tmp_path, [(record_hash, text + ' extended'), (record_hash, 'other')], kv=kv, verify=True)
+
+	assert kv.updates == []
+	assert kv.records[record_hash]['pattern'] == text
+	assert [r[1] for r in listed()] == ['hash-mismatch', 'hash-mismatch']
+
 
 def test_an_upgrade_refreshes_a_record_whose_derived_fields_changed(monkeypatch, tmp_path):
 	# A record stored by an older build: the unpadded day was zero-padded (%d for d).
 	template = '$(MMM  d HH:mm:ss) web01 sshd[$]: Failed password for $'
 	kv = StoreKV()
-	import tenx_dml_builder
-	record = tenx_dml_builder.TenxDMLBuilder(timestamp_placeholder='__TENX_TS__', variable_separator='$').build_kv_record_data('-Sys1', template)
+	record = builder().build_kv_record_data('-Sys1', template)
 	record['timestamp_format'] = '%b  %d %H:%M:%S'
 	record['search_copy'] = 'written'
 	kv.records['-Sys1'] = dict(record, _key='-Sys1')
@@ -233,18 +266,33 @@ def test_an_upgrade_refreshes_a_record_whose_derived_fields_changed(monkeypatch,
 	assert kv.updates == ['-Sys1']
 
 
-def test_a_refresh_keeps_a_hash_conflict_mark(monkeypatch, tmp_path):
+def test_a_refresh_marks_a_stored_text_that_does_not_give_its_hash(monkeypatch, tmp_path):
+	record_hash, text = real_template()
+	forged = text + ' rewritten'
 	kv = StoreKV()
-	import tenx_dml_builder
-	record = tenx_dml_builder.TenxDMLBuilder(timestamp_placeholder='__TENX_TS__', variable_separator='$').build_kv_record_data('-Abc123xyz', TEMPLATE_A)
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, forged), _key=record_hash, search_copy='written')
+
+	fill(monkeypatch, tmp_path, [(record_hash, forged)], kv=kv, verify=True)
+
+	assert kv.records[record_hash]['expand_unsafe'] == 'hash-mismatch'
+	assert kv.records[record_hash]['pattern'] == forged
+
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
+
+	assert kv.records[record_hash]['pattern'] == text
+	assert kv.records[record_hash]['expand_unsafe'] == ''
+
+
+def test_a_refresh_clears_a_mark_on_a_text_that_gives_its_hash(monkeypatch, tmp_path):
+	record_hash, text = real_template()
+	kv = StoreKV()
+	record = builder().build_kv_record_data(record_hash, text)
 	record['expand_unsafe'] = 'hash-conflict'
-	record['timestamp_format'] = 'stale'
-	kv.records['-Abc123xyz'] = dict(record, _key='-Abc123xyz')
+	kv.records[record_hash] = dict(record, _key=record_hash)
 
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
 
-	assert kv.records['-Abc123xyz']['expand_unsafe'] == 'hash-conflict'
-	assert kv.records['-Abc123xyz']['timestamp_format'] == '%Y-%m-%d %H:%M:%S'
+	assert kv.records[record_hash]['expand_unsafe'] == ''
 
 
 
@@ -292,7 +340,7 @@ class FakeSplunk:
 		return [(json.dumps(line) + '\n').encode() for line in lines]
 
 
-def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None):
+def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None, verify=False, refused=None):
 	import gzip
 	path = tmp_path / 'trigger.csv.gz'
 	with gzip.open(path, 'wt') as f:
@@ -300,10 +348,13 @@ def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None):
 
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'true' if verify else 'false'
+	refused = refused if refused is not None else StoreKV()
+	collections = {'tenx_kv_state': state, 'tenx_dml_refused': refused}
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name, **k: state if collection_name == 'tenx_kv_state' else kv)
+		lambda collection_name, **k: collections.get(collection_name, kv))
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h',
@@ -735,10 +786,12 @@ def test_a_run_that_ends_with_copies_pending_does_not_say_current(monkeypatch, t
 		f.write('_time\n1\n')
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'false'
+	collections = {'tenx_kv_state': state, 'tenx_dml_refused': StoreKV()}
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name, **k: state if collection_name == 'tenx_kv_state' else kv)
+		lambda collection_name, **k: collections.get(collection_name, kv))
 	tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'configuration': {}})
 
 	assert state.records['consume_kv']['status'] == 'loading'
