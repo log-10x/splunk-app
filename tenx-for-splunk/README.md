@@ -2034,6 +2034,36 @@ replay macros and the compiled alerts are configuration. The reduction in
 [Measured Licence Reduction by Source](#measured-licence-reduction-by-source) comes from the compact
 events and the template records, both counted in full.
 
+### Indexing CPU and Index Size
+
+Measured on the trial stack of [Measured on Splunk Cloud Platform](#measured-on-splunk-cloud-platform).
+Half of the Windows Security set of 199,464 events went in over the HTTP Event Collector at 500 events
+per second, in arms of 49,866 events, each arm into its own new index, three kinds twice in the order
+raw, compact, compact with the profile, compact with the profile, compact, raw, with 90 seconds idle
+before each arm and after the last. CPU comes from `_introspection` and from `metrics.log`'s pipeline
+lines, net of the idle periods' mean:
+
+| Kind | Events | splunkd CPU-s per 1,000 events | Host CPU-s per 1,000 events | Pipeline CPU-s per 1,000 events | Licence bytes |
+|---|---|---|---|---|---|
+| Raw | 99,732 | 0.087 | 0.205 | -0.020 | 129,124,364 |
+| Compact | 99,732 | 0.082 | 0.155 | -0.010 | 23,994,824 |
+| Compact with the profile | 99,732 | 0.128 | -0.033 | 0.011 | 23,994,824 |
+
+At this rate the differences between the three kinds are inside the variation between idle periods:
+the host's idle periods ranged from 0.138 to 0.322 cores and its arms from 0.177 to 0.273, and the
+host figure for the profile arms is below idle. The run does not separate the indexing CPU of the
+three kinds.
+
+Index size on disk from `dbinspect`. `roll-hot-buckets` returned HTTP 404 on this stack, so every size
+is of hot buckets as indexed. The 8,311-event set has no copies; the 49,866-event arms are copies of
+those events with shifted times and record ids:
+
+| Events | Raw | Compact | Compact with the profile |
+|---|---|---|---|
+| 8,311 | 2.684 MB | 1.781 MB | 3.863 MB |
+| 49,866, first arm | 7.172 MB | 5.395 MB | 12.879 MB |
+| 49,866, second arm | 6.797 MB | 5.793 MB | 12.723 MB |
+
 ### Template Format
 
 Templates use `$` as the variable separator:
