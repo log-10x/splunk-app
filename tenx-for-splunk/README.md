@@ -1145,6 +1145,18 @@ search read 4,272:
 | `\| tstats summariesonly=false count from datamodel=Change where index=<index> by All_Changes.object_category All_Changes.action` | 8.942 | 3.328 | 0.37 | 8,448 and 8,448 | 5 and 5 rows |
 | `` `tx` tag=authentication action=failure `` | 0.528 | 135.440 | 256 | 2,400 and 2,400 | 2,400 and 2,400 |
 
+Application logs, 197,430 lines, with the Receiver's profile `@run/fields/kubernetes-json.yaml` (six
+field names, `stream` and five `kubernetes.*` fields) and the compact events indexed as
+`otel_k8s_json`. The field and `stats` searches ran as typed, without `tx`, and the field search read
+39,292 compact events where the raw search read 39,914; the keyword ran through `tx` and read 181
+compact events where the raw search read 20:
+
+| Search | Raw s | Compact s | Compact / raw | Events, raw and compact | Results, raw and compact |
+|---|---|---|---|---|---|
+| `kubernetes.container_name=cart` | 0.574 | 0.501 | 0.87 | 39,292 and 39,292 | 39,292 and 39,292 |
+| `\| stats count by kubernetes.container_name` | 1.174 | 0.499 | 0.43 | 197,430 and 197,430 | 36 and 36 rows |
+| `` `tx` action `` | 0.167 | 1.648 | 9.9 | 20 and 20 | 20 and 20 |
+
 Without a field profile, compact events indexed as `tenx_encoded`, searched through `tx` (the `tstats`
 rows run without it, by `tenx_sourcetype` on the compact side). Every row returned the same number
 of events and of results on both sides:
@@ -1231,7 +1243,7 @@ event:
   subsearch where the prefilter runs (the job's `dispatch.evaluate.search`). Searches that expanded 20
   to 24 events took 2.2 to 3.6 s.
 - **Events selected.** The events read on the compact side (`scanCount`). They follow the words: in the
-  tables, a word read 1.0 to 8 times the events that hold it, and a field comparison or a tag every
+  tables, a word read 1.0 to 9 times the events that hold it, and a field comparison or a tag every
   event in range.
 - **Per selected event,** on this one node, from the two Windows sets (199,464 and 8,311 events, the
   difference in time over the difference in events): `stats count by EventCode` 0.25 ms; the tag
