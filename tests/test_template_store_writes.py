@@ -36,7 +36,8 @@ def test_it_reads_the_access_log_and_the_audit_index_by_hand():
 	assert conf.get('Template Store Writes', 'enableSched') == '0'
 	assert search.startswith('(index=_internal sourcetype=splunkd_access "/storage/collections/") OR '
 							 '(index=_audit action=search info=granted outputlookup) | ')
-	assert search.endswith('| table _time User Action Record Status Detail | sort - _time')
+	# sort 0: every row, newest first (sort without a count keeps 10,000)
+	assert search.endswith('| table _time User Action Record Status Detail | sort 0 - _time')
 
 
 def test_a_write_to_one_record_names_the_user_method_record_and_status():
