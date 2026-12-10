@@ -1231,6 +1231,20 @@ raw side, and each event search returned the same event times:
 | Application, through `tx`: `action`, `kubernetes.container_name=cart`, `\| stats count by kubernetes.container_name` | 81 and 4 | 0.137 and 35.761 | 1.148 and 26.836 |
 | The six compiled alerts above | 66 and 4 | 0.872 and 68.250 | 1.335 and 36.856 |
 
+The same method in a later run, for the application searches of the second row, on the set without
+a profile through `tx`, and on the set with the profile, typed except the keyword. All 576 jobs
+returned the same numbers of events and results as the raw side:
+
+| Mix | Passes, raw and compact | splunkd CPU-s per pass, raw and compact | Host CPU-s per pass, raw and compact |
+|---|---|---|---|
+| Application, through `tx`: `action`, `kubernetes.container_name=cart`, `\| stats count by kubernetes.container_name` | 76 and 4 | 0.083 and 39.034 | 1.688 and 30.333 |
+| Application with the profile: `` `tx` action ``, and the other two typed | 65 and 47 | 0.098 and 0.445 | 1.722 and 2.035 |
+
+Two limits apply to both tables. Hostwide reports 2 cores on this stack where `server/info` reports
+4, so the host and splunkd columns are not on one scale. The splunkd figures come from samples every
+10 seconds, which miss a search process that ends between two samples, as most raw searches here do
+(0.2 to 1.2 s each).
+
 #### Sizing a Search
 
 A search that reads compact events as indexed took 0.37 to 1.10 times the raw time in the tables
