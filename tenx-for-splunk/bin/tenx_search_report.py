@@ -76,13 +76,14 @@ README = {
 		'value, and a search with no keywords returns compact `~hash,...` rows.',
 	'sourcetype': 'The sourcetype before `tx` is the compact sourcetype (`sourcetype=tenx_encoded`); each event\'s '
 		'original sourcetype is in the field `tenx_sourcetype`, and `tx` gives it to each event as `sourcetype`.',
-	'not_words': 'Under `NOT` through the `tx` macro, two kinds of word can return fewer events than on '
-		'the original lines: a wildcard inside a word (`Se*Privilege`), and `TERM()` of part of a longer term [...] '
-		'Outside `NOT`, both match as on the original lines.',
+	'not_words': 'Outside `NOT`, a wildcard inside a word (`Se*Privilege`) and `TERM()` of part of a longer term '
+		'(`TERM(10.2.236.94)` inside `client_ip=10.2.236.94`) match as on the original lines. Under `NOT` through '
+		'the `tx` macro, these two kinds of word can return fewer events than on the original lines.',
 	'pipe_not': 'Under `NOT` in `| tx`, the same words give the exact opposite of the word, which can be more events '
 		'than Splunk\'s own `NOT` returns on the original lines.',
-	'major_term': '`TERM()` of text that holds a major breaker, outside `NOT`, and `NOT CASE()` can return more events '
-		'than on the original lines, never fewer. Under `NOT` through the macro, such a `TERM()` can return fewer.',
+	'major_term': '`TERM()` of text that contains a major breaker, outside `NOT`, and `NOT CASE()` return every event '
+		'they return on the original lines and can return more. Under `NOT` through the macro, such a `TERM()` can '
+		'return fewer.',
 	'comma': 'A search word after `tx` with a comma outside quotes, such as `4625,` in `4625, 4624`, is matched '
 		'literally by Splunk, so the search stops with a message. Remove the comma, or put the text in quotes.',
 	'punct': '`linecount` and `punct` are computed by Splunk from the compact text it indexes, so on expanded '
@@ -95,8 +96,9 @@ README = {
 		'`tstats` search by or on the original sourcetype therefore counts no compact events. The original '
 		'sourcetype is in `tenx_sourcetype`, for example '
 		'`where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`.',
-	'ct_time': 'A compact event\'s `_time` is the first timestamp the Receiver found in the line. In a CloudTrail record '
-		'that can be `userIdentity.sessionContext.attributes.creationDate`, which comes before `eventTime`.',
+	'ct_time': 'For AWS CloudTrail, the heavy-forwarder route gives each compact event the time the heavy forwarder '
+		'gave the raw event with its add-ons. Without `tenx_time=sender`, `_time` is the first timestamp in the record, '
+		'which in a CloudTrail record can be `userIdentity.sessionContext.attributes.creationDate`, before `eventTime`.',
 }
 
 TIME_FIELDS = pp.TIME_FIELDS | frozenset(('_index_earliest', '_index_latest'))
