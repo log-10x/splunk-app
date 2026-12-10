@@ -1,6 +1,6 @@
 # Log10x App
 
-Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 through 10.6 and Splunk Cloud Platform (checked on 10.7 and 10.8). The package passes AppInspect's Splunk Cloud checks. 10x replaces repetitive patterns with compact template hashes, and this app expands them back at search time, so every event stays indexed and searchable.
+Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 through 10.6 and Splunk Cloud Platform (checked on 10.7 and 10.8). 10x replaces repetitive patterns with compact template hashes, and this app expands them back at search time, so every event stays indexed and searchable.
 
 Compact events and their template records come from the Receiver, the Log10x engine running beside a log forwarder such as Fluent Bit or Fluentd; [deploying the Receiver](https://doc.log10x.com/apps/receiver/deploy/) is described in the Log10x documentation.
 
