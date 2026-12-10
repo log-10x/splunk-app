@@ -182,7 +182,7 @@ Four saved searches run on a schedule, on the search head:
 | Saved search | Schedule | What it reads and does |
 |--------------|----------|------------------------|
 | Consume KV | every 5 minutes | Reads the template records indexed since the last one it stored, and stores them in the KV store. A longer interval delays new templates and skips none |
-| Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates, and rewrites an alert only when its compiled form changed |
+| Recompile Compiled Alerts | every 15 minutes, and after a Consume KV run that stores a new template | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates, and rewrites an alert only when its compiled form changed |
 | Rebuild Field Replay | every hour | Runs `tenxreplay`, a `tstats` over the compact events indexed in the last 7 days, which writes the replay macros `tx` runs; it writes nothing when nothing changed |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay only for an original sourcetype it does not cover yet |
 
@@ -704,7 +704,12 @@ searches written with them keep working. The search they run must name the compa
   five minutes, stores it in the dictionary; in a distributed deployment the next knowledge bundle
   carries it to the indexers, about a minute later; from then on a word of its text selects its
   events. Until it is stored, its events stay compact, with `tenx_expand_refused` set to
-  `no-template`. Compiled alerts take it at the next recompile, within 15 minutes.
+  `no-template`. The Consume KV run that stores it starts Recompile Compiled Alerts, and compiled
+  alerts find its events from their first run after that recompile and the knowledge bundle. When
+  that start fails, the next scheduled recompile, within 15 minutes, takes the template.
+- A compiled alert whose time range is no longer than its schedule interval can run before a new
+  template is stored and miss the events of that template in its range. With the Receiver's
+  `templateCreateAfter` option those events arrive as text, which the alert finds by its words.
 - With the Receiver's `templateCreateAfter` option, an event whose template the Receiver has not
   made yet arrives as its own text, and the `tx` macro, the `| tx` command, the dashboard hook and
   compiled alerts find it by its words (see [Events Sent as Text](#events-sent-as-text)).

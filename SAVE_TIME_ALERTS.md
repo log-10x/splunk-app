@@ -20,8 +20,9 @@ search it confirmed and the reasons it was flagged for.
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
 the alert when the alert is compiled again. The **Recompile Compiled Alerts** saved search
-runs `| tenxrecompile` at minutes 2, 17, 32 and 47 of every hour, and also when the field
-replay changes what the search rewrite chooses for an index; each run compiles again, from the
+runs `| tenxrecompile` at minutes 2, 17, 32 and 47 of every hour, at the end of a **Consume KV**
+run that stores a new template, and when the field replay changes what the search rewrite
+chooses for an index; each run compiles again, from the
 search as written, every alert in this app that the **Alerts** page or `/tenx-alert` compiled,
 whoever owns it. For each such alert, a run writes only the saved search's `search` text and
 its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace, and only
