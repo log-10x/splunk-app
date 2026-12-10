@@ -215,7 +215,7 @@
       <title>Template records not stored</title>
       <table>
         <search>
-          <query>| inputlookup tenx-dml-refused-lookup | eval Indexed=strftime(indexed, "%Y-%m-%d %H:%M:%S") | rename pattern_hash as Template, reason as Reason, host as Host, source as Source, text_length as Characters, pattern as "Template text" | sort - indexed | table Template Reason Indexed Host Source Characters "Template text"</query>
+          <query>| inputlookup tenx-dml-refused-lookup | lookup tenx-dml-lookup _key AS template_key OUTPUT pattern_hash AS tenx_stored | eval Indexed=strftime(indexed, "%Y-%m-%d %H:%M:%S"), "Hash stored"=if(isnotnull(tenx_stored), "yes", "no") | rename pattern_hash as Template, reason as Reason, host as Host, source as Source, text_length as Characters, pattern as "Template text" | sort - indexed | table Template Reason "Hash stored" Indexed Host Source Characters "Template text"</query>
           <done>
             <condition match="'job.resultCount' == 0">
               <unset token="show_not_stored"></unset>

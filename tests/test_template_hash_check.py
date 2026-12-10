@@ -143,3 +143,13 @@ def test_the_refused_collection_and_lookup_are_defined():
 	fields = transforms.get('tenx-dml-refused-lookup', 'fields_list').split(',')
 	record = tenx_dml_to_kv.refused_record(HASH, FORGED, 'hash-mismatch', {'indexed': 1, 'host': 'h', 'source': 's'})
 	assert set(record) <= set(fields)
+
+
+def test_health_says_whether_each_hash_not_stored_has_a_stored_text_since():
+	import xml.etree.ElementTree as ET
+	view = ET.parse(os.path.join(APP, 'default', 'data', 'ui', 'views', 'tenx_health.xml')).getroot()
+	query = next(s.findtext('query') for s in view.iter('search')
+				 if (s.findtext('query') or '').startswith('| inputlookup tenx-dml-refused-lookup'))
+	assert '| lookup tenx-dml-lookup _key AS template_key OUTPUT pattern_hash AS tenx_stored |' in query
+	assert '"Hash stored"=if(isnotnull(tenx_stored), "yes", "no")' in query
+	assert query.endswith('| table Template Reason "Hash stored" Indexed Host Source Characters "Template text"')
