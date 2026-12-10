@@ -78,10 +78,6 @@ export = system
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
-[macros/tenx-templates]
-access = read : [ * ], write : [ admin, sc_admin ]
-export = system
-
 [collections/tenx_dml]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system

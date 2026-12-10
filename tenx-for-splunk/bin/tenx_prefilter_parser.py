@@ -1386,13 +1386,9 @@ def dictionary_search(pieces, formats=False, hours=None):
 	TERM() clause of each template's hash_term.
 
 	It reads the templates from the KV store (tenx-dml-lookup), the store tenx-inflate expands
-	from, so every template that can expand an event is asked about. The searchable copy in the
-	template index (`tenx-templates`) is written later, by the Consume KV alert action, and a
-	template whose copy is not written yet expands its events but is not in that index: read from
-	there, a word in its text selected none of its events (Splunk Enterprise 10.4.3, 175,480
-	templates in the KV store with their copies pending: `tx` jsmith 0 events, raw 905; copies
-	written: 905). The text is the record's pattern_search, the same text the copy holds (or its
-	pattern with the value separators removed, for a record stored before that field).
+	from, so every template that can expand an event is asked about. The text is the record's
+	pattern_search (or its pattern with the value separators removed, for a record stored before
+	that field).
 
 	The term is computed in SPL from the hash as the engine wrote it (pattern_hash; the record
 	key is trimmed): the runs with '*' on both sides are blanked, the text is split at the major

@@ -131,15 +131,13 @@ production source.
         | tenx_dml_to_kv.py       |                                    |
         +------------------------+                                    |
                      |                                                |
-          +----------+----------+                                     |
-          |                     |                                     |
-          v                     v                                     |
-+------------------+  +------------------+                            |
-| KV Store         |  | tenx_dml_pure    |                            |
-| (tenx_dml)       |  | (searchable)     |                            |
-+------------------+  +------------------+                            |
-          |                                                           |
-          +---------------------------+-------------------------------+
+                     v                                                |
+        +------------------------+                                    |
+        | KV Store               |                                    |
+        | (tenx_dml)             |                                    |
+        +------------------------+                                    |
+                     |                                                |
+                     +------------------------+-----------------------+
                                       |
                                       v
                            +--------------------+
@@ -162,7 +160,6 @@ production source.
 | Sourcetype | Purpose |
 |------------|---------|
 | `tenx_dml_raw_json` | Receives template definitions as JSON: `{"templateHash":"...", "template":"..."}` |
-| `tenx_dml_pure` | Searchable copy of each template (hash + stripped pattern text). Written with `collect` as sourcetype `stash` and source `tenx_dml_pure`, which Splunk does not count against the licence; copies an install already holds keep sourcetype `tenx_dml_pure` |
 | `tenx_encoded` | Encoded log events in format: `~<hash>,<var0>,<var1>,...`, or `~<hash>` for a template with no values |
 
 #### KV Store Collection
@@ -180,7 +177,7 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `timestamp_format` | string | Splunk strftime format for timestamp reconstruction |
 | `expand_unsafe` | string | Empty when the template can be expanded; otherwise the reason it cannot (`back-reference`, `multiple-timestamps`, `hash-conflict`), and the `tenx-inflate` macro leaves its events compact |
 | `pattern_search` | string | Searchable text of the template: separators removed, line breaks as spaces |
-| `search_copy` | string | `pending` until the searchable copy is written, then `written` |
+| `stored_hour` | string | The hour Consume KV last wrote the record (epoch seconds divided by 3,600) |
 
 #### Macros
 
@@ -192,7 +189,6 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `tx` | Written in front of a search: searches compact events by what the original lines say, with the search-time fields of their original sourcetype (see Usage and [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)) |
 | `tenx-events` | Where the compact events are: the index and sourcetype `tx` and the dashboards read |
 | `tenx-raw-events` | Raw events of the same sources, such as those indexed before the Receiver, that `tx` returns as they are; names none by default (see [Raw Events from Before the Receiver](#raw-events-from-before-the-receiver)) |
-| `tenx-templates` | Where the searchable copies of the templates are, for `tx` |
 
 #### Search Surfaces
 
@@ -301,8 +297,7 @@ head's props define them, do not apply to its compact events; `tenxreplay` recor
      `curl -k -u admin https://localhost:8089/services/data/indexes -d name=tenx_dml`, on an indexer
      cluster a `[tenx_dml]` stanza with `repFactor = auto` in an `indexes.conf` of the cluster
      bundle. Templates arrive there as `tenx_dml_raw_json` and count against the Splunk licence
-     like any indexed event; their searchable copy, written there with `collect` (sourcetype
-     `stash`, source `tenx_dml_pure`), does not. Compact events (`tenx_encoded`) go to any index.
+     like any indexed event. Compact events (`tenx_encoded`) go to any index.
 
 5. **Point the app at your compact index:** set the `tenx-events` macro to the compact index.
    Every `tx` search, the Overview and Health pages and the field replay searches start from this
@@ -400,12 +395,6 @@ Located at `$SPLUNK_HOME/etc/apps/tenx-for-splunk/default/tenx_config.conf`:
 
 ```ini
 [config]
-# Index for processed template data
-dest_dml_index = tenx_dml
-
-# Sourcetype for processed templates
-dml_source_type = tenx_dml_pure
-
 # KV store collection name
 collection_name = tenx_dml
 
@@ -1238,12 +1227,9 @@ until then its events come back compact, with `tenx_expand_refused` set to `no-t
 a minute after the app is installed on a search head, its template lookup has not reached the
 indexers yet: a `tx` search then reads no event and says so; retry in a minute.
 
-Consume KV writes the searchable copies of the templates with `collect` into the `tenx_dml` index,
-as events of the search head it runs on. Create that index where the search head's own events are
-indexed: on the search head, or on the indexers when the search head forwards its data to them.
-Where it is missing, Splunk drops the copies with a warning in `splunkd.log`, and the search
-rewrite (the `| tx` and `| tenxsearch` commands, the dashboard hook, compiled alerts) misses words
-that only templates hold. The `tx` macro reads the KV store and does not use the copies.
+Consume KV reads the template records from the `tenx_dml` index and writes them to the KV store
+only. The `tx` macro and the search rewrite (the `| tx` and `| tenxsearch` commands, the dashboard
+hook, compiled alerts) read the templates from the KV store.
 
 ### Receiver Beside a Heavy Forwarder
 
@@ -1440,8 +1426,7 @@ endpoints and a file input.
 
 ### What Splunk Counts
 
-Every event the Receiver or this app puts in an index, and what Splunk's `license_usage.log`
-recorded for it:
+Every event the Receiver puts in an index, and what Splunk's `license_usage.log` recorded for it:
 
 | Event | Written by | Index and sourcetype | Counted | Measured |
 |---|---|---|---|---|
@@ -1449,9 +1434,8 @@ recorded for it:
 | Fields the Receiver attaches, as HTTP Event Collector indexed fields | The forwarder, with the compact event | The compact event's | No bytes | 8,311 compact Windows events counted 3,067,024 bytes with their fields and without them, on Splunk Enterprise 10.4.3 |
 | Template record, `{"templateHash":...,"template":...}` | The Receiver, once per template after each start | `tenx_dml`, `tenx_dml_raw_json` | Its whole text | 3,194,224 bytes for 2,988 records, on Splunk Enterprise 10.4.3 (the same row) |
 | Event sent as text | The Receiver, for an event of 65,535 characters or more, or under `templateCreateAfter` | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
-| Searchable copy of a template, the hash and the template's words | This app's Consume KV search: `collect index=tenx_dml sourcetype=stash source=tenx_dml_pure addtime=false` (`bin/tenx_dml_intf.py`) | `tenx_dml`, `stash` | No bytes recorded | 0 bytes for 2,991 copies on Splunk Enterprise 9.4.15, 10.4.3 and 10.6.0.5, while a control written the same way under an ordinary sourcetype was counted (445,251 bytes on 10.6.0.5) |
 
-The app writes no other event into an index. The template store, its load checkpoint and the `tx`
+The app itself writes no event into any index. The template store, its load checkpoint and the `tx`
 word cache are the KV store collections `tenx_dml`, `tenx_kv_state` and `tenx_dict_cache`; the
 replay macros and the compiled alerts are configuration. The reduction in
 [Measured Licence Reduction by Source](#measured-licence-reduction-by-source) comes from the compact
@@ -1530,8 +1514,8 @@ The `tenx_dml_builder.py` script converts Java SimpleDateFormat to Splunk strfti
 | Endpoint | Purpose |
 |----------|---------|
 | `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/` | KV store operations |
-| `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/batch_save` | Mark templates whose searchable copy is written |
-| `/servicesNS/nobody/{app}/search/jobs` | Run the `collect` search that writes the searchable copy |
+| `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/batch_save` | Write template records in batches |
+| `/servicesNS/nobody/{app}/search/jobs/export` | Read the template records indexed since the checkpoint |
 
 ---
 

@@ -32,7 +32,7 @@ However, this command is necessary for:
 Workflow
 --------
 1. User runs: | tenxsearch searchstring="error"
-2. Command parses "error" and searches tenx_dml_pure for matching templates
+2. Command parses "error" and reads the template store for matching templates
 3. Finds template hashes that contain "error"
 4. Creates new search: ("error" OR ("~hash1" OR "~hash2")) | `tenx-inflate` | extract | search error
 5. Runs search and streams inflated results

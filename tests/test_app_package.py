@@ -85,9 +85,9 @@ class TestDashboardsFindCompactEvents:
 
 	def test_tx_and_what_it_calls_are_shared_with_every_app(self):
 		macros = conf('macros.conf')
-		assert macros.has_section('tx') and macros.has_section('tenx-templates')
+		assert macros.has_section('tx') and not macros.has_section('tenx-templates')
 		meta = open(os.path.join(APP, 'metadata', 'default.meta'), encoding='utf-8').read()
-		for name in ('tx', 'tenx-events', 'tenx-templates', 'tenx-inflate', 'tenx-replay', 'tenx-replay-tags', 'tenx-wild'):
+		for name in ('tx', 'tenx-events', 'tenx-inflate', 'tenx-replay', 'tenx-replay-tags', 'tenx-wild'):
 			assert re.search(r'\[macros/%s\]\naccess = [^\n]*\nexport = system' % re.escape(name), meta), name
 		# and every macro they call, however deep (a search in another app found no `tenx-wild` before it was shared)
 		seen, todo = set(), ['tx']
@@ -246,7 +246,7 @@ class TestRestSurface:
 
 	def test_template_records_are_not_cut_below_the_stored_limit(self):
 		props = conf('props.conf')
-		for stanza in ('tenx_dml_raw_json', 'tenx_dml_pure'):
+		for stanza in ('tenx_dml_raw_json',):
 			assert int(props.get(stanza, 'TRUNCATE')) >= 4 * 65536, stanza
 
 	def test_compact_events_are_not_cut_at_the_splunk_default(self):

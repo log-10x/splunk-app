@@ -24,8 +24,6 @@ TENX_EXTRACTION : str
 DEFAULT_CONFIG : dict
     Default values for all configurable settings:
 
-    - dest_dml_index: Index for processed template events (default: 'tenx_dml')
-    - dml_source_type: Sourcetype for processed templates (default: 'tenx_dml_pure')
     - collection_name: KV store collection name (default: 'tenx_dml')
     - timestamp_placeholder: Placeholder text for timestamps (default: '__TENX_TS__')
     - variable_separator: Character separating variables in templates (default: '$')
@@ -57,12 +55,6 @@ TENX_EXTRACTION = 'tenx_extraction'
 # ============================================================================
 
 DEFAULT_CONFIG = {
-	# Index where processed template events (tenx_dml_pure) are stored
-	'dest_dml_index':			'tenx_dml',
-
-	# Sourcetype for processed/searchable template patterns
-	'dml_source_type':			'tenx_dml_pure',
-
 	# KV store collection name for template lookup data
 	'collection_name':			'tenx_dml',
 

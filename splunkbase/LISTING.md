@@ -130,8 +130,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 **Installation**
 
 > 1. Install the app and restart Splunk.
-> 2. Create an index named `tenx_dml` for templates. The app stores each template there a
->    second time, as `tenx_dml_pure`, for search.
+> 2. Create an index named `tenx_dml` for templates.
 > 3. Create two HTTP Event Collector tokens: one with sourcetype `tenx_dml_raw_json` and
 >    index `tenx_dml` for templates, one with sourcetype `tenx_encoded` and your index for
 >    compact events.
@@ -258,7 +257,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 | Check | Result |
 |---|---|
-| 1.3.5 unit tests | 2,798 passed |
+| 1.3.5 unit tests | 2,787 passed |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
 | 1.3.0 unit tests | 2,778 passed |

@@ -107,7 +107,7 @@ BEFORE_MACRO = frozenset(('index', 'host', 'source', 'splunk_server')) | TIME_FI
 # Fields compact events carry as the raw events do (measured: stats and tstats by host and source equal).
 SAME_ON_COMPACT = frozenset(('index', 'host', 'source', 'splunk_server', '_time', '_indextime')) | TIME_FIELDS
 METADATA = SAME_ON_COMPACT | frozenset(('sourcetype', 'eventtype', 'tag'))
-MACROS_OF_THE_APP = re.compile(r'`(?:tx|tenx-inflate|tenx-inflate-debug|tenx-events|tenx-templates)`')
+MACROS_OF_THE_APP = re.compile(r'`(?:tx|tenx-inflate|tenx-inflate-debug|tenx-events)`')
 APP_COMMANDS = frozenset(('tx', 'tenxsearch'))
 DATA_MODEL_COMMANDS = frozenset(('datamodel', 'pivot'))
 # Generating commands that read no indexed event.

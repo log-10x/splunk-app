@@ -327,14 +327,10 @@ class TenxSearchManager:
 		builder writes for it (tenx_search_builder.quoted_term).
 
 		It reads the templates from the KV store (tenx-dml-lookup), the store tenx-inflate expands
-		from, as the `tx` prefilter's dictionary does (tenx_prefilter_parser.dictionary_search). The
-		searchable copy in the template index is written later, by the Consume KV alert action, and a
-		template whose copy was not written yet expands its events but was not in that index: read
-		from there, a word in its text selected none of its events (Splunk Enterprise 10.4.3, 175,480
-		templates in the KV store with their copies pending: `tx` jsmith 0 events, raw 905). The text
-		is the record's pattern_search, the same text the copy holds (or its pattern with the value
-		separators removed, for a record stored before that field); the hash is pattern_hash as the
-		engine wrote it (the record key is trimmed).
+		from, as the `tx` prefilter's dictionary does (tenx_prefilter_parser.dictionary_search). The text
+		is the record's pattern_search (or its pattern with the value separators removed, for a record
+		stored before that field); the hash is pattern_hash as the engine wrote it (the record key is
+		trimmed).
 
 		The job runs over all time, as the lookup ignores the time range anyway, and fetches the
 		dml_hash field for get_dml_results. Returns the search job SID, or None in case of errors.

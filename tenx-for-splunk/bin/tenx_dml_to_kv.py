@@ -15,8 +15,7 @@ Data Flow
 4. For each chunk of records:
    a. Read what the KV store holds under their keys, in one batch_find
    b. Reconcile each record with it (reconcile: new, same, cut, conflict, refreshed)
-   c. Write the records that change with batch_save, new ones with their searchable copy pending
-5. Write the searchable copy of every pending template with `collect` (tenx_dml_intf.py)
+   c. Write the records that change with batch_save
 
 A search that returns template records, piped to `| sendalert tenx_dml_to_kv`, has exactly
 those records stored instead (the results carry a templateHash column).
@@ -42,11 +41,10 @@ KV Store Entry (tenx_dml collection):
         "timestamp_format": "<splunk_strftime_format>",
         "expand_unsafe": "<empty, or why the template cannot be expanded>",
         "pattern_search": "<template_with_separators_removed>",
-        "search_copy": "pending | written"
+        "stored_hour": "<hour the record was written, epoch seconds // 3600>"
     }
 
-Searchable copy, sourcetype stash, source tenx_dml_pure:
-    "<hash>\t<template_with_separators_removed>"
+The action writes to the KV store only; it writes no event into an index.
 
 Execution
 ---------
@@ -69,8 +67,6 @@ Settings are loaded from tenx_config.conf via tenx_util.get_tenx_config():
     - variable_separator: Character separating variables in templates (default: $)
     - timestamp_placeholder: Placeholder for timestamp in patterns (default: __TENX_TS__)
     - collection_name: KV store collection name (default: tenx_dml)
-    - dest_dml_index: Index for the searchable copy (default: tenx_dml)
-    - dml_source_type: Source of the searchable copy (default: tenx_dml_pure)
 
 Logging
 -------
@@ -107,7 +103,6 @@ sys.path.append(os.path.join(apphome, 'lib'))
 
 import tenx_util
 import tenx_kv_intf
-import tenx_dml_intf
 import tenx_dml_builder
 
 # Configure logging to write to $SPLUNK_HOME/var/log/splunk/tenx_dml_to_kv.log
@@ -240,8 +235,6 @@ def record_of(result):
 	return result.get('templateHash'), record_template(result)
 
 
-LOOKUP_NAME = 'tenx-dml-lookup'
-
 RECONCILE_CREATED = "created"
 RECONCILE_SAME = "same"
 RECONCILE_REPLACED = "replaced"
@@ -292,18 +285,11 @@ OVERLAP_SECONDS = 300
 LAG_SECONDS = 30
 # Template records read and stored between two checkpoint writes.
 SLICE_RECORDS = 25000
-# A run starts no new slice after this long, so with its last slice and copies it ends well inside
-# the alert action's maxtime (alert_actions.conf, 10m); the next run resumes from the checkpoint.
+# A run starts no new slice after this long, so with its last slice it ends well inside the alert
+# action's maxtime (alert_actions.conf, 10m); the next run resumes from the checkpoint.
 RUN_BUDGET_SECONDS = 240
-# After the budget, copies already pending are still written for this long before the run ends.
-COPY_GRACE_SECONDS = 60
 # Records handed to the KV store together (one batch_find, then batch_save calls).
 CHUNK_RECORDS = 2000
-# New templates whose searchable copy is written together: one copy search returns at most
-# 50,000 keys (limits.conf [restapi] maxresultrows), so it is run before that many are pending,
-# and at the end of a run. A record a run stored and did not copy stays pending in the
-# collection, and the next copy search copies it.
-COPY_EVERY = 20000
 
 
 def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
@@ -312,7 +298,7 @@ def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
 	(outcome, record): one of the RECONCILE_* outcomes, and the whole record to write, or None
 	when nothing is written.
 
-	No stored record: the template is stored, its searchable copy pending.
+	No stored record: the template is stored.
 
 	The key is the template hash, trimmed. The same key with the same text is a template sent
 	again, which is normal: every Receiver sends each template once per start. The same key
@@ -327,13 +313,11 @@ def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
 
 	The same text sent again is rebuilt, and the record is rewritten when a field derived from
 	the text differs, as it does after an upgrade that changes how a field is derived (a
-	timestamp format, say). The searchable copy and a hash-conflict mark are kept. With refresh
+	timestamp format, say). A hash-conflict mark is kept. With refresh
 	False (a record this version of the app has already compared) the same text changes nothing.
 	"""
 	if not isinstance(existing, dict):
-		record = dml_builder.build_kv_record_data(record_key, pattern)
-		record[tenx_dml_intf.SEARCH_COPY] = tenx_dml_intf.SEARCH_COPY_PENDING
-		return RECONCILE_CREATED, record
+		return RECONCILE_CREATED, dml_builder.build_kv_record_data(record_key, pattern)
 
 	stored_hash = existing.get(tenx_dml_builder.RECORD_PATTERN_HASH)
 	stored_pattern = existing.get(tenx_dml_builder.RECORD_PATTERN)
@@ -355,9 +339,6 @@ def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
 		if not stale:
 			return RECONCILE_SAME, None
 
-		if tenx_dml_intf.SEARCH_COPY in existing:
-			rebuilt[tenx_dml_intf.SEARCH_COPY] = existing[tenx_dml_intf.SEARCH_COPY]
-
 		logger.info("Refreshed the stored record for {}: {}.".format(record_key, ", ".join(sorted(stale))))
 		return RECONCILE_REFRESHED, rebuilt
 
@@ -368,7 +349,6 @@ def reconcile(dml_builder, existing, record_key, pattern, refresh=True):
 
 	if same_hash and pattern.startswith(stored_pattern):
 		whole = dml_builder.build_kv_record_data(record_key, pattern)
-		whole[tenx_dml_intf.SEARCH_COPY] = tenx_dml_intf.SEARCH_COPY_PENDING
 		logger.info("Replaced the cut template stored for {} ({} of {} characters) with the whole one.".format(
 			record_key, len(stored_pattern), len(pattern)))
 		return RECONCILE_REPLACED, whole
@@ -402,10 +382,8 @@ class TemplateStore:
 			RECONCILE_CONFLICT, RECONCILE_REFRESHED), 0)
 		self.invalid = 0
 		self.written = 0
-		# Records written with their searchable copy pending since the last copy (copy_pending).
-		self.pending = {}
-		# Seconds spent reading the store, building records, writing them, and writing copies.
-		self.seconds = dict.fromkeys(('find', 'build', 'save', 'copy'), 0.0)
+		# Seconds spent reading the store, building records and writing them.
+		self.seconds = dict.fromkeys(('find', 'build', 'save'), 0.0)
 
 	def store(self, records, refresh=True):
 		"""
@@ -446,7 +424,7 @@ class TemplateStore:
 			if record is not None:
 				record = dict(record)
 				record[self.kv_intf.KV_KEY] = key
-				record[tenx_dml_intf.STORED_HOUR] = hour
+				record[tenx_dml_builder.RECORD_STORED_HOUR] = hour
 				current[key] = record
 				writes[key] = record
 
@@ -457,32 +435,12 @@ class TemplateStore:
 		self.seconds['save'] += time.time() - began
 
 		self.written += len(writes)
-		for key, record in writes.items():
-			if record.get(tenx_dml_intf.SEARCH_COPY) == tenx_dml_intf.SEARCH_COPY_PENDING:
-				self.pending[key] = record
-			else:
-				self.pending.pop(key, None)
-
-	def copy_pending(self, dml_intf, deadline=None):
-		"""
-		Writes the searchable copy of the templates stored since the last call, and of any other
-		record still pending (a run that stopped before copying), and marks them written, batch by
-		batch (tenx_dml_intf.write_pending). A copy that fails leaves them pending for the next
-		run. Returns what write_pending returns.
-		"""
-		known, self.pending = list(self.pending.values()), {}
-		began = time.time()
-		copied = dml_intf.write_pending(known, deadline=deadline)
-		self.seconds['copy'] += time.time() - began
-		if copied < 0:
-			logger.warning("The searchable copy of new templates was not written; they stay pending for the next run.")
-		return copied
 
 	def summary(self):
-		return "added={}, refreshed={}, replaced={}, conflicts={}, unchanged={}, invalid={}; seconds find={:.1f} build={:.1f} save={:.1f} copy={:.1f}".format(
+		return "added={}, refreshed={}, replaced={}, conflicts={}, unchanged={}, invalid={}; seconds find={:.1f} build={:.1f} save={:.1f}".format(
 			self.counts[RECONCILE_CREATED], self.counts[RECONCILE_REFRESHED], self.counts[RECONCILE_REPLACED],
 			self.counts[RECONCILE_CONFLICT], self.counts[RECONCILE_SAME], self.invalid,
-			self.seconds['find'], self.seconds['build'], self.seconds['save'], self.seconds['copy'])
+			self.seconds['find'], self.seconds['build'], self.seconds['save'])
 
 	def changed(self):
 		return self.counts[RECONCILE_CREATED] + self.counts[RECONCILE_REFRESHED] + self.counts[RECONCILE_REPLACED]
@@ -587,7 +545,7 @@ def write_state(state_intf, previous, reset=False, **fields):
 	return state
 
 
-def load_since(server_connection, store, state_intf, dml_intf, source, start_from=None, now=None, budget=None):
+def load_since(server_connection, store, state_intf, source, start_from=None, now=None, budget=None):
 	"""
 	Loads every template record indexed since the checkpoint (or since start_from, an index time)
 	into the KV store, slice by slice in index-time order, and moves the checkpoint after each
@@ -630,9 +588,6 @@ def load_since(server_connection, store, state_intf, dml_intf, source, start_fro
 		marker.update({STATE_STATUS: STATUS_LOADING, STATE_DETAIL: cut, STATE_LAST_CUT: cut})
 	write_state(state_intf, state, **marker)
 
-	# Copies an earlier run left pending go first, whether or not new records arrived.
-	store.copy_pending(dml_intf, deadline=began + budget)
-
 	if end <= start:
 		write_state(state_intf, state, **{STATE_RUN_ENDED: int(time.time()), STATE_STATUS: STATUS_CURRENT, STATE_DETAIL: ''})
 		return 0
@@ -642,7 +597,6 @@ def load_since(server_connection, store, state_intf, dml_intf, source, start_fro
 
 	for index, (a, b, planned) in enumerate(slices):
 		if index and time.time() - began > budget:
-			store.copy_pending(dml_intf, deadline=began + budget + COPY_GRACE_SECONDS)
 			stopped = "stopped after {} s with records indexed from {} left; the next run continues".format(int(time.time() - began), a)
 			write_state(state_intf, state, **{STATE_STATUS: STATUS_LOADING, STATE_DETAIL: stopped, STATE_RUN_ENDED: int(time.time())})
 			logger.warning("Consume KV " + stopped + ".")
@@ -666,8 +620,6 @@ def load_since(server_connection, store, state_intf, dml_intf, source, start_fro
 					store.store(chunk, refresh)
 					count += len(chunk)
 					chunk = []
-					if len(store.pending) >= COPY_EVERY:
-						store.copy_pending(dml_intf)
 			store.store(chunk, refresh)
 			count += len(chunk)
 		read += count
@@ -692,21 +644,14 @@ def load_since(server_connection, store, state_intf, dml_intf, source, start_fro
 			fields[STATE_RECHECKED] = 1
 		write_state(state_intf, state, **fields)
 
-	copied = store.copy_pending(dml_intf, deadline=began + budget + COPY_GRACE_SECONDS)
-	done = {STATE_RUN_ENDED: int(time.time())}
-	if copied is not None and copied >= 0 and not dml_intf.any_pending():
-		done.update({STATE_STATUS: STATUS_CURRENT, STATE_DETAIL: ''})
-	else:
-		done.update({STATE_STATUS: STATUS_LOADING, STATE_DETAIL: 'searchable copies are still pending; the next run writes them'})
-		logger.warning("Consume KV ended with searchable copies pending; the next run writes them.")
-	write_state(state_intf, state, **done)
+	write_state(state_intf, state, **{STATE_RUN_ENDED: int(time.time()), STATE_STATUS: STATUS_CURRENT, STATE_DETAIL: ''})
 
 	return read
 
 
 def update_kv_store(settings):
 	"""
-	Stores template records in the KV store and writes the searchable copy of new templates.
+	Stores template records in the KV store.
 
 	Two ways in:
 
@@ -750,14 +695,6 @@ def update_kv_store(settings):
 			app_name=APP_NAME,
 			owner='nobody')
 
-		dml_intf = tenx_dml_intf.TenxDmlInterface(
-			server_connection=server_connection,
-			kv_intf=kv_intf,
-			app_name=APP_NAME,
-			lookup_name=LOOKUP_NAME,
-			index_name=tenx_config['dest_dml_index'],
-			source=tenx_config['dml_source_type'])
-
 		dml_builder = tenx_dml_builder.TenxDMLBuilder(
 			timestamp_placeholder=timestamp_placeholder,
 			variable_separator=variable_separator)
@@ -777,10 +714,7 @@ def update_kv_store(settings):
 				if len(records) >= CHUNK_RECORDS:
 					store.store(records)
 					records = []
-					if len(store.pending) >= COPY_EVERY:
-						store.copy_pending(dml_intf)
 			store.store(records)
-			store.copy_pending(dml_intf)
 			read = sum(store.counts.values()) + store.invalid
 		else:
 			source = (configuration.get('source') or DEFAULT_SOURCE).strip()
@@ -795,7 +729,7 @@ def update_kv_store(settings):
 				owner='nobody')
 
 			start_from = str(configuration.get('from') or '').strip() or None
-			read = load_since(server_connection, store, state_intf, dml_intf, source, start_from=start_from)
+			read = load_since(server_connection, store, state_intf, source, start_from=start_from)
 
 		logger.info("Processing summary: read={}, written={}, {}".format(read, store.written, store.summary()))
 

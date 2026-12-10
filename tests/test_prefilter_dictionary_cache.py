@@ -21,7 +21,6 @@ import os
 
 import tenx_dml_to_kv
 import tenx_dml_builder
-import tenx_dml_intf
 import tenx_prefilter_parser as p
 from test_prefilter_dictionary_from_kv import run_dictionary
 from test_tenx_dml_to_kv import StoreKV
@@ -185,15 +184,15 @@ class TestConsumeKvStampsTheHour:
 		store = tenx_dml_to_kv.TemplateStore(kv, tenx_dml_builder.TenxDMLBuilder('__TENX_TS__', '$'))
 		monkeypatch.setattr(tenx_dml_to_kv.time, 'time', lambda: NOW + 5)
 		store.store([('h1', 'a $ b'), ('h2', 'c $ d')])
-		assert {r[tenx_dml_intf.STORED_HOUR] for r in kv.records.values()} == {str(p.hour_of(NOW + 5))}
+		assert {r[tenx_dml_builder.RECORD_STORED_HOUR] for r in kv.records.values()} == {str(p.hour_of(NOW + 5))}
 		# the same text again changes nothing, so the hour stays
 		monkeypatch.setattr(tenx_dml_to_kv.time, 'time', lambda: NOW + 3 * H)
 		store.store([('h1', 'a $ b')], refresh=False)
-		assert kv.records['h1'][tenx_dml_intf.STORED_HOUR] == str(p.hour_of(NOW + 5))
+		assert kv.records['h1'][tenx_dml_builder.RECORD_STORED_HOUR] == str(p.hour_of(NOW + 5))
 		# a hash conflict rewrites the record, with the new hour
 		store.store([('h1', 'other $ text')])
-		assert kv.records['h1'][tenx_dml_intf.STORED_HOUR] == str(p.hour_of(NOW + 3 * H))
-		assert p.STORED_HOUR == tenx_dml_intf.STORED_HOUR
+		assert kv.records['h1'][tenx_dml_builder.RECORD_STORED_HOUR] == str(p.hour_of(NOW + 3 * H))
+		assert p.STORED_HOUR == tenx_dml_builder.RECORD_STORED_HOUR
 
 	def test_a_load_from_the_start_of_the_index_marks_the_kept_answers_old(self, monkeypatch, tmp_path):
 		# the step after the store was emptied or restored: records restored come back with the hours they had,

@@ -24,7 +24,7 @@ Search Resolution Process
 The prefilter
 -------------
 A compact event holds the template hash and the variable values; the template's constant
-words are only in the dictionary (sourcetype tenx_dml_pure). So a word the user searched
+words are only in the template store (the tenx_dml KV collection). So a word the user searched
 for is in the original line if it is in the compact event's raw text OR in the text of the
 event's template. The prefilter only has to be a SUPERSET of the true matches, because the
 user's terms are applied again after expansion (step 4), which removes anything the
