@@ -53,8 +53,8 @@ Scheduled alerts run server-side, where the browser hook never fires. An alert c
 
 ## Receiver-side configuration
 
-Start the Receiver with five arguments for any deployment that feeds this app.
-`receiverOptimize true` makes it send events compact, and `groupJoinLines false` keeps each
+Start the Receiver with five arguments in every arrangement that feeds this app; [Step 1 of the
+Quickstart](#step-1-choose-where-the-receiver-runs) chooses the arrangement. `receiverOptimize true` makes it send events compact, and `groupJoinLines false` keeps each
 forwarder record one Splunk event. The other three are options of the
 Receiver's configuration; from engine 1.1.89 they can also follow the app on the command line,
 which replaces the values the app's configuration sets. With the published image, beside a Fluent
@@ -169,7 +169,7 @@ a template's timestamp stops at whole seconds, `_time` does too.
 The transform adds no licence-metered bytes: in the licence run published in
 [log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license) (`splunk-license/`), on Splunk 10.4.3, the
 compact events metered exactly their raw text, 74,338,244 bytes, with it on. It is a parsing
-setting, so it runs where compact events are parsed (see Step 1).
+setting, so it runs where compact events are parsed (see Step 2).
 
 ### Timestamps in expanded lines
 
@@ -189,7 +189,31 @@ Asia/Kolkata, Etc/GMT-4): every line is the UTC text. A zone in the timestamp fo
 | Splunk platform | Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7 and 10.8) |
 | Admin Access | Required for app installation and KV Store setup |
 
-### Step 1: Install Splunk App
+### Step 1: Choose Where the Receiver Runs
+
+One question decides it: do the source's raw events depend on a heavy forwarder's index-time masks
+(`SEDCMD`, `_raw` rewrites), `nullQueue` filters or index routing?
+
+- **Yes:** the Receiver runs beside the heavy forwarder. The heavy forwarder applies those rules to
+  the raw events and hands the result to the Receiver, so the compact events carry the masked text
+  and filtered events never reach it, and no HEC token is needed. Steps:
+  [Receiver Beside a Heavy Forwarder](tenx-for-splunk/README.md#receiver-beside-a-heavy-forwarder).
+- **No:** the Receiver runs beside Fluent Bit or Fluentd, which sends to the HTTP Event Collector
+  ([Fluent Bit Beside the Receiver](tenx-for-splunk/README.md#fluent-bit-beside-the-receiver)), or
+  writes files a Universal Forwarder reads
+  ([Universal Forwarder Relay Lines](tenx-for-splunk/README.md#universal-forwarder-relay-lines)).
+  There the Receiver reads each event as the host wrote it, and index-time rules apply to raw events
+  only.
+
+The Receiver attaches fields from the text of the event it receives (the field profile's readers,
+such as `xml` for Windows Security XML). Beside a heavy forwarder that is the text after its masks;
+on the other two arrangements it is the text as the host wrote it, so an attached indexed field
+carries the value as written. [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs)
+compares the three. Security sources also take the steps of
+[Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype),
+so that their data models read them.
+
+### Step 2: Install Splunk App
 
 Download the package from Splunkbase, install it with Splunk's app install, and restart:
 
@@ -201,12 +225,14 @@ $SPLUNK_HOME/bin/splunk restart
 In a shell without a Splunk login, add `-auth <user>:<password>` to the install.
 
 In a distributed deployment, install the app on the search heads and on the indexers or heavy
-forwarders that parse compact events. The compact sourcetype's parsing settings, `TRUNCATE` and
-the event time, apply on the instance that parses the data. [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier) lists every tier.
+forwarders that parse compact events; beside a heavy forwarder, that heavy forwarder parses them.
+The compact sourcetype's parsing settings, `TRUNCATE` and the event time, apply on the instance
+that parses the data. [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier) lists every tier.
 
-### Step 2: Create the Index and HEC Tokens
+### Step 3: Create the Index, and the HEC Tokens on the HEC Route
 
-Create an index named `tenx_dml` for templates, then two HTTP Event Collector tokens: one for templates, one for compact events.
+Create an index named `tenx_dml` for templates. On the HTTP Event Collector route, create two HTTP
+Event Collector tokens: one for templates, one for compact events.
 
 **Templates Token:**
 
@@ -224,19 +250,17 @@ Create an index named `tenx_dml` for templates, then two HTTP Event Collector to
 | Source type | `tenx_encoded` |
 | Index | Your target index |
 
-### Step 3: Configure the Receiver and Forwarder
+### Step 4: Configure the Receiver and Forwarder
 
-Sources whose raw events depend on a heavy forwarder's index-time masks, filters or index routing take the arrangement beside the heavy forwarder, where those rules apply before compaction and no HEC token is needed: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs) and [Receiver Beside a Heavy Forwarder](tenx-for-splunk/README.md#receiver-beside-a-heavy-forwarder). Security sources also take the steps of [Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype), so that their data models read them.
+Start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC`, `timestampMaxPerObject 1` and `groupJoinLines false` (see [Receiver-side configuration](#receiver-side-configuration)), and set up the forwarder as the section of the chosen arrangement shows. On the HTTP Event Collector route, point the forwarder at both tokens: templates to `tenx_dml`, and each compact event as the message with the record's metadata as indexed fields. The [setup guide](https://doc.log10x.com/apps/receiver/compact/splunk/) has the Fluent Bit and Fluentd configuration.
 
-On the route through the HTTP Event Collector, start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC`, `timestampMaxPerObject 1` and `groupJoinLines false` (see [Receiver-side configuration](#receiver-side-configuration)), and point the forwarder at both tokens: templates to `tenx_dml`, and each compact event as the message with the record's metadata as indexed fields. The [setup guide](https://doc.log10x.com/apps/receiver/compact/splunk/) has the Fluent Bit and Fluentd configuration.
-
-### Step 4: Point the App at Your Compact Index
+### Step 5: Point the App at Your Compact Index
 
 Set the `tenx-events` macro to the compact index under **Settings > Advanced search > Search macros**, for example `index=my_compact_index (sourcetype::tenx_encoded OR tenx_sourcetype::*)`. Every `tx` search, the Overview and Health pages and the field replay searches start from this macro, so it decides which indexes they read. Write each sourcetype in the indexed form `sourcetype::`, as in the example. The shipped definition names no index, so until it names the compact index they read the indexes each role searches by default.
 
 Where an index also holds raw events of the same sources, such as those indexed before the Receiver, name them in the `tenx-raw-events` macro so that `tx` returns them too: see [Raw Events from Before the Receiver](tenx-for-splunk/README.md#raw-events-from-before-the-receiver).
 
-### Step 5: Load Existing Templates
+### Step 6: Load Existing Templates
 
 The **Consume KV** saved search stores new templates every five minutes, and its first run after an install or an upgrade reads every template record in the index. To load them again after the KV collection was emptied or restored, run this once as a user with the admin or sc_admin role:
 
@@ -246,7 +270,7 @@ The **Consume KV** saved search stores new templates every five minutes, and its
 
 The app's **Backfill KV** saved search holds the same search; the **Run** button does not fire its alert action, so run the search above. See [Loading Templates Indexed Earlier](tenx-for-splunk/README.md#loading-templates-indexed-earlier).
 
-### Step 6: Verify End-to-End
+### Step 7: Verify End-to-End
 
 Run these SPL queries to confirm everything is working:
 

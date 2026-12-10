@@ -221,7 +221,7 @@ that measurement: the number of runs, the median and the longest.
 
 Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity).
 
-The Overview and Health pages and the field replay searches read the `tenx-events` macro; naming the compact index there (Installation step 5) sets what they read.
+The Overview and Health pages and the field replay searches read the `tenx-events` macro; naming the compact index there (Installation step 6) sets what they read.
 
 #### Python Scripts
 
@@ -272,6 +272,13 @@ With the Receiver on each host, ahead of the heavy forwarder, those rules, and t
 of the original sourcetype on the indexers, apply to raw events only. Compact events are indexed as
 the host wrote them, every value and every event included, and counted against the license. This
 arrangement fits sources without index-time masks, filters or routing.
+
+The Receiver attaches fields from the text of the event it receives: the field profile's readers,
+such as `xml` in `windows-security-xml`, read that text and the profile's `compactFields` name the
+values attached. Beside a heavy forwarder the Receiver receives the text after the heavy forwarder's
+masks, so an attached field carries the masked value. With the Receiver on each host, beside Fluent
+Bit for the HTTP Event Collector or for relay lines, it receives the text as the host wrote it, and
+the attached indexed fields carry the values as written.
 
 The Health page lists each original sourcetype in the compact indexes whose props on the search head
 carry an index-time mask: a `SEDCMD-` key, or a `TRANSFORMS-` class whose transform writes `_raw`, in
@@ -385,35 +392,44 @@ The Universal Forwarder relay route was not run.
 
 ### Installation Steps
 
-1. **Install the package file:**
+1. **Choose where the Receiver runs.** When the source's raw events depend on a heavy forwarder's
+   index-time masks, `nullQueue` filters or index routing, the Receiver runs beside that heavy
+   forwarder ([Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)); otherwise
+   it runs beside Fluent Bit or Fluentd, sending to the HTTP Event Collector, or writing relay lines
+   for a Universal Forwarder. [Where the Receiver Runs](#where-the-receiver-runs) compares the
+   three.
+
+2. **Install the package file** on the search heads and on the instances that parse compact events
+   (the heavy forwarder, in the first arrangement; see
+   [What to Install on Each Tier](#what-to-install-on-each-tier)):
    ```bash
    $SPLUNK_HOME/bin/splunk install app tenx-for-splunk-<version>.tar.gz
    ```
 
    In a shell without a Splunk login, add `-auth <user>:<password>`.
 
-2. **Restart Splunk:**
+3. **Restart Splunk:**
    ```bash
    $SPLUNK_HOME/bin/splunk restart
    ```
 
-3. **Verify installation:**
+4. **Verify installation:**
    - Navigate to Settings > Apps in Splunk Web
    - Confirm "Log10x App" appears in the app list
 
-4. **Create the template index:**
+5. **Create the template index:**
    - Create an index named `tenx_dml` where events are stored: on a standalone instance
      `curl -k -u admin https://localhost:8089/services/data/indexes -d name=tenx_dml`, on an indexer
      cluster a `[tenx_dml]` stanza with `repFactor = auto` in an `indexes.conf` of the cluster
      bundle. Templates arrive there as `tenx_dml_raw_json` and count against the Splunk licence
      like any indexed event. Compact events (`tenx_encoded`) go to any index.
 
-5. **Point the app at your compact index:** set the `tenx-events` macro to the compact index.
+6. **Point the app at your compact index:** set the `tenx-events` macro to the compact index.
    Every `tx` search, the Overview and Health pages and the field replay searches start from this
    macro, so it decides which indexes they read. See
    [Pointing the Pages at Your Compact Events](#pointing-the-pages-at-your-compact-events).
 
-6. **Load templates already indexed:** run the backfill search once, see
+7. **Load templates already indexed:** run the backfill search once, see
    [Loading Templates Indexed Earlier](#loading-templates-indexed-earlier).
 
 ### Upgrading

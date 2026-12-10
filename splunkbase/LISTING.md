@@ -138,13 +138,18 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 
 **Installation**
 
-> 1. Install the app and restart Splunk.
-> 2. Create an index named `tenx_dml` for templates.
-> 3. Create two HTTP Event Collector tokens: one with sourcetype `tenx_dml_raw_json` and
->    index `tenx_dml` for templates, one with sourcetype `tenx_encoded` and your index for
->    compact events.
-> 4. Deploy the 10x Receiver (https://doc.log10x.com/apps/receiver/deploy/) and point it at
->    both tokens, started with the arguments `receiverOptimize true`, `varMaxRecurIndexes 0`,
+> 1. Choose where the Receiver runs. When the source's raw events depend on a heavy forwarder's
+>    index-time masks, `nullQueue` filters or index routing, the Receiver runs beside that heavy
+>    forwarder, which applies those rules before compaction and needs no HTTP Event Collector
+>    token (https://github.com/log-10x/splunk-app/tree/main/tenx-for-splunk#receiver-beside-a-heavy-forwarder).
+>    Otherwise it runs beside Fluent Bit or Fluentd, which sends to the HTTP Event Collector.
+> 2. Install the app on the search heads and on the instances that parse compact events, and
+>    restart Splunk.
+> 3. Create an index named `tenx_dml` for templates. On the HTTP Event Collector route, create
+>    two tokens: one with sourcetype `tenx_dml_raw_json` and index `tenx_dml` for templates, one
+>    with sourcetype `tenx_encoded` and your index for compact events.
+> 4. Deploy the 10x Receiver (https://doc.log10x.com/apps/receiver/deploy/) in the chosen
+>    arrangement, started with the arguments `receiverOptimize true`, `varMaxRecurIndexes 0`,
 >    `timestampZone UTC`, `timestampMaxPerObject 1` and `groupJoinLines false`.
 > 5. Set the `tenx-events` macro to your compact index: Settings > Advanced search > Search
 >    macros, for example `index=my_compact_index (sourcetype::tenx_encoded OR tenx_sourcetype::*)`.
