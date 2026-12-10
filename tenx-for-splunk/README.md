@@ -93,11 +93,18 @@ set and 65.2% smaller on the application logs. On 199,464 events made of the Win
 profile and without it; the fields the profile attaches add no licence bytes (see
 [What Splunk Counts](#what-splunk-counts)).
 
-Template records come again after a restart: the Receiver sends each template once after each
-start, so a start followed by the same events adds the set's template bytes once more. On these
-sets that is 2,404,772 bytes, 22.4% of the Windows set's raw bytes, and 2,889,931 bytes, 1.3% of
-the application logs'. These are measured sets of events, and none of them is a full day of a
-production source.
+Template records are a cost per Receiver start, counted in bytes of template records. A Receiver
+sends each template once, the first time it sees it after it starts, so each start adds the template
+records of the templates its events use, once. The cost does not grow with the number of events; it
+grows with the number of templates, as new ones appear. Measured:
+
+| Source | Events | Templates | Template record bytes per start |
+|---|---:|---:|---:|
+| Windows Security in XML | 8,311 | 1,880 | 2,404,772 |
+| Windows Security in XML, the same shapes copied 24 times | 199,464 | 1,880 | 2,404,772 |
+| OpenTelemetry demo application logs | 197,430 | 3,364 | 2,889,931 |
+
+These are measured sets of events, and none of them is a full day of a production source.
 
 ---
 
