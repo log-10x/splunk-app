@@ -114,15 +114,20 @@ def app_version():
 		return ''
 
 
+def compiled(stanzas):
+	"""The stanzas the scheduled pass compiles: a source to compile (recompile_source), and not a `| tx` or `| tenxsearch` search."""
+	return [s for s in stanzas if tenx_alert_persist.recompile_source(s) is not None
+		and not tenx_alert_persist.is_legacy_tenxsearch(s)]
+
+
 def managed(stanzas):
-	"""The stanzas the pass compiles (tenx_alert_persist.recompile_source), as sorted rows of STANZA_FIELDS."""
-	return sorted([str(s.get(k, '') or '') for k in STANZA_FIELDS]
-		for s in stanzas if tenx_alert_persist.recompile_source(s) is not None)
+	"""The stanzas the scheduled pass compiles, as sorted rows of STANZA_FIELDS."""
+	return sorted([str(s.get(k, '') or '') for k in STANZA_FIELDS] for s in compiled(stanzas))
 
 
 def sources(stanzas):
-	"""The searches as written that the pass compiles."""
-	return [source for source in (tenx_alert_persist.recompile_source(s) for s in stanzas) if source is not None]
+	"""The searches as written that the scheduled pass compiles."""
+	return [tenx_alert_persist.recompile_source(s) for s in compiled(stanzas)]
 
 
 class LastPass:

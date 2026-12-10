@@ -304,6 +304,16 @@ def test_a_rejected_alert_leaves_the_pass_recorded_and_the_next_one_skipped():
 	assert [s['search'] for s in splunk.stanzas] == before
 
 
+def test_a_tx_saved_search_neither_runs_the_pass_nor_changes_its_digest():
+	splunk = Splunk()
+	run(splunk, T0)
+	splunk.stanzas.append({'name': 'Old', 'owner': 'bob', 'search': '| tx error [search index=a | head 1]',
+		'original': '', 'compiled': ''})
+	assert run(splunk, T0 + 900)[0]['pass'] == 'skipped'
+	splunk.stanzas[-1]['search'] = '| tx failed [search index=b | head 1]'
+	assert run(splunk, T0 + 1800)[0]['pass'] == 'skipped'
+
+
 def test_the_budget_spent_before_a_read_leaves_the_pass_unrecorded(monkeypatch):
 	monkeypatch.setattr(tenx_search_builder, 'PROBE_BUDGET_MS', 0)
 	splunk = Splunk()
