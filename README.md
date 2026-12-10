@@ -14,7 +14,7 @@ The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=re
 
 **Workload pricing: keep Splunk compute on budget.** A burst of logs from one service raises the indexing load for the whole stack. 10x caps the burst and keeps every line: 10x routes the part of a burst above the budget to low-cost storage. A budget is set once per service, and 10x enforces it before logs reach Splunk.
 
-Which searches read compact events without expanding them, and how `tx` limits the events it expands, is in [Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events).
+[Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read compact events without expanding them and how `tx` narrows the events it expands.
 
 ## How It Works
 
@@ -259,7 +259,7 @@ index=your_logs_index `tx` | head 10
 
 ## Security Sources
 
-In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all of them: the compact events and the events the Receiver sends as their own text. A per-service budget applies only to the services it is set for.
+In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all of them: the compact events and the events the Receiver sends as their own text. A per-service budget acts on the services it is set for, and a source without one sends Splunk every event.
 
 The `tx` macro gives expanded events the fields, event types and tags of their original sourcetype. Windows Security and FortiGate events indexed under their original sourcetype are read by the CIM data models, accelerated or not and through `tstats`.
 

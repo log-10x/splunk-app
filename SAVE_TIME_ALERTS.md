@@ -18,11 +18,11 @@ after **Confirm and schedule**.
 
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
-the alert when the alert is compiled again. A new template takes three steps: the next
+the alert when the alert is compiled again. A new template reaches an alert in three steps: the next
 **Consume KV** run, every five minutes, stores it in the KV Store; the **Recompile Compiled
 Alerts** saved search, every 15 minutes for every user's alerts, compiles it into the alerts
 whose words it carries, through the `| tenxrecompile` command; and from that run on, the
-alert selects its events. A new template therefore reaches an alert within about 15 minutes
+alert selects its events. In all, a new template reaches an alert within about 15 minutes
 of reaching the KV Store.
 **Recompile all managed alerts** in the view runs the same pass at once for the current
 user. Both recompile from the search as originally written, rewrite an alert only when its

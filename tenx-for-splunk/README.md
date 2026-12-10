@@ -219,7 +219,7 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 
 ## Where the Receiver Runs
 
-The Receiver runs in one of three documented arrangements:
+The Receiver runs in three arrangements, each with its own setup section:
 
 | Arrangement | What happens | Setup |
 |---|---|---|
@@ -321,7 +321,7 @@ compact history stays readable with this app alone, whether or not a Receiver st
   the KV store backups.
 - **Fields of the original sourcetype.** The field replay keeps an original sourcetype's fields
   while compact events of that sourcetype remain in the indexes `tenx-events` names.
-  `replay_expire_days` in `tenx_config.conf` (400 by default; 0 keeps them for ever) sets when a
+  `replay_expire_days` in `tenx_config.conf` (400 by default; 0 keeps them forever) sets when a
   sourcetype with no compact event left, and unseen for that many days, loses them.
 - **Moving a source back to raw.** Send its events raw again and name them in the
   `tenx-raw-events` macro: one `tx` search then returns the compact events of the earlier period
@@ -743,13 +743,13 @@ installed or upgraded, and after the template load is run from the start of the 
 
 ### Words Under `NOT`
 
-Under `NOT` through the `tx` macro, two kinds of word can return fewer events than on
-the original lines: a wildcard inside a word (`Se*Privilege`), and `TERM()` of part of a longer
-term (`TERM(10.2.236.94)` inside `client_ip=10.2.236.94`). Outside `NOT`, both match as on the
-original lines. Under `NOT` in `| tx`, the same words give the exact opposite of the word, which
-can be more events than Splunk's own `NOT` returns on the original lines. `TERM()` of text that
-contains a major breaker, outside `NOT`, and `NOT CASE()` can return more events than on the original
-lines, never fewer. Under `NOT` through the macro, such a `TERM()` can return fewer.
+Outside `NOT`, a wildcard inside a word (`Se*Privilege`) and `TERM()` of part of a longer term
+(`TERM(10.2.236.94)` inside `client_ip=10.2.236.94`) match as on the original lines. Under `NOT`
+through the `tx` macro, these two kinds of word can return fewer events than on the original
+lines. Under `NOT` in `| tx`, the same words give the exact opposite of the word, which can be more
+events than Splunk's own `NOT` returns on the original lines. `TERM()` of text that contains a
+major breaker, outside `NOT`, and `NOT CASE()` return every event they return on the original
+lines and can return more. Under `NOT` through the macro, such a `TERM()` can return fewer.
 
 ### Basic Expansion
 
@@ -929,7 +929,7 @@ process only, and does not reach the Receiver or its log.
 
 ### Running the Receiver
 
-What the path does when one part of it stops or slows:
+How the Receiver, Fluent Bit and the app behave when one part stops or slows:
 
 - **The Receiver restarts.** Fluent Bit keeps the records it reads on disk
   (`storage.type filesystem`) and, with `Retry_Limit False`, sends them when the Receiver is back.
@@ -1126,7 +1126,7 @@ backfilled file from an earlier year gets the wrong year. Splunk guesses the yea
 too, and the two guesses can differ. A time from the line applies when it falls between 2,000 days
 before indexing and 2 days after (see
 [Event time on compact events](https://github.com/log-10x/splunk-app/blob/main/README.md#event-time-on-compact-events)).
-The Receiver sends an event of 65,535 characters or more whole, without a template: it is licensed at its full size, and its `_time` is the time its sender gave it rather than a time in its text (see [Events Sent as Text](#events-sent-as-text)).
+The Receiver sends an event of 65,535 characters or more whole, without a template: it is licensed at its full size, and its `_time` is the time its sender gave it, whatever time its text carries (see [Events Sent as Text](#events-sent-as-text)).
 
 ## Which Searches Change When a Source Moves
 
