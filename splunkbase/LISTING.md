@@ -238,7 +238,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 1.3.5:
 
-> - The first field replay after the app is installed or upgraded reads every compact event, whenever it was indexed, so `tx` gives the add-on fields of events indexed before the install too.
+> - While the field replay records no original sourcetype, as on a new install, its rebuild reads the compact events of every index time, through `tstats` and a sample of the most recent, so `tx` gives the add-on fields of events indexed before the install too.
 
 1.3.4:
 
