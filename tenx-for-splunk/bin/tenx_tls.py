@@ -9,7 +9,7 @@ request, so no session key is sent before the setting is known.
 Settings read (server.conf):
 
 - [sslConfig] sslVerifyServerCert, [pythonSslClientConfig] sslVerifyServerCert: the certificate
-  chain is checked when either is true.
+  chain is checked when either is true; unset is false.
 - [sslConfig] sslVerifyServerName, [pythonSslClientConfig] sslVerifyServerName: the host name of
   the URI is checked against the certificate when either is true (and the chain is checked).
 - [sslConfig] sslRootCAPath, or caCertFile within caPath: the CA certificates the chain is
@@ -64,8 +64,11 @@ def merged_settings():
 	for stanza, key in KEYS:
 		try:
 			settings[(stanza, key)] = cli_common.getConfKeyValue('server', stanza, key)
+		except KeyError:
+			# A key or stanza the merged conf does not set: unset, which is off for a check.
+			settings[(stanza, key)] = None
 		except Exception:
-			# The chain check setting decides everything else: unreadable, nothing is trusted.
+			# Any other failure on the chain check setting sends the read to the files (read_settings).
 			if (stanza, key) == (SSL, VERIFY_CERT):
 				raise
 			settings[(stanza, key)] = None

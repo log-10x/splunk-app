@@ -267,3 +267,55 @@ def test_no_call_site_turns_the_check_off():
 		with open(os.path.join(bin_dir, name)) as f:
 			text = f.read()
 		assert 'CERT_NONE' not in text and '_create_unverified_context' not in text, name
+
+
+# server.conf as read on a Splunk Cloud Platform 10.8.0.2 trial stack (measure/tls_settings.py): the chain check
+# unset in [sslConfig], 0 in [pythonSslClientConfig], a CA file and folder set, no name lists.
+CLOUD_TRIAL = {
+	(S, 'sslVerifyServerName'): '0', (S, 'caCertFile'): '$SPLUNK_HOME/etc/auth/cacert.pem',
+	(S, 'caPath'): '/opt/splunk/etc/auth', (P, 'sslVerifyServerCert'): '0', (P, 'sslVerifyServerName'): '0',
+}
+
+
+def merged_conf(monkeypatch, values):
+	cli_common = types.ModuleType('splunk.clilib.cli_common')
+
+	def get(conf, stanza, key):
+		return values[(stanza, key)]  # a key the conf does not set raises KeyError
+
+	cli_common.getConfKeyValue = get
+	monkeypatch.setitem(sys.modules, 'splunk.clilib.cli_common', cli_common)
+	monkeypatch.setattr(sys.modules['splunk.clilib'], 'cli_common', cli_common, raising=False)
+
+
+class TestUnsetIsOff:
+	def test_the_cloud_trial_settings_read_merged_check_nothing(self, monkeypatch, server):
+		merged_conf(monkeypatch, CLOUD_TRIAL)
+		got, where = tenx_tls.read_settings()
+		assert where == 'merged server.conf'
+		assert got[(S, 'sslVerifyServerCert')] is None
+		context = tenx_tls.context()
+		assert context.verify_mode == ssl.CERT_NONE and not context.check_hostname
+		assert read_job(server[1])
+		assert Handler.seen == ['Splunk secret-session-key']
+
+	def test_the_cloud_trial_settings_read_from_the_files_check_nothing(self, monkeypatch, tmp_path):
+		monkeypatch.delitem(sys.modules, 'splunk.clilib.cli_common', raising=False)
+		monkeypatch.delattr(sys.modules['splunk.clilib'], 'cli_common', raising=False)
+		write(os.path.join(str(tmp_path), 'etc/system/local/server.conf'),
+			  '[sslConfig]\nsslVerifyServerName = 0\ncaCertFile = $SPLUNK_HOME/etc/auth/cacert.pem\n'
+			  'caPath = /opt/splunk/etc/auth\n\n[pythonSslClientConfig]\nsslVerifyServerCert = 0\nsslVerifyServerName = 0\n')
+		monkeypatch.setenv('SPLUNK_HOME', str(tmp_path))
+		got, where = tenx_tls.read_settings()
+		assert where == 'server.conf files' and got[(S, 'sslVerifyServerCert')] is None
+		assert tenx_tls.build_context(got).verify_mode == ssl.CERT_NONE
+
+	def test_unset_and_false_are_off_and_true_is_on(self, monkeypatch):
+		for value, on in ((None, False), ('false', False), ('0', False), ('true', True), ('1', True)):
+			# no CA file of the stack on this machine: the default store
+			values = {k: v for k, v in CLOUD_TRIAL.items() if k not in ((S, 'caCertFile'), (S, 'caPath'))}
+			if value is not None:
+				values[(S, 'sslVerifyServerCert')] = value
+			merged_conf(monkeypatch, values)
+			got, _ = tenx_tls.read_settings()
+			assert (tenx_tls.build_context(got).verify_mode == ssl.CERT_REQUIRED) is on, value

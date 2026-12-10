@@ -1793,7 +1793,7 @@ Splunk's merged configuration on disk before the first call (`bin/tenx_tls.py`):
 
 | `server.conf` | Certificate check on each call |
 |---|---|
-| `sslVerifyServerCert = false` in `[sslConfig]` and in `[pythonSslClientConfig]` | None |
+| `sslVerifyServerCert` false or unset in `[sslConfig]` and in `[pythonSslClientConfig]` | None |
 | `sslVerifyServerCert = true` in either stanza, with `sslRootCAPath` (or `caCertFile` in `caPath`) | The chain is checked against that CA file; a call that fails the check sends nothing |
 | `sslVerifyServerCert = true` in either stanza, with no CA file set | The chain is checked against the default CA store of Splunk's Python |
 
