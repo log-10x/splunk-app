@@ -186,7 +186,7 @@ Four saved searches run on a schedule, on the search head:
 | Rebuild Field Replay | every hour | Runs `tenxreplay`, a `tstats` over the compact events indexed in the last 7 days, which writes the replay macros `tx` runs; it writes nothing when nothing changed |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay only for an original sourcetype it does not cover yet |
 
-Two more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored, and **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does.
+Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity).
 
 The Overview and Health pages and the field replay searches read the `tenx-events` macro; naming the compact index there (Installation step 5) sets what they read.
 
@@ -289,6 +289,9 @@ Splunk Web serves the new dashboard script. The app keeps its local settings: th
 macro, saved search schedules and the template collection. The app and the Receiver can be
 upgraded in either order.
 
+The first run of Consume KV after an upgrade reads every template record in the index again and
+checks each stored text against its hash (see [Template Store Integrity](#template-store-integrity)).
+
 Where the `tenx-events` macro was never set, the pages and `tx` read the indexes each role
 searches by default; set it to the compact index. A `tenx-events` macro set on an earlier version
 keeps its value. Add `tenx_sourcetype::*` to its sourcetype clause, as the default now has it, so
@@ -384,6 +387,9 @@ timestamp_placeholder = __TENX_TS__
 
 # Character separating variables in templates
 variable_separator = $
+
+# Store a template only when its text gives its template hash
+verify_template_hash = true
 ```
 
 ### Modifying the Saved Search Schedule
@@ -424,6 +430,52 @@ finished, and the next run continues; the Health page shows the last run that di
 
 The Health page counts the template hashes indexed against those stored; `tx` warns
 when Consume KV failed, is still loading, or has not run for fifteen minutes.
+
+### Template Store Integrity
+
+**Who writes the store.** The `tenx_dml` collection, its lookup `tenx-dml-lookup`, the prefilter's
+cache and the shared macros are writable by the admin and sc_admin roles alone
+(`metadata/default.meta`). The Consume KV search of the app writes the template records into the
+collection.
+
+**What Consume KV stores.** Each template record carries a template hash, which the Receiver
+computes from the template text. Consume KV computes the same hash from the text of each record it
+reads (`bin/tenx_template_hash.py`; on 9,089 template records written by Receiver 1.1.183, every
+computed hash equals the one the Receiver wrote) and stores the record only when the two agree. The
+first text stored under a hash stays, and a different text that arrives under that hash later is
+listed and left out of the store. A template sent again with the stored text, as every Receiver
+does after a restart, writes nothing. Each record left out goes to the `tenx_dml_refused`
+collection with its reason (`hash-mismatch` or `hash-conflict`), index time, host and source, and
+the Health page lists it. When Consume KV reads a stored text again and that text does not give its
+hash, as the first run after an upgrade does for every stored text, the record is marked
+`hash-mismatch`: its events stay compact with `tenx_expand_refused=hash-mismatch` until a record
+that gives the hash replaces it. The setting is `verify_template_hash = true` in
+`tenx_config.conf`.
+
+**The index record.** Every template record the Receiver sends is indexed in the `tenx_dml` index
+as sourcetype `tenx_dml_raw_json`, and the app reads those records without changing them. They are
+the reference the store is checked against and rebuilt from.
+
+**The check.** The **Template Store Integrity** saved search, which Health runs as check 7, compares
+the store with every template record in the index and lists three findings, each with the first
+index time, host and source of every text involved and whether that text is the stored one:
+
+- a stored record whose text differs from every record indexed under its hash;
+- a stored record with no template record in the index;
+- a hash with two or more different texts in the index.
+
+The search ships unscheduled. Scheduled under Edit Schedule, it becomes an alert that triggers when
+a run returns a row.
+
+**The audit report.** The **Template Store Writes** saved search lists each write to and deletion
+from the `tenx_dml` collection with its time, user, action, record key and status. The report reads
+the REST calls from splunkd's access log (`index=_internal sourcetype=splunkd_access`) and the searches
+that write with `outputlookup` from the `_audit` index, over the last seven days by default; set the
+time range to the audit period, within the retention of those two indexes.
+
+**What to back up.** The `tenx_dml` index, kept as described in
+[Keeping History Readable](#keeping-history-readable), and the `tenx_dml` and `tenx_dml_refused`
+KV store collections.
 
 ### Adding Custom Sourcetypes for Compact Events
 
