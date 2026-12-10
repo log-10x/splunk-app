@@ -30,7 +30,9 @@ the app's settings and field replay units, the app version, and the macros, even
 the alerts' searches can name. An alert with a subsearch, or a last full run a day old, makes
 it compile every alert, and `| tenxrecompile` run by hand always does. A run with an alert
 to retry, a failed write or a template read that ran out of time leaves no record, so the next
-run compiles every alert. For each such alert, a run writes only the saved search's `search` text and
+run compiles every alert. A run reads the templates once for each distinct word of the alerts,
+or takes the answer the `tx` prefilter keeps for the word where that answer is complete and
+gives what the read gives, and every alert compiles to the text a read of its own gives. For each such alert, a run writes only the saved search's `search` text and
 its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace, and only
 while that text still equals the compiled form the app last wrote: it applies a new compile
 that differs from that form when the compile is clean, or when each reason it is flagged for

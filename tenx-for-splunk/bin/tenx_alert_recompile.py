@@ -102,7 +102,7 @@ def list_managed_savedsearches(server_connection, owner):
 	return stanzas
 
 
-def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_pass=None):
+def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_pass=None, share=True, kept=None):
 	"""
 	Recompiles every managed saved search visible to `owner` from its search as written,
 	applying only results whose compiled form changed and that are clean, or need only the review
@@ -122,9 +122,14 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 	last_pass (tenx_recompile_pass.LastPass, the scheduled pass only): the pass ends after listing the
 	alerts when nothing it reads changed since the last pass that completed (`pass` = 'skipped'), and a
 	pass that completes with every alert settled is recorded there.
+
+	share: each lookup term and the timestamp formats are read once in the pass, or answered from
+	`kept` (tenx_recompile_pass.KeptAnswers), and the answer serves every alert that asks again
+	(tenx_recompile_pass.PassProbes); the summary counts them.
 	"""
 	summary = {'examined': 0, 'repaired': 0, 'recompiled': 0, 'migrated': 0, 'unchanged': 0,
-		'needs_review': 0, 'skipped': 0, 'drifted': 0, 'errors': 0, 'updated': [], 'pass': 'full'}
+		'needs_review': 0, 'skipped': 0, 'drifted': 0, 'errors': 0, 'updated': [], 'pass': 'full',
+		'template_reads': 0, 'answers_shared': 0, 'answers_kept': 0}
 	stanzas = list_managed_savedsearches(server_connection, owner)
 
 	if last_pass is not None:
@@ -136,7 +141,7 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 
 	builder = getattr(compiler, 'builder', None)
 	manager = getattr(builder, 'search_manager', None)
-	probes = tenx_recompile_pass.PassProbes(manager) if manager is not None else None
+	probes = tenx_recompile_pass.PassProbes(manager, share, kept) if manager is not None else None
 	if probes is not None:
 		builder.search_manager = probes
 	try:
@@ -144,6 +149,7 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 	finally:
 		if probes is not None:
 			builder.search_manager = manager
+			summary.update(probes.counts)
 
 	if last_pass is not None and not (summary['errors'] or summary['skipped'] or (probes and probes.unfinished)):
 		last_pass.record(list_managed_savedsearches(server_connection, owner) if summary['updated'] else stanzas)

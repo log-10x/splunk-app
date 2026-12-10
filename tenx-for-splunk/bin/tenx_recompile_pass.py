@@ -23,6 +23,25 @@ scheduled pass (`tenxrecompile skip_unchanged=true`) then ends after listing the
 A pass with an alert to retry or refused, a failed write, or a dictionary read left unfinished for
 want of time (PassProbes) records nothing, so the next one runs in full. A pass run by hand, and the
 Compile Alert view's "Recompile all managed alerts", always run.
+
+PassProbes: within one pass, each dictionary read (one lookup term, and the timestamp formats) runs
+once, and its answer serves every alert that asks it again. Each answer is the one the read gives,
+so every alert compiles to the text it would get from a read of its own; an answer that did not
+finish in its time is not kept.
+
+KeptAnswers: the answer the `tx` prefilter keeps for a word (tenx_prefilter_parser, tenx_dict_cache),
+taken in place of a read where it is complete and gives what the read would: a word of letters and
+digits only, the value separator `$`, a kept answer the prefilter itself would use (cache_hours:
+read in full less than CACHE_FULL_SECONDS ago and after Consume KV last loaded the store again) and
+listing every template (at most MAX_TEMPLATES), each as "~<hash>". The read the builder runs and
+the read the prefilter kept test the same text (pattern_search, else the pattern without `$`) with
+the same expression ((^|non-word)word(non-word|$)), and both name a template by
+coalesce(pattern_hash, _key). A record written since the kept read started can differ from what it
+read, so every record stored in the hours since (stored_hour, with the prefilter's margin) is read
+too, at most RECORDS_MOST: those records' templates are taken out of the kept answer and those that
+carry the word put back (answer_records). A template deleted from the store by hand stays in a kept
+answer; the alert then selects the events of one more template, which the search after expansion
+removes.
 """
 
 import hashlib
@@ -31,10 +50,12 @@ import logging
 import os
 import re
 import time
+import urllib.error
 import urllib.parse
 
 import tenx_alert_persist
 import tenx_kv_intf
+import tenx_prefilter_parser as parser
 import tenx_search_manager
 
 logger = logging.getLogger(__name__)
@@ -166,11 +187,18 @@ class PassProbes:
 	"""
 	The search manager of one pass: answers as the manager it wraps does, and counts the dictionary
 	reads left unfinished for want of time or with a cut another read could avoid (unfinished).
+	With share, each lookup term and the timestamp formats are read once a pass, or answered from
+	`kept` (KeptAnswers), and the answer serves every alert that asks again.
 	"""
 
-	def __init__(self, manager):
+	def __init__(self, manager, share=False, kept=None):
 		self._manager = manager
+		self.share = share
+		self.kept = kept if share else None
 		self.unfinished = 0
+		self.answers = {}
+		self.formats = None
+		self.counts = {'template_reads': 0, 'answers_shared': 0, 'answers_kept': 0}
 
 	def __getattr__(self, name):
 		return getattr(self._manager, name)
@@ -179,15 +207,129 @@ class PassProbes:
 		self.unfinished += 1
 
 	def run_dml_search(self, dml_search, *args, **kwargs):
+		if self.share and dml_search in self.answers:
+			self.counts['answers_shared'] += 1
+			hashes, truncated = self.answers[dml_search]
+			return list(hashes), truncated
+		if self.kept is not None:
+			hashes = self.kept.answer(tenx_search_manager.term_piece(dml_search))
+			if hashes is not None:
+				self.counts['answers_kept'] += 1
+				self.answers[dml_search] = (hashes, False)
+				return list(hashes), False
+		self.counts['template_reads'] += 1
 		hashes, truncated = self._manager.run_dml_search(dml_search, *args, **kwargs)
-		if hashes is None or (truncated and getattr(self._manager, 'last_cut', None) != tenx_search_manager.CUT_ROWS):
+		settled = not truncated or getattr(self._manager, 'last_cut', None) == tenx_search_manager.CUT_ROWS
+		if hashes is None or not settled:
 			self.unfinished += 1
+		elif self.share:
+			self.answers[dml_search] = (list(hashes), truncated)
 		return hashes, truncated
 
 	def get_timestamp_formats(self, *args, **kwargs):
 		if not hasattr(self._manager, 'get_timestamp_formats'):
 			return None
+		if self.share and self.formats is not None:
+			return list(self.formats)
 		formats = self._manager.get_timestamp_formats(*args, **kwargs)
 		if formats is None:
 			self.unfinished += 1
+		elif self.share:
+			self.formats = list(formats)
 		return formats
+
+
+# A word KeptAnswers answers, and the clause the prefilter keeps for a template whose hash has no '*' (parser._selector).
+KEPT_PIECE = re.compile(r'^[a-z0-9]+$')
+KEPT_SELECTOR = re.compile(r'^"~([^"*]+)"$')
+
+
+class _NotKept(Exception):
+	pass
+
+
+class KeptAnswers:
+	"""The `tx` prefilter's kept answers, where they give what a read would (see above)."""
+
+	def __init__(self, server_connection, tenx_config, now=None):
+		self.server_connection = server_connection
+		self.usable = (tenx_config.get('variable_separator') or '$') == '$'
+		self.now = time.time() if now is None else now
+		self._valid_from = None
+		self._recent = None
+
+	def _get(self, path, params=None):
+		try:
+			return self.server_connection.get(path, params)
+		except urllib.error.HTTPError as e:
+			if e.code == 404:
+				return None
+			raise
+
+	def _start(self):
+		"""The Consume KV record's time before which no kept answer is used, and the records stored since a day ago."""
+		if self._recent is None:
+			state = self._get('/servicesNS/nobody/%s/storage/collections/data/%s/%s' % (APP_NAME, STATE_COLLECTION, CONSUME_KEY))
+			self._valid_from = parser.cache_valid_from(state)
+			hours = [str(h) for h in range(parser.hour_of(self.now - parser.CACHE_FULL_SECONDS - parser.CACHE_LAG_SECONDS),
+				parser.hour_of(self.now + parser.CACHE_LAG_SECONDS) + 1)]
+			params = {'sort': '_key', 'fields': ','.join(parser.RECORD_FIELDS),
+				'query': json.dumps({parser.STORED_HOUR: {'$in': hours}})}
+			records = self._get(parser.DML_PATH, dict(params, skip=0, limit=parser.RECORDS_MOST + 1))
+			if not isinstance(records, list) or len(records) > parser.RECORDS_MOST:
+				raise _NotKept('more than %d records stored since a day ago' % parser.RECORDS_MOST)
+			if records and self._get(parser.DML_PATH, dict(params, skip=len(records), limit=1)):
+				raise _NotKept('a second read found more records')
+			self._recent = records
+		return self._valid_from, self._recent
+
+	def answer(self, piece):
+		"""The sorted hashes of the templates whose text carries `piece`, or None when a read must answer."""
+		if not self.usable or not KEPT_PIECE.match(piece or ''):
+			return None
+		try:
+			if self._recent is False:
+				return None
+			key = parser.cache_key(piece)
+			entry = self._get(parser.CACHE_PATH + '/' + urllib.parse.quote(key, safe=''))
+			if not isinstance(entry, dict):
+				return None
+			valid_from, records = self._start()
+			if parser.cache_hours({key: entry}, [piece], False, self.now, valid_from) is None:
+				return None
+			if int(float(entry.get('n') or 0)) > parser.MAX_TEMPLATES:
+				return None
+			kept = self._hashes(parser._values(entry.get('hs')))
+			answered = parser.answer_records(records, [piece], False)
+			if kept is None or answered is None:
+				return None
+			found = self._hashes(answered[0][piece][1])
+			written = set(self._hash(r) for r in records)
+			if found is None or None in written:
+				return None
+			return sorted((kept - written) | found)
+		except _NotKept as e:
+			logger.info("No kept template answer is used in this pass: {}.".format(e))
+			self._recent = False
+			return None
+		except Exception as e:
+			logger.info("The kept template answer of {!r} is not used ({}).".format(piece, e))
+			return None
+
+	@staticmethod
+	def _hashes(selectors):
+		out = set()
+		for selector in selectors:
+			match = KEPT_SELECTOR.match(selector)
+			if match is None:
+				return None
+			out.add(match.group(1))
+		return out
+
+	@staticmethod
+	def _hash(record):
+		for name in ('pattern_hash', '_key'):
+			value = record.get(name) if isinstance(record, dict) else None
+			if value is not None:
+				return value if isinstance(value, str) and value and value.isascii() else None
+		return None

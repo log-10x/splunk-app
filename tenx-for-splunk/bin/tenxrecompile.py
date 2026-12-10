@@ -10,7 +10,10 @@ that appeared after it was compiled. Saved searches written with `| tx` or `| te
 left as they are. The "Recompile Compiled Alerts" saved search runs it on a schedule with
 skip_unchanged, which ends the pass after listing the alerts when nothing it reads changed since
 the last pass that completed (tenx_recompile_pass.LastPass); run by hand without it, every alert
-is compiled. Returns one row summarising the pass. See tenx_alert_recompile.py.
+is compiled. Each lookup term is read once a pass, or answered from the `tx` prefilter's kept
+answer where that is complete (tenx_recompile_pass.PassProbes, KeptAnswers); share_answers=false
+reads every term for each alert, for comparison. Returns one row summarising the pass. See
+tenx_alert_recompile.py.
 
 Logging
 -------
@@ -46,6 +49,7 @@ class TenxRecompileCommand(GeneratingCommand):
 	"""Runs the recompile pass over every user's compiled alerts and reports what it did."""
 
 	skip_unchanged = Option(require=False, validate=validators.Boolean(), default=False)
+	share_answers = Option(require=False, validate=validators.Boolean(), default=True)
 
 	def generate(self):
 		started = time.time()
@@ -76,8 +80,11 @@ class TenxRecompileCommand(GeneratingCommand):
 
 		last_pass = tenx_recompile_pass.LastPass(server_connection, tenx_config, started) if self.skip_unchanged else None
 
+		kept = tenx_recompile_pass.KeptAnswers(server_connection, tenx_config, now=started) if self.share_answers else None
+
 		summary = tenx_alert_recompile.recompile_all(
-			server_connection, tenx_alert_recompile.ALL_OWNERS, compiler, migrate_legacy=False, last_pass=last_pass)
+			server_connection, tenx_alert_recompile.ALL_OWNERS, compiler, migrate_legacy=False, last_pass=last_pass,
+			share=self.share_answers, kept=kept)
 
 		self.logger.info("Recompile pass - {}".format(summary))
 
