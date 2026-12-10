@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=hero) app searches, charts and alerts on [compact](https://doc.log10x.com/run/transform/#compact) events in Splunk. The 10x Receiver compacts each event before Splunk indexes it, and the app expands it back to its original line at search time, so every event stays indexed and searchable. With Receiver 1.1.183 and template records included, the event text Splunk counts fell by 59.2% on 8,311 Windows Security events in XML and by 63.8% on the OpenTelemetry demo's 197,430 application log lines, against the same events indexed raw; [Measured Licence Reduction by Source](tenx-for-splunk/README.md#measured-licence-reduction-by-source) gives each set's bytes and how they were counted. The app runs on Splunk Enterprise 9.4 through 10.6 and on Splunk Cloud Platform (checked on 10.7), and the package passes AppInspect's Splunk Cloud checks. [Splunk Pricing Types](#splunk-pricing-types) says what 10x does under ingest, activity-based and workload pricing.
+The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=hero) app searches, charts and alerts on [compact](https://doc.log10x.com/run/transform/#compact) events in Splunk. The 10x Receiver compacts each event before Splunk indexes it, and the app expands it back to its original line at search time, so every event stays indexed and searchable. With Receiver 1.1.183 and template records included, the event text Splunk counts fell by 59.2% on 8,311 Windows Security events in XML and by 63.8% on the OpenTelemetry demo's 197,430 application log lines, against the same events indexed raw; [Measured Licence Reduction by Source](tenx-for-splunk/README.md#measured-licence-reduction-by-source) gives each set's bytes and how they were counted. The app runs on Splunk Enterprise 9.4 through 10.6 and on Splunk Cloud Platform (checked on 10.7 and 10.8), and the package passes AppInspect's Splunk Cloud checks. [Splunk Pricing Types](#splunk-pricing-types) says what 10x does under ingest, activity-based and workload pricing.
 
 > **Blog:** [Search compact logs in Splunk using the 10x app](https://www.log10x.com/blog/cutting-splunk-log-storage/?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=blog). How Splunk stores fewer bytes and still returns the original log lines.
 
@@ -176,7 +176,7 @@ Asia/Kolkata, Etc/GMT-4): every line is the UTC text. A zone in the timestamp fo
 
 | Requirement | Description |
 |-------------|-------------|
-| Splunk platform | Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7) |
+| Splunk platform | Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7 and 10.8) |
 | Admin Access | Required for app installation and KV Store setup |
 
 ### Step 1: Install Splunk App
@@ -272,7 +272,7 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 
 | Page | What it shows |
 |------|---------------|
-| **Overview** | Compact events for the chosen time range, the event text volume they save and the reduction, per index and source type; a row opens a `tx` search of that source. Sizes are estimated from a sample of the events; event counts are exact. |
+| **Overview** | Compact events for the chosen time range, the event text volume they save and the reduction of the event text, template records not counted, per index and source type; a row opens a `tx` search of that source. Sizes are estimated from a sample of the events; event counts are exact. |
 | **Health** | Six checks, from compact events arriving to every event expanding, including that a search returns the same event as was indexed, and the template store's last load. When there are any, the page lists templates the app refuses to expand and source types whose index-time masking does not apply to compact events. |
 | **Search** | Splunk's search page; write `tx` in front of the search terms. |
 | **Alerts** | Compile a search into a scheduled alert that runs as native SPL. |

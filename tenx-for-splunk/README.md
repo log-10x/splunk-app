@@ -1,6 +1,6 @@
 # Log10x App
 
-Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 through 10.6 and Splunk Cloud Platform (checked on 10.7). The package passes AppInspect's Splunk Cloud checks. 10x replaces repetitive patterns with compact template hashes, and this app expands them back at search time, so every event stays indexed and searchable.
+Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 through 10.6 and Splunk Cloud Platform (checked on 10.7 and 10.8). The package passes AppInspect's Splunk Cloud checks. 10x replaces repetitive patterns with compact template hashes, and this app expands them back at search time, so every event stays indexed and searchable.
 
 Compact events and their template records come from the Receiver, the Log10x engine running beside a log forwarder such as Fluent Bit or Fluentd; [deploying the Receiver](https://doc.log10x.com/apps/receiver/deploy/) is described in the Log10x documentation.
 
@@ -274,7 +274,7 @@ head's props define them, do not apply to its compact events; `tenxreplay` recor
 
 ### Prerequisites
 
-- Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7; see [Splunk Cloud Platform](#splunk-cloud-platform))
+- Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7 and 10.8; see [Splunk Cloud Platform](#splunk-cloud-platform))
 - Python 3.9 or later, as shipped with those versions of Splunk
 - Admin access to install apps
 
@@ -1337,6 +1337,12 @@ XML, 1,000,000 as classic text and 1,000,000 FortiGate events, each indexed raw 
 table of the Authentication, Change, Endpoint Processes and Network_Traffic data models is equal to
 raw, and through `tx` the text, time, host and source of every Windows XML and FortiGate event equal
 the raw event's. The listing's screenshots come from this run.
+
+Checked on Splunk Cloud Platform 10.8.0.2 with Receiver 1.1.183: 8,311 Windows Security events in
+XML and 197,430 OpenTelemetry demo lines, each indexed raw and compact, and 199,464 Windows events
+with the Windows XML field profile, indexed compact. Every compact event is indexed and
+expands through `tx`, none refused, and the 199,464 profile events are indexed as `XmlWinEventLog`
+with `EventCode` indexed on every one.
 
 ## Getting Started
 

@@ -67,6 +67,7 @@
         </search>
         <option name="drilldown">none</option>
         <option name="unit">%</option>
+        <option name="underLabel">of the event text; template records not counted</option>
         <option name="colorMode">block</option>
         <option name="useColors">1</option>
         <option name="rangeColors">["0x53a051","0x53a051"]</option>
