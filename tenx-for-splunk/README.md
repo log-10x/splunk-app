@@ -290,7 +290,7 @@ that measurement: the number of runs, the median and the longest.
 | Recompile Compiled Alerts | every 15 minutes, after a Consume KV run that stores a new template, and after a field replay that changes what the search rewrite chooses for an index | Runs `tenxrecompile skip_unchanged=true`. A check first: the list of compiled alerts, three records of the KV store collection `tenx_kv_state` (the last full pass, the Consume KV checkpoint, and when Consume KV last wrote a template), and the macros, event types or tags when an alert's search can name them. When no template was written since the last full pass started, and the alerts, the app's settings and field replay units, those definitions and the app version give the digest that pass recorded, it stops there. Otherwise, and when an alert has a subsearch or the last full pass is a day old, it compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of the alerts, read once in the pass, except a word whose `tx` kept answer is complete, which takes that answer and the records stored in the last day, read once in the pass. Rewrites an alert only when its compiled form changed | The check: compiled alerts. A full pass: compiled alerts, their words, and stored templates | 68 full passes: 3.82 s, longest 5.07 s |
 | Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the compact indexes, all time; and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, a test of every rule on made-up events, and the writes of the replay macros | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay over the last 7 days only for an original sourcetype, or a sourcetype with a source, host or index, it does not cover yet | Compact events of the last ten minutes | 201 runs: 0.69 s, longest 1.84 s |
-| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`, which reads from `_audit` the `tx` searches of the last 20 minutes and, for their words and those searched in the last 7 days (at most 1,000), completes the `tx` prefilter's kept answers with the template records stored since, or reads every template record for a word without one and once a day | Distinct searched words, and stored templates for the daily read | Not measured |
+| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`, which reads from `_audit` the `tx` searches of the last 20 minutes and, for their words and those searched in the last 7 days (at most 1,000, listed in `tenx_dict_warm`, which only admin and sc_admin read), completes the `tx` prefilter's kept answers with the template records stored since, or reads every template record for a word without one and once a day | Distinct searched words, and stored templates for the daily read | Not measured |
 
 Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity).
 
@@ -1377,7 +1377,9 @@ be wider than the result, never narrower. A `tx` word search reads the template 
 [Sizing a Search](#sizing-a-search)). The answer for each word is kept in the `tenx_dict_cache`
 collection, which admin and sc_admin write: their searches keep the answers of their words, and the
 "Keep Template Answers" search, every 15 minutes, keeps those of the words any role searched in the
-last 7 days. A search for a word with a kept answer reads only the templates stored in the hours
+last 7 days. Each answer is kept under the SHA-256 hash of its word. The list of words searched in
+the last 7 days, which that search reads from `_audit`, is kept in the `tenx_dict_warm` collection,
+which only admin and sc_admin read. A search for a word with a kept answer reads only the templates stored in the hours
 since. Every template is read again once a day, after the app is installed or upgraded, and after
 the template load is run from the start of the index.
 
@@ -2099,8 +2101,9 @@ Every event the Receiver puts in an index, and what Splunk's `license_usage.log`
 | Event sent as text | The Receiver, for an event of 65,535 characters or more, or under `templateCreateAfter` | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
 
 The app itself writes no event into any index. The template store, the template records Consume KV did not
-store, its load checkpoint and the `tx` word cache are the KV store collections `tenx_dml`,
-`tenx_dml_refused`, `tenx_kv_state` and `tenx_dict_cache`; the
+store, its load checkpoint, the `tx` word cache and the list of searched words it keeps current are
+the KV store collections `tenx_dml`, `tenx_dml_refused`, `tenx_kv_state`, `tenx_dict_cache` and
+`tenx_dict_warm`; the
 replay macros and the compiled alerts are configuration. The reduction in
 [Measured Licence Reduction by Source](#measured-licence-reduction-by-source) comes from the compact
 events and the template records, both counted in full.

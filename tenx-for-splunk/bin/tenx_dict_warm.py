@@ -9,8 +9,10 @@ search runs this command on a schedule, with the write access of the app's sched
 1. it reads, from _audit, the searches over its own time range that ran `tx` once, and takes the
    pieces of their words as the prefilter does (tenx_prefilter_parser: text_after_macro, Parser,
    lookup_pieces, digit_candidates);
-2. it adds them to the record `warm` of tenx_dict_cache, which lists each piece with the time it was
-   last searched, and keeps the pieces searched in the last WARM_SECONDS;
+2. it adds them to the record `warm` of tenx_dict_warm, which lists each piece with the time it was
+   last searched, and keeps the pieces searched in the last WARM_SECONDS. Only admin and sc_admin read
+   that collection (metadata/default.meta); tenx_dict_cache, which every role reads, keys each answer by
+   the SHA-256 of its piece (tenx_prefilter_parser.cache_key);
 3. for those pieces it runs the prefilter's own dictionary read (TenxPrefilterCommand._dictionary):
    a piece with a kept answer reads only the records stored since, and its answer moves forward; a
    piece without one, or whose answer is a day old, reads every record, and the answer is kept.
@@ -39,6 +41,7 @@ import tenx_prefilter
 import tenx_prefilter_parser as parser
 
 WARM_KEY = "warm"
+WARM_PATH = "/servicesNS/nobody/tenx-for-splunk/storage/collections/data/tenx_dict_warm"
 WARM_SECONDS = 7 * 86400
 MAX_PIECES = 1000
 # Pieces per dictionary read: one search answers a batch.
@@ -115,6 +118,16 @@ class TenxDictWarmCommand(tenx_prefilter.TenxPrefilterCommand):
 			 "earliest_time": str(info.earliest_time or "-20m"), "latest_time": str(info.latest_time or "now")})
 		return [(r.get("search") or "", r.get("t")) for r in result.get("results", [])]
 
+	def _remove_piece_named(self):
+		"""Deletes the tenx_dict_cache records keyed by the text of a piece, on a run with no warm record."""
+		try:
+			keys = [r.get("_key") for r in self._kv(parser.CACHE_PATH + "?output_mode=json&fields=_key") or []
+					if isinstance(r, dict)]
+			for key in filter(parser.piece_named_key, keys):
+				self._rest(parser.CACHE_PATH + "/" + urllib.parse.quote(key, safe=""), answer=False, method="DELETE")
+		except Exception as e:
+			self.logger.warning("tenxdictwarm: the records keyed by a piece were not all deleted: %s", e)
+
 	def generate(self):
 		now = time.time()
 		try:
@@ -130,9 +143,11 @@ class TenxDictWarmCommand(tenx_prefilter.TenxPrefilterCommand):
 			yield row
 			return
 		try:
-			found = self._kv(parser.CACHE_PATH + "/" + WARM_KEY + "?output_mode=json")
+			found = self._kv(WARM_PATH + "/" + WARM_KEY + "?output_mode=json")
 		except Exception:
 			found = None
+		if found is None:
+			self._remove_piece_named()
 		seen, formats_at = read_warm(found)
 		# With field_narrowing = true the prefilter looks up the narrowed values too (_text_field).
 		text_field = self._text_field()
@@ -151,7 +166,7 @@ class TenxDictWarmCommand(tenx_prefilter.TenxPrefilterCommand):
 			if formats:
 				formats_at = max(formats_at, at)
 		record = warm_record(seen, formats_at, now)
-		self._kv(parser.CACHE_PATH + "/batch_save?output_mode=json", [record])
+		self._kv(WARM_PATH + "/batch_save?output_mode=json", [record])
 		pieces = set(item.partition(":")[2] for item in record["seen"])
 		row["pieces"] = len(pieces)
 		if not pieces:

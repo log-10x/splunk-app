@@ -1600,8 +1600,13 @@ CACHE_FORM = "s"
 
 
 def cache_key(piece):
-	"""The tenx_dict_cache key of a piece (a-z, 0-9 and '*', so '*' -> '-' is one to one)."""
-	return "p" + CACHE_FORM + "_" + piece.replace("*", "-")
+	"""The tenx_dict_cache key of a piece: the SHA-256 of the piece, so a reader of the collection does not read the words."""
+	return "h" + CACHE_FORM + "_" + hashlib.sha256(piece.encode("utf-8")).hexdigest()
+
+
+def piece_named_key(key):
+	"""True for a tenx_dict_cache key that holds the text of a piece (p<form>_<piece>), which cache_key never gives."""
+	return isinstance(key, str) and key.startswith("p")
 
 
 def cache_keys(pieces, formats=False):

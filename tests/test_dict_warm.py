@@ -10,6 +10,7 @@ answer never makes kept ones read every record; and what it writes is what the p
 import configparser
 import json
 import os
+import re
 import types
 import urllib.parse
 
@@ -104,9 +105,15 @@ class Splunk(object):
 		self.audit, self.cache = audit, dict(cache or {})
 		self.state = {'version_since': NOW - 3600} if state is None else state
 		self.dictionary_rows = dictionary_rows or [{'n0': '2', 'hs0': ['TERM(~a)', 'TERM(~b)'], 'n1': '1', 'hs1': 'TERM(~c)'}]
-		self.searches, self.saved = [], []
+		self.searches, self.saved, self.warm, self.deleted, self.listed = [], [], None, [], 0
 
 	def rest(self, path, data=None, answer=True, method=None):
+		if method == 'DELETE':
+			assert path.startswith(p.CACHE_PATH + '/') and answer is False
+			key = urllib.parse.unquote(path.rsplit('/', 1)[1])
+			self.deleted.append(key)
+			del self.cache[key]
+			return None
 		if path == p.STORE_STATE_PATH:
 			if self.state is False:
 				raise tenx_prefilter.HTTPError(404, b'')
@@ -119,13 +126,20 @@ class Splunk(object):
 	def kv(self, path, records=None):
 		if records is not None:
 			self.saved.append(records)
+			if path.startswith(w.WARM_PATH + '/'):
+				[self.warm] = records
+				return []
+			assert path.startswith(p.CACHE_PATH + '/')
 			for r in records:
 				self.cache[r['_key']] = r
 			return []
-		if '/tenx_dict_cache/' + w.WARM_KEY in path:
-			if w.WARM_KEY not in self.cache:
+		if path.startswith(w.WARM_PATH + '/' + w.WARM_KEY + '?'):
+			if self.warm is None:
 				raise tenx_prefilter.HTTPError(404, b'')
-			return self.cache[w.WARM_KEY]
+			return self.warm
+		if path == p.CACHE_PATH + '?output_mode=json&fields=_key':
+			self.listed += 1
+			return [{'_key': k} for k in self.cache]
 		if '/tenx_dict_cache?' in path:
 			keys = json.loads(urllib.parse.unquote(path.split('query=', 1)[1]))['_key']['$in']
 			return [self.cache[k] for k in keys if k in self.cache]
@@ -165,7 +179,7 @@ class TestTheCommand:
 		kept = p.cache_records({'error': (2, ['TERM(~a)']), 'jsmith': (1, ['TERM(~c)'])}, set(), {'error', 'jsmith'},
 							   False, NOW - 3 * 3600)
 		splunk = Splunk([], cache=dict((r['_key'], r) for r in kept), state={'version_since': NOW - 4 * 3600})
-		splunk.cache[w.WARM_KEY] = w.warm_record({'jsmith': NOW - 86400, 'error': NOW - 86400}, 0, NOW)
+		splunk.warm = w.warm_record({'jsmith': NOW - 86400, 'error': NOW - 86400}, 0, NOW)
 		[row] = run(splunk, monkeypatch)
 		assert row['read_in_part'] == 2 and row['read_whole'] == 0
 		# the template store answered the hours since: no search over every record
@@ -173,6 +187,23 @@ class TestTheCommand:
 		moved = dict((r['_key'], r) for r in splunk.saved[-1])
 		assert moved[p.cache_key('jsmith')]['through_hour'] == p.hour_of(NOW - p.CACHE_LAG_SECONDS)
 		assert moved[p.cache_key('jsmith')]['full_at'] == NOW - 3 * 3600
+
+	def test_the_searched_words_go_only_to_the_admin_collection(self, monkeypatch):
+		splunk = Splunk(self.AUDIT)
+		run(splunk, monkeypatch)
+		assert splunk.warm == w.warm_record({'jsmith': NOW - 60, 'error': NOW - 60}, 0, NOW)
+		assert w.WARM_KEY not in splunk.cache
+		for key, record in splunk.cache.items():
+			assert 'jsmith' not in json.dumps(record) and 'error' not in key
+
+	def test_a_first_run_deletes_the_answers_keyed_by_a_word(self, monkeypatch):
+		kept = dict((r['_key'], r) for r in p.cache_records({'error': (2, ['TERM(~a)'])}, set(), {'error'}, False, NOW - 600))
+		old = {'ps_jsmith': {'_key': 'ps_jsmith', 'n': 0}, 'p_error': {'_key': 'p_error', 'n': 1}}
+		splunk = Splunk([], cache=dict(kept, **old))
+		run(splunk, monkeypatch)
+		assert sorted(splunk.deleted) == sorted(old) and set(kept) <= set(splunk.cache)
+		run(splunk, monkeypatch)
+		assert splunk.listed == 1
 
 	def test_digits_bring_the_timestamp_formats(self, monkeypatch):
 		splunk = Splunk([{'search': 'search index=w `tx` 4625', 't': str(NOW - 60)}],
@@ -214,6 +245,13 @@ class TestTheSchedule:
 		assert saved.get('Keep Template Answers', 'dispatch.earliest_time') == '-20m'
 		assert self.conf('commands.conf').get('tenxdictwarm', 'filename') == 'tenx_dict_warm.py'
 		assert self.conf('searchbnf.conf').get('tenxdictwarm-command', 'usage') == 'private'
+
+	def test_only_admin_roles_read_the_searched_words(self):
+		meta = open(os.path.join(APP, 'metadata', 'default.meta')).read()
+		block = meta.split('[collections/tenx_dict_warm]\n', 1)[1].split('\n[', 1)[0]
+		assert re.search(r'^access = read : \[ admin, sc_admin \], write : \[ admin, sc_admin \]$', block, re.M)
+		assert self.conf('collections.conf').get('tenx_dict_warm', 'replicate') == 'false'
+		assert w.WARM_PATH.endswith('/storage/collections/data/tenx_dict_warm')
 
 	def test_the_audit_search_holds_no_macro(self):
 		assert '`' not in w.AUDIT_SEARCH
