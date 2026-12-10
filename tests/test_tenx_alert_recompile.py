@@ -255,7 +255,7 @@ def test_a_confirmation_of_another_search_does_not_carry():
 
 
 def test_a_new_review_reason_asks_again():
-	# confirmed for a field condition only; the compile now needs review for NOT
+	# confirmed for a field condition only; the compile needs review for NOT
 	conn = reviewed_alert(lambda result: tenx_alert_persist.confirmation(type(result)(
 		result.strategy, result.compiled_search, result.original_search, needs_review=True,
 		review_codes=('field_condition',))))

@@ -14,7 +14,7 @@ decision logic here means it is unit-testable offline, exactly like the compiler
 Actions
 -------
 - APPLY:  the compiled search is storable and either clean or the caller confirmed a
-          needs_review candidate, now or earlier for the same search and review reasons
+          needs_review candidate, in this request or earlier for the same search and review reasons
           (CONFIRMED_REVIEW_KEY). The handler should write it to saved/searches.
 - REVIEW: storable but needs_review and the caller did not confirm. The handler returns the
           candidate WITHOUT writing it, so a human can confirm first.
@@ -159,7 +159,7 @@ def decide(result, confirm=False, confirmed=None):
 	compile (already applied) or on RETRYABLE/REJECTED (never applied).
 
 	confirmed: the review codes confirmed earlier for this search (confirmed_codes), or None. A
-	needs_review result whose codes are all among them is applied as if confirmed now.
+	needs_review result whose codes are all among them is applied as if confirmed in this request.
 
 	Returns a PersistDecision. Only action == APPLY should trigger a saved/searches write;
 	for every other action the handler writes nothing.

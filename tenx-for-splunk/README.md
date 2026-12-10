@@ -636,7 +636,7 @@ covers them under `NOT`.
 apps put the `tx` macro in their SPL, as Dashboard Studio panels do. What the hook does:
 
 - **Where.** Splunk loads `appserver/static/dashboard.js` on every classic (Simple XML) dashboard
-  of this app. It runs the hook on each of them except Overview and Health, which read the compact
+  of this app. The file runs the hook on each of them except Overview and Health, which read the compact
   form. A copy of the file in another app routes every classic panel search of that app, panels
   over raw events included.
 - **Which requests.** The hook registers one jQuery prefilter, beside any other the page registers,
@@ -707,9 +707,9 @@ searches written with them keep working. The search they run must name the compa
   `no-template`. The Consume KV run that stores it starts Recompile Compiled Alerts, and compiled
   alerts find its events from their first run after that recompile and the knowledge bundle. When
   that start fails, the next scheduled recompile, within 15 minutes, takes the template.
-- A compiled alert whose time range is no longer than its schedule interval can run before a new
-  template is stored and miss the events of that template in its range. With the Receiver's
-  `templateCreateAfter` option those events arrive as text, which the alert finds by its words.
+- A compiled alert whose time range is at most its schedule interval can run before a new
+  template is stored, and miss that template's events in its range; the Receiver's
+  `templateCreateAfter` option in the next item sends those events as text.
 - With the Receiver's `templateCreateAfter` option, an event whose template the Receiver has not
   made yet arrives as its own text, and the `tx` macro, the `| tx` command, the dashboard hook and
   compiled alerts find it by its words (see [Events Sent as Text](#events-sent-as-text)).

@@ -14,8 +14,8 @@ through Python. Compiling avoids that cost.
 Open **Alerts** in the app's navigation, enter the search and the alert settings,
 and select **Compile**. The view shows the compiled search, its strategy, and any reason
 to review it. A clean result is saved at once. A result flagged for review is saved only
-after **Confirm and schedule**, which also stores on the alert, as `tenx_confirmed_review`, the
-search it confirmed and the reasons it was flagged for.
+after **Confirm and schedule**, which also stores on the alert, as `tenx_confirmed_review`, a
+digest of the search it confirmed and the reasons it was flagged for.
 
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
