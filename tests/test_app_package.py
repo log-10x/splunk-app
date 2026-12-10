@@ -144,6 +144,12 @@ class TestSplunkbaseListingRules:
 		assert app.get('launcher', 'version') == app.get('id', 'version')
 		assert re.fullmatch(r'\d+\.\d+\.\d+', app.get('launcher', 'version'))
 
+	def test_listing_names_the_package_version(self):
+		listing = open(os.path.join(os.path.dirname(APP), 'splunkbase', 'LISTING.md'), encoding='utf-8').read()
+		version = conf('app.conf').get('id', 'version')
+		assert re.search(r'^\| Version \| %s, read from the package \|$' % re.escape(version), listing, re.M)
+		assert re.findall(r'tenx-for-splunk-([\d.]+)\.tar\.gz', listing) == [version]
+
 	def test_package_id_matches_the_folder(self):
 		assert conf('app.conf').get('package', 'id') == os.path.basename(APP)
 
