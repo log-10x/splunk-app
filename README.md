@@ -12,7 +12,17 @@ The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=re
 
 **Activity-based pricing: 10x cuts ingest, keeps every event.** 10x compacts events before Splunk ingests them in the same way, and this app auto-expands them at search time.
 
-**Workload pricing: searches that skip expansion, and a budget per service.** [Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read compact events as indexed, with no expansion: `tstats` and counts by index, host, source or `tenx_sourcetype`, and the CIM data models for Windows Security and FortiGate events under their original sourcetype. The same section shows how `tx` narrows the events it expands. The Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/) gives each log pattern a budget per window, its cap, and each service an optional total per window; outside Kubernetes the cap applies to each pattern across the node. The operator sets the caps, the totals and the action for the lines over them, per service, in the regulator's cap, total and action files, and lines over a budget pass to Splunk where no action is set. For Splunk, [the action for the lines over a limit](https://doc.log10x.com/faq/stacks/splunk/optimization/#what-happens-to-the-lines-over-a-limit) can be compact, which keeps them in Splunk for this app to expand, or offload, which writes them to an S3 bucket the customer owns, from which the [Retriever](https://doc.log10x.com/apps/retriever/) fetches matching events back to Splunk on demand, each counted against the license like a new line; drop is a lossy action chosen per service.
+**Workload pricing: searches that skip expansion, and a budget per service.** [Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read compact events as indexed, with no expansion. Among them are `tstats` and counts by index, host, source or `tenx_sourcetype`. The CIM data models read Windows Security and FortiGate events indexed under their original sourcetype. The same section shows how `tx` narrows the events it expands.
+
+The budget per service is a setting of the Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/). The regulator ships with no budget, so every line passes to Splunk until an operator sets one. A budget has two parts: a cap for each log pattern per window, and an optional total for each service per window. The operator writes them per service in the regulator's cap and total files. A service is a Kubernetes container. Outside Kubernetes, each Receiver is one budget, and the cap applies to each pattern across the node. The regulator's action file sets what happens to a service's lines over its budget. Where it sets no action, those lines pass to Splunk.
+
+For Splunk, [the action for the lines over a budget](https://doc.log10x.com/faq/stacks/splunk/optimization/#what-happens-to-the-lines-over-a-limit) is one of three:
+
+- `compact` keeps every line indexed in Splunk, as compact events this app expands.
+- `offload` sends the lines to an S3 bucket the customer owns. The [Retriever](https://doc.log10x.com/apps/retriever/) loads matching lines back into Splunk on request, and Splunk counts each loaded line as new data.
+- `drop` leaves the lines out, and they are lost. Drop is chosen per service.
+
+Security sources get no budget: see [Security Sources](#security-sources).
 
 ## How It Works
 
@@ -216,9 +226,9 @@ Create an index named `tenx_dml` for templates, then two HTTP Event Collector to
 
 ### Step 3: Configure the Receiver and Forwarder
 
-Start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC`, `timestampMaxPerObject 1` and `groupJoinLines false` (see [Receiver-side configuration](#receiver-side-configuration)), and point your forwarder at both tokens: templates to `tenx_dml`, and each compact event as the message with the record's metadata as indexed fields. The [setup guide](https://doc.log10x.com/apps/receiver/compact/splunk/) has the Fluent Bit and Fluentd configuration.
+Sources whose raw events depend on a heavy forwarder's index-time masks, filters or index routing take the arrangement beside the heavy forwarder, where those rules apply before compaction and no HEC token is needed: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs) and [Receiver Beside a Heavy Forwarder](tenx-for-splunk/README.md#receiver-beside-a-heavy-forwarder). Security sources also take the steps of [Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype), so that their data models read them.
 
-Sources whose raw events depend on a heavy forwarder's index-time masks or filters take the arrangement beside the heavy forwarder, where those rules apply before compaction: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs).
+On the route through the HTTP Event Collector, start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC`, `timestampMaxPerObject 1` and `groupJoinLines false` (see [Receiver-side configuration](#receiver-side-configuration)), and point the forwarder at both tokens: templates to `tenx_dml`, and each compact event as the message with the record's metadata as indexed fields. The [setup guide](https://doc.log10x.com/apps/receiver/compact/splunk/) has the Fluent Bit and Fluentd configuration.
 
 ### Step 4: Point the App at Your Compact Index
 
@@ -257,12 +267,26 @@ index=your_logs_index `tx` | head 10
 
 ## Security Sources
 
-In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all of them: the compact events and the events the Receiver sends as their own text. Where the operator sets a rate-regulator budget and an action for a service, its lines over the budget take that action (see [Splunk Pricing Types](#splunk-pricing-types)).
+In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all of them: the compact events and the events the Receiver sends as their own text.
 
-The `tx` macro gives expanded events the fields, event types and tags of their original sourcetype. Windows Security and FortiGate events indexed under their original sourcetype are read by the CIM data models, accelerated or not and through `tstats`.
+**Bursts.** A burst of security events, such as a brute-force run or a scan, reaches Splunk whole unless an operator has set a budget that covers its source. The Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/) ships with no cap, no total and the action `pass`. Budgets are set per service in the regulator's cap, total and action files. A service without a cap row of its own takes the cap file's `*` row, and without a `*` row the fleet-wide `absoluteCap`, which is unset by default. A cap of 0 exempts a service from every cap, the `*` row and `absoluteCap` included. A service without an action row takes the action file's `*` row, and without one the action `pass`, under which its lines over a budget reach Splunk too.
 
-- Sources, routes and data models: [Sources and Routes](tenx-for-splunk/README.md#sources-and-routes)
-- Index-time masks and filters: [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs)
+A security source gets no budget. Where the cap file has a `*` row or `absoluteCap` is set, give the source's service a cap row of 0. Outside Kubernetes each Receiver is one budget, so the Receiver that carries a security source runs with no cap.
+
+Where a budget does cover a source, its action decides where the lines over the budget go:
+
+- `compact`: Splunk indexes them as compact events, like the rest of the source.
+- `offload`: with the Receiver's `outputSoftDrop` option on, Fluent Bit routes them by their `routeState` to an S3 bucket the customer owns, and Splunk does not index them. The [Retriever](https://doc.log10x.com/apps/retriever/) loads the matching lines back into Splunk on request, and Splunk counts each loaded line as new data.
+- `drop`: the lines are lost.
+
+Correlation searches, risk rules and data models read only what Splunk has indexed. Offloaded lines reach them only after the Retriever loads them back, and dropped lines never do. A source that feeds Enterprise Security therefore takes no budget, or the action `compact`.
+
+**Index-time masks, filters and index routing.** Sources whose raw events depend on a heavy forwarder's `SEDCMD` masks, `nullQueue` filters or index routing take the Receiver beside the heavy forwarder. There the heavy forwarder applies those rules to the raw events before compaction: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs).
+
+**Data models.** For security sources, index compact events under their original sourcetype, with the fields the Receiver attaches: one field profile on the Receiver, and one `props.conf` line where the events are parsed, on Splunk Enterprise or Splunk Cloud Platform. [Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype) gives the steps. Windows Security and FortiGate events indexed this way are read by the CIM data models, accelerated or not and through `tstats`. Windows Security events indexed this way are also read by searches on their tags and attached fields written without `tx`. The `tx` macro returns the original text, with the fields, event types and tags of the original sourcetype.
+
+- Sources, routes and measured results: [Sources and Routes](tenx-for-splunk/README.md#sources-and-routes)
+- Index-time masks, filters and routing: [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs)
 - Event time per source: [Event Time by Source](tenx-for-splunk/README.md#event-time-by-source)
 - Setup: [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype), [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier)
 
@@ -273,7 +297,7 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 | Page | What it shows |
 |------|---------------|
 | **Overview** | Compact events for the chosen time range, the event text volume they save and the reduction, per index and source type; a row opens a `tx` search of that source. Sizes are estimated from a sample of the events; event counts are exact. |
-| **Health** | Six checks, from compact events arriving to every event expanding, including that a search returns the same event as was indexed, and the template store's last load. When there are any, the page lists templates the app refuses to expand and source types whose index-time masking does not apply to compact events. |
+| **Health** | Six checks, from compact events arriving to every event expanding, including that a search returns the same event as was indexed, and the template store's last load. When there are any, the page lists templates the app refuses to expand and source types with index-time masks in the search head's props. |
 | **Search** | Splunk's search page; write `tx` in front of the search terms. |
 | **Alerts** | Compile a search into a scheduled alert that runs as native SPL. |
 

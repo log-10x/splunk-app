@@ -461,6 +461,7 @@ def test_the_record_holds_the_masking_rules_of_each_sourcetype():
 
 def test_the_health_page_lists_them():
 	text = open(os.path.join(APP, 'default', 'data', 'ui', 'views', 'tenx_health.xml'), encoding='utf-8').read()
-	assert 'index-time masking does not apply to compact events' in text and 'masked_at_index_time' in text
+	assert "index-time masks in this search head's props" in text and 'masked_at_index_time' in text
+	assert 'Masks set only on indexers or heavy forwarders are not read.' in text
 	spec = open(os.path.join(APP, 'README', 'tenx_replay.conf.spec'), encoding='utf-8').read()
 	assert 'masked_at_index_time = ' in spec

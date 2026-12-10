@@ -168,8 +168,9 @@
       </table>
     </panel>
     <panel depends="$show_masked$">
-      <title>Source types whose index-time masking does not apply to compact events</title>
+      <title>Source types with index-time masks in this search head's props</title>
       <table>
+        <description>Read from the props.conf and transforms.conf of this search head, from stanzas shared with every app: SEDCMD- keys, and transforms that write _raw. Masks set only on indexers or heavy forwarders are not read. Splunk does not run these masks on compact events parsed as the compact sourcetype; send these source types through the Receiver beside a heavy forwarder, where the masks apply before compaction.</description>
         <search>
           <query>| rest splunk_server=local /servicesNS/nobody/tenx-for-splunk/configs/conf-tenx_replay count=0 | where isnotnull(masked_at_index_time) AND masked_at_index_time!="" | rename title as Sourcetype, masked_at_index_time as "Index-time rules" | table Sourcetype "Index-time rules"</query>
           <done>

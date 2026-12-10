@@ -4,7 +4,7 @@ Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 throu
 
 Compact events and their template records come from the Receiver, the Log10x engine running beside a log forwarder such as Fluent Bit or Fluentd; [deploying the Receiver](https://doc.log10x.com/apps/receiver/deploy/) is described in the Log10x documentation.
 
-In compact mode every event of a source reaches Splunk and is indexed. [Sources and Routes](#sources-and-routes) lists the security sources whose add-on fields and data models were checked against the same events indexed raw, and [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks or filters.
+In compact mode every event of a source reaches Splunk and is indexed. The Receiver's rate regulator ships with no budget, so a burst reaches Splunk whole unless an operator sets one; security sources get none (see [Security Sources](https://github.com/log-10x/splunk-app/blob/main/README.md#security-sources) in the repository README). Security sources with a field profile are indexed under their original sourcetype, as [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) describes, and [Sources and Routes](#sources-and-routes) lists those whose add-on fields and data models were checked against the same events indexed raw. [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks, filters or index routing.
 
 ## Table of Contents
 
@@ -219,6 +219,12 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 
 ## Where the Receiver Runs
 
+**Sources with index-time masks, filters or index routing go through the heavy forwarder.** Beside
+a heavy forwarder, the heavy forwarder's index-time rules (index overrides, which route events to an index,
+masks such as `SEDCMD` and `_raw` rewrites, and `nullQueue` filters) apply to the raw events before
+compaction, and no HEC token is needed. The compact events carry the masked text, and events a
+filter drops never reach the Receiver.
+
 The Receiver runs in three arrangements, each with its own setup section:
 
 | Arrangement | What happens | Setup |
@@ -227,16 +233,16 @@ The Receiver runs in three arrangements, each with its own setup section:
 | Beside Fluent Bit or Fluentd, sending to the HTTP Event Collector | Fluent Bit reads the logs and hands each record to the Receiver, then sends the template records and compact events to the HTTP Event Collector (HEC) | [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver) |
 | Universal Forwarder relay lines | Fluent Bit writes the Receiver's compact events to files, with the attached fields and each event's time, and a Universal Forwarder reads them | [Universal Forwarder Relay Lines](#universal-forwarder-relay-lines) |
 
-Beside a heavy forwarder, the heavy forwarder's index-time rules (index overrides, masks such as
-`SEDCMD` and `_raw` rewrites, and `nullQueue` filters) apply before compaction, and no HEC token is
-needed. Sources whose raw events depend on index-time masks or filters go through this arrangement.
-
 With the Receiver on each host, ahead of the heavy forwarder, those rules, and the index-time rules
-of the original sourcetype on the indexers, apply to raw events only: a value such a mask hides on raw
-events is readable after expansion, and events such a filter drops are indexed and counted against
-the license. The Health page lists each original sourcetype whose index-time masks, as the search
-head's props define them, do not apply to its compact events; `tenxreplay` records them in
-`masked_at_index_time`.
+of the original sourcetype on the indexers, apply to raw events only. Compact events are indexed as
+the host wrote them, every value and every event included, and counted against the license. This
+arrangement fits sources without index-time masks, filters or routing.
+
+The Health page lists each original sourcetype in the compact indexes whose props on the search head
+carry an index-time mask: a `SEDCMD-` key, or a `TRANSFORMS-` class whose transform writes `_raw`, in
+a stanza shared with every app. `tenxreplay` records them in `masked_at_index_time`. The check reads
+the search head's own `props.conf` and `transforms.conf`; masks set only on indexers or heavy
+forwarders, `nullQueue` filters and index routing are not in it.
 
 ---
 
@@ -455,18 +461,50 @@ macro; see the next section.
 
 ### Compact Events Under the Original Sourcetype
 
-Needs the Receiver at release 1.1.183 or later.
+Security sources with a field profile take this mode. An add-on keys its event types, tags and field rules on its
+sourcetype, so its data models do not read compact events indexed as `tenx_encoded`. In this mode the
+Receiver attaches the fields the add-on's models read, and the instances that parse the compact events
+index each one under its original sourcetype. Without `tx`, the data models and their accelerations,
+`tstats`, and searches on the events' tags, event types and attached fields then read the compact
+events as indexed. Searches that read the event text, such as a notable event's drilldown, a
+contributing-events search or a correlation search on words of the raw event, take `tx` in front of
+their terms; without it they return the compact text. `tx` also gives the add-on's fields that the
+Receiver does not attach. [Sources and Routes](#sources-and-routes) names the sources checked against
+the same events indexed raw, with the results.
 
-An add-on keys its event types, tags and field rules on its sourcetype, so its data models do not read
-compact events indexed as `tenx_encoded`. Where the Receiver attaches the fields those models read
-(its `compactFields` option), the instances that parse the compact events can index each one under its
-original sourcetype instead. Add this line to a `local/props.conf` of the app on the indexers or the
-heavy forwarder that parse them:
+The setup is the same on Splunk Enterprise and Splunk Cloud Platform except for step 3.
+
+**Step 1. Give the Receiver the source's field profile.** This needs the Receiver at release 1.1.183
+or later. Add the profile to the Receiver's arguments, such as `@run/fields/windows-security-xml.yaml`.
+The image `log10x/edge-10x` ships eight profiles in `/etc/tenx/config/pipelines/run/fields/`:
+`fortigate`, `kubernetes-json`, `stream-dns`, `stream-ip`, `stream-tcp`, `sysmon`,
+`windows-security-classic` and `windows-security-xml`. The data models were checked against raw with
+the two Windows Security profiles and the FortiGate profile.
+
+**Step 2. Send the attached fields and `tenx_sourcetype` as indexed fields.** On the route of
+[Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver), use the Fluent Bit filters below. On
+the file routes, behind a heavy forwarder or a Universal Forwarder, start the Receiver with
+`compactFieldsForm text`, `compactFieldsKey meta` and `compactFieldsSeparator ::`, and
+`[tenx-record-unwrap]` adds the fields to the event's indexed fields. A Universal Forwarder's compact
+files carry attached fields only as relay lines (see
+[Universal Forwarder Relay Lines](#universal-forwarder-relay-lines)), so leave out sources whose files
+hold the compact text alone.
+
+**Step 3. Add the props line where the compact events are parsed.** On Splunk Enterprise, add it to a
+`local/props.conf` of the app on the indexers or the heavy forwarder that parse them:
 
 ```
 [tenx_encoded]
 TRANSFORMS-tenx_type = tenx-original-sourcetype
 ```
+
+On Splunk Cloud Platform, set the same key through the REST API as a user with the sc_admin role: a
+POST to `/servicesNS/nobody/tenx-for-splunk/configs/conf-props/tenx_encoded` with
+`TRANSFORMS-tenx_type=tenx-original-sourcetype`, then a GET of `/services/configs/conf-props/_reload`
+and `/services/configs/conf-transforms/_reload`. On the Splunk Cloud Platform checks in
+[Sources and Routes](#sources-and-routes), each on a one-node trial stack, these calls went through
+Splunk Web's REST proxy, the stack's address followed by `/en-US/splunkd/__raw` and the path, and the
+key read back as set.
 
 An event that carries `tenx_sourcetype` is then indexed under its first value, once the rules of
 `tenx_encoded` have parsed it. Set `tenx_sourcetype` to the sourcetype the raw events are searched
@@ -474,19 +512,23 @@ under, after any rename the add-on makes while it parses them. To limit the rule
 the line in a `[source::<source>]` or `[host::<host>]` stanza in place of `[tenx_encoded]`.
 
 Turn it on only for sources whose Receiver attaches the fields that the add-on's event types and models
-read; without them, an event can count in a model with those fields empty. A Universal Forwarder's
-compact files carry attached fields only as relay lines (see "Universal Forwarder Relay Lines"), so
-leave out sources whose files hold the compact text alone.
+read; without them, an event can count in a model with those fields empty.
+
+**Step 4. Check.** Over the compact index, `| tstats count where index=<compact index> by sourcetype`
+counts the source's compact events under the original sourcetype, and
+`| tstats count where index=<compact index> EventCode=* by EventCode` counts a Windows Security
+field the profile attaches. Where the CIM macros that name each model's indexes, such as
+`cim_Authentication_indexes`, list indexes, add the compact index to them.
 
 `tx` and the dashboards find these events by `tenx_sourcetype` and expand them as before. A field
 the Receiver attached and the expanded text also holds keeps the extracted values alone, once the
-"Rebuild Field Replay" saved searches have run. On the file routes, behind a heavy forwarder or a
-Universal Forwarder, the Receiver attaches the fields with `compactFieldsForm text`, `compactFieldsKey
-meta` and `compactFieldsSeparator ::`, and `[tenx-record-unwrap]` adds them to the event's indexed fields.
+"Rebuild Field Replay" saved searches have run.
+
+#### Attached Fields Through the HTTP Event Collector
 
 On the route of [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver), give the Receiver the
-source's profile, such as `@run/fields/windows-security-xml.yaml`, and leave the three options above
-unset. Each compact record then comes back with its fields as one JSON object under `fields`.
+source's profile and leave the three `compactFields` options of step 2 unset. Each compact record then
+comes back with its fields as one JSON object under `fields`.
 
 Fluent Bit's Splunk output with `event_key` sends that value as the event and leaves `fields` out. In
 the second process, replace the compact events' `modify` filter and output with these:
@@ -509,6 +551,7 @@ the second process, replace the compact events' `modify` filter and output with 
     Match             tenx.src.app
     Rename            tenx_sourcetype fields.tenx_sourcetype
     Rename            log event
+    Copy              fields.Computer host
     Add               sourcetype tenx_encoded
     Add               index <compact index>
     Add               source <original source>
@@ -529,6 +572,7 @@ the second process, replace the compact events' `modify` filter and output with 
     Allowlist_key     sourcetype
     Allowlist_key     index
     Allowlist_key     source
+    Allowlist_key     host
 
 [OUTPUT]
     Name              splunk
@@ -545,6 +589,16 @@ The filters move `tenx_sourcetype` in with the attached fields and make each rec
 Collector event, which `splunk_send_raw On` sends as it stands. The HEC indexes every key of `fields`,
 and a list as several values. Set `source` to the source of the raw events, which the Windows add-on
 reads.
+
+`Copy fields.Computer host` gives each Windows Security event the host of the computer that wrote it,
+from the `Computer` field the Windows profiles attach. For another source, set `host` to the host its
+raw events carry, with `Add host <host>` in place of that line. The record carries no `time`: the
+app's `tenx-event-time` transform sets `_time` from the time the Receiver wrote in the event (see
+[Event Time by Source](#event-time-by-source)).
+
+The attached fields are indexed fields, and Splunk counts the event text against the licence: on
+Splunk Enterprise 10.4.3, 8,311 compact Windows Security XML events sent this way were metered at
+3,067,024 bytes, the same as the same compact events sent without their attached fields.
 
 The last filter drops every other key of the record. The HEC refuses a request whose record holds a key
 it does not read, such as those a `kubernetes` filter adds. Fluent Bit does not send that request again.
@@ -959,6 +1013,11 @@ index=wineventlog `tx` tag=authentication action=failure
 index=wineventlog `tx` EventCode=4625 | stats count by user
 ```
 
+With the events indexed under their original sourcetype, as
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)
+describes, the same two searches without `tx` returned the raw events' counts on the Splunk Cloud
+Platform 10.8 check in [Sources and Routes](#sources-and-routes).
+
 ### Sources and Routes
 
 How the original sourcetype, the attached fields and the event time reach a compact event, by route:
@@ -970,7 +1029,7 @@ How the original sourcetype, the attached fields and the event time reach a comp
 | Universal Forwarder relay lines ([Universal Forwarder Relay Lines](#universal-forwarder-relay-lines)) | Beside Fluent Bit, which writes the files a Universal Forwarder reads | `[tenx-relay-line]` and `[tenx-record-unwrap]` on the indexer or heavy forwarder that parses them | The line's time, marked `tenx_time=sender` |
 
 Sources checked against the same events indexed raw, on Splunk Enterprise 10.4.3 and Splunk Cloud
-Platform 10.7 (results in the
+Platform 10.7 and 10.8 (results in the
 [listing's checks](https://github.com/log-10x/splunk-app/blob/main/splunkbase/LISTING.md#checks-run-on-this-package)):
 
 | Source | Add-on | Through `tx` | CIM data models on compact events under the original sourcetype |
@@ -980,9 +1039,27 @@ Platform 10.7 (results in the
 | FortiGate | Fortinet FortiGate Add-on for Splunk 1.6.10 | Original text, and the add-on's search-time fields | Network_Traffic |
 | AWS CloudTrail | Splunk Add-on for AWS 8.3.1 | Original text, and the add-on's search-time fields | Searched through `tx` |
 
-The data models read compact events accelerated or not, and through `tstats`. They need the
-Receiver at release 1.1.183 or later with the source's field profile, and the one `props.conf` line
-in [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype).
+The data models read compact events accelerated or not, and through `tstats`, once the four steps of
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) are
+done. Two checks ran on Splunk Cloud Platform trial stacks of one node each, with the props line of
+step 3 set through the REST API as sc_admin:
+
+- **Splunk Cloud Platform 10.7.0.5**, app 1.3.0, CIM 8.8.0, the Windows add-on 12.0.0 and the
+  FortiGate add-on 1.6.10: 299,196 Windows Security events in XML, 1,000,000 as classic text and
+  1,000,000 FortiGate events, each indexed raw and compact. Every table of the Authentication, Change,
+  Endpoint Processes and Network_Traffic data models is equal to raw.
+- **Splunk Cloud Platform 10.8.0.2**, app 1.3.5, CIM 8.9.0 and the Windows add-on 12.0.0: 199,464
+  Windows Security events in XML (8,311 events copied 24 times with shifted times and record ids),
+  made compact by Receiver 1.1.183 with the `windows-security-xml` profile, shaped by the Fluent Bit
+  filters of step 2 and sent through the HTTP Event Collector. Searched without `tx`, the compact
+  events returned the same counts as the raw events:
+  `tag=authentication action=failure`, 2,400 events on both; `EventCode=4625 | stats count by user`,
+  50 rows on both; `tstats summariesonly=false` over the Authentication data model, 3,696 events on
+  both, and over the Change data model, 8,448 events on both. The search times are in
+  [Search Cost on Compact Events](#search-cost-on-compact-events).
+
+Without `tx`, a search reads the fields the Receiver attached and the tags and event types built on
+them. An add-on field the profile does not attach, and the original text, come through `tx`.
 
 ### Field Replay
 
@@ -1306,7 +1383,11 @@ the Windows add-on 12.0.0 and the FortiGate add-on 1.6.10 over 299,196 Windows S
 XML, 1,000,000 as classic text and 1,000,000 FortiGate events, each indexed raw and compact. Every
 table of the Authentication, Change, Endpoint Processes and Network_Traffic data models is equal to
 raw, and through `tx` the text, time, host and source of every Windows XML and FortiGate event equal
-the raw event's. The listing's screenshots come from this run.
+the raw event's. The listing's screenshots come from this run. A second run, on Splunk Cloud Platform
+10.8.0.2, searched compact Windows Security events under their original sourcetype without `tx` (see
+[Sources and Routes](#sources-and-routes)). On both, the `props.conf` line of
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) was set
+through the REST API as sc_admin, as its step 3 describes.
 
 ## Getting Started
 

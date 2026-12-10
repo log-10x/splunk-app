@@ -66,28 +66,32 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > **Security sources**
 >
 > In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all
-> of them. Where the operator sets a budget and an action for a service in the Receiver's rate
-> regulator (https://doc.log10x.com/run/receive/rate/), its lines over the budget take that
-> action. Sources with
-> index-time masks or filters run the Receiver beside a heavy forwarder, where those rules apply
-> before compaction.
+> of them. The Receiver's rate regulator (https://doc.log10x.com/run/receive/rate/) ships with no
+> budget, so a burst, such as a brute-force run or a scan, reaches Splunk whole unless an operator
+> sets one. Security sources get no budget. Where a budget covers a source, the action `compact`
+> keeps every line indexed; `offload` sends the lines over the budget to an S3 bucket the customer
+> owns, where correlation searches, risk rules and data models read them only after the Retriever
+> loads them back into Splunk as new data. Sources with index-time masks, filters or index routing
+> run the Receiver beside a heavy forwarder, where those rules apply before compaction.
 >
 > **Data models**
 >
-> For Windows Security and FortiGate events, the Receiver attaches the fields that the CIM
-> Authentication, Change, Endpoint Processes and Network_Traffic models read. Adding
-> `TRANSFORMS-tenx_type = tenx-original-sourcetype` to a local `props.conf` stanza for
-> `tenx_encoded`, where events are parsed, indexes each compact event under its original
-> sourcetype. Searches on those models, accelerated or not and through `tstats`, then return
-> what the same events return indexed raw:
+> Security sources with a field profile are indexed under their original sourcetype. The Receiver, at release 1.1.183
+> or later, takes the source's field profile and attaches the fields that the CIM models read, and
+> one `props.conf` line where events are parsed, `TRANSFORMS-tenx_type = tenx-original-sourcetype`
+> on `tenx_encoded`, indexes each compact event under its original sourcetype. On Splunk Cloud
+> Platform the line is set through the REST API as sc_admin. Searches on those models, accelerated
+> or not and through `tstats`, then return what the same events return indexed raw:
 >
 > - Windows Security in XML: Authentication, Change
 > - Windows Security as classic text: Authentication, Change, Endpoint Processes
 > - FortiGate: Network_Traffic
 > - AWS CloudTrail: searched through `tx`, with the AWS add-on's search-time fields
 >
-> The data models need the 10x Receiver at release 1.1.183 or later with the source's field
-> profile.
+> Searches on the tags and attached fields of compact Windows Security events run without `tx`: on
+> Splunk Cloud Platform 10.8, `tag=authentication action=failure` and `EventCode=4625 | stats count by
+> user` returned the raw events' counts. Searches that read the
+> event text, such as a notable event's drilldown, take `tx`.
 >
 > **Search coverage**
 >
@@ -262,6 +266,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 | 1.3.0 with engine 1.1.183 on Splunk 9.4.15, 10.0.12, 10.2.9, 10.4.3 and 10.6.0.5, each a fresh install: 8,311 Windows Security events in XML with the Receiver's Windows XML field profile and 5,000 OpenTelemetry demo lines | the same on each version: no error from the app's code in `splunkd.log`; 4,788 of 4,788 templates stored; `tx` returns every event with its original text; 8,311 of 8,311 compact Windows events indexed as `XmlWinEventLog` with 42 of 42 attached fields; Windows `_time` equal to the event's `SystemTime` on every event; the Analytics and Diagnostics panels run with no error; `live_endpoints` 3 of 3 and `live_tx_command_cr` 7 of 7. `live_tx_in_subsearch`, the field replay inside `union` included: 80 of 80 on 9.4.15, 10.4.3 and 10.6.0.5 |
 | 1.3.0 data models with engine 1.1.183 on Splunk 10.4.3, against the same events indexed raw | Windows Security in XML (Authentication, Change), Windows Security as classic text (Authentication, Change, Endpoint) and FortiGate (Network_Traffic): equal counts, and no table differs through `tstats`, accelerated and not, or `datamodel` search |
 | 1.3.0 on Splunk Cloud Platform 10.7 with CIM 8.8.0, the Windows add-on 12.0.0 and the FortiGate add-on 1.6.10: 299,196 Windows Security events in XML, 1,000,000 as classic text and 1,000,000 FortiGate events, each indexed raw and compact | every table of the Authentication, Change, Endpoint Processes and Network_Traffic data models equal to raw; through `tx`, text, time, host and source equal to raw on every Windows XML and FortiGate event |
+| 1.3.5 on Splunk Cloud Platform 10.8.0.2, one node, with CIM 8.9.0 and the Windows add-on 12.0.0: 199,464 Windows Security events in XML (8,311 events copied 24 times with shifted times and record ids) and their compact events from Receiver 1.1.183 with the `windows-security-xml` profile, sent through the HTTP Event Collector and indexed under `XmlWinEventLog` by the `props.conf` line set through the REST API as sc_admin; the same events indexed raw | 199,464 of 199,464 compact events indexed as `XmlWinEventLog`, `EventCode` indexed on each; searched without `tx`, the same counts as raw: `tag=authentication action=failure` 2,400 events, `EventCode=4625 \| stats count by user` 50 rows, `tstats summariesonly=false` over Authentication 3,696 events and over Change 8,448 events |
 | Search report on Splunk 10.4.3 with the Windows add-on 12.0.0, the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0: 117 saved searches, 18 of them ESCU detection base searches, and two dashboards, one Simple XML and one Dashboard Studio, over 8,311 Windows Security, 5,000 CloudTrail and 10,923 FortiGate events (132 objects), each run on the events indexed raw and on the same events compact, without and with a field map (FortiGate without), as written or with the report's edit | Every object the report gives as unchanged or needing `tx` returns the same number of events or rows as on raw (58 and 63 on Windows without and with a map, 16 and 21 on CloudTrail, 13 on FortiGate); all return the same rows except 4, which return the same events at the same times with their text compact: an alert that lists events, as its reason says, and two dashboard base searches whose panels return the same rows (Windows), and a CloudTrail alert that lists events. The objects that need a field map return nothing as written. Of the limits, punct, `tstats` on sourcetype, `NOT CASE()` (more events), event time on CloudTrail without a map and on FortiGate, and through a map `vendor_privilege`, the CloudTrail delete event type and `sessionToken` return other results than raw; a comma after the macro stops the search with its message; the rest return what raw returns on these events. Read over REST and from the files, the report gives the same verdicts and edits on all 238 object runs |
 | 1.2.1 unit tests | 1016 passed, among them the field replay, the field map and its fail-safe, field comparisons written with spaces, the index time of template records, the Consume KV window, and the term that selects a template whose hash contains `*` |
 | 1.2.1 AppInspect 4.4.0: default, cloud, future, private_victoria, private_classic | 0 errors, 0 failures, 0 future failures; warnings 6, 5, 0, 6, 6 in that order |
