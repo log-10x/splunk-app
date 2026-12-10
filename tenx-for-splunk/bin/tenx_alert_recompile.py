@@ -102,7 +102,8 @@ def list_managed_savedsearches(server_connection, owner):
 	return stanzas
 
 
-def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_pass=None, share=True, kept=None):
+def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_pass=None, share=True, kept=None,
+		lock=None):
 	"""
 	Recompiles every managed saved search visible to `owner` from its search as written,
 	applying only results whose compiled form changed and that are clean, or need only the review
@@ -126,10 +127,26 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 	share: each lookup term and the timestamp formats are read once in the pass, or answered from
 	`kept` (tenx_recompile_pass.KeptAnswers), and the answer serves every alert that asks again
 	(tenx_recompile_pass.PassProbes); the summary counts them.
+
+	lock (tenx_recompile_pass.PassLock): the pass runs only when it takes the lock, before it lists the
+	alerts (`pass` = 'busy' otherwise), and stops before a write once the lock is lost (`pass` = 'stopped').
 	"""
 	summary = {'examined': 0, 'repaired': 0, 'recompiled': 0, 'migrated': 0, 'unchanged': 0,
 		'needs_review': 0, 'skipped': 0, 'drifted': 0, 'errors': 0, 'updated': [], 'pass': 'full',
 		'template_reads': 0, 'answers_shared': 0, 'answers_kept': 0}
+	if lock is not None and not lock.take():
+		logger.info("Recompile pass not run: {}.".format(lock.why))
+		summary['pass'], summary['note'] = 'busy', lock.why
+		return summary
+	try:
+		return _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary)
+	finally:
+		if lock is not None:
+			lock.release()
+
+
+def _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary):
+	"""recompile_all once it holds the lock."""
 	stanzas = list_managed_savedsearches(server_connection, owner)
 
 	if last_pass is not None:
@@ -145,7 +162,11 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 	if probes is not None:
 		builder.search_manager = probes
 	try:
-		_recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy)
+		_recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock)
+	except tenx_recompile_pass.LockLost as e:
+		logger.warning("Recompile pass stopped: {}.".format(e))
+		summary['pass'] = 'stopped'
+		return summary
 	finally:
 		if probes is not None:
 			builder.search_manager = manager
@@ -157,8 +178,8 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 	return summary
 
 
-def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy):
-	"""recompile_all's loop over the listed stanzas; counts into summary."""
+def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock=None):
+	"""recompile_all's loop over the listed stanzas; counts into summary. Raises LockLost from lock.hold()."""
 	for stanza in stanzas:
 		source = tenx_alert_persist.recompile_source(stanza)
 
@@ -181,6 +202,8 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 		repaired = tenx_alert_persist.repaired_search(stanza)
 
 		if repaired is not None:
+			if lock is not None:
+				lock.hold()
 			try:
 				write_tenx_metadata(server_connection, stanza_owner, name, source, repaired)
 				write_saved_search(server_connection, stanza_owner, name, {'search': repaired})
@@ -208,6 +231,8 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 				summary['unchanged'] += 1
 				continue
 
+			if lock is not None:
+				lock.hold()
 			# The metadata first: for a legacy alert the search as written lives only in the
 			# body about to be replaced, so a failed search write must not lose it.
 			write_tenx_metadata(server_connection, stanza_owner, name, result.original_search, result.compiled_search)
@@ -216,6 +241,8 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 			summary['migrated' if is_legacy else 'recompiled'] += 1
 			if name not in summary['updated']:
 				summary['updated'].append(name)
+		except tenx_recompile_pass.LockLost:
+			raise
 		except Exception as e:
 			logger.warning("Recompile failed for {} ({}) - {}".format(name, stanza_owner, e))
 			summary['errors'] += 1

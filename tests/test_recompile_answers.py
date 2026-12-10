@@ -313,4 +313,4 @@ def test_the_command_shares_answers_unless_asked_not_to():
 	text = open(os.path.join(os.path.dirname(tenx_recompile_pass.__file__), 'tenxrecompile.py')).read()
 	assert "share_answers = Option(require=False, validate=validators.Boolean(), default=True)" in text
 	assert "KeptAnswers(server_connection, tenx_config, now=started) if self.share_answers else None" in text
-	assert "share=self.share_answers, kept=kept)" in text
+	assert "share=self.share_answers, kept=kept, lock=tenx_recompile_pass.PassLock(server_connection))" in text

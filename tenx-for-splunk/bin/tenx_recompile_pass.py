@@ -29,6 +29,13 @@ once, and its answer serves every alert that asks it again. Each answer is the o
 so every alert compiles to the text it would get from a read of its own; an answer that did not
 finish in its time is not kept.
 
+PassLock: one pass at a time. A pass writes an alert's metadata and then its search, so two passes that
+overlap can leave the search of one with the compiled fingerprint of the other, which every later pass
+reads as an edit by hand. The pass inserts the record LOCK_KEY of tenx_kv_state, which the KV store
+refuses (409) while the record exists, holds it until LOCK_SECONDS after it last moved the expiry
+forward, and deletes it when it ends; a pass that finds it held ends at once. A record past its expiry
+is deleted by the next pass, so a pass stopped from outside keeps others out for at most LOCK_SECONDS.
+
 KeptAnswers: the answer the `tx` prefilter keeps for a word (tenx_prefilter_parser, tenx_dict_cache),
 taken in place of a read where it is complete and gives what the read would: a word of letters and
 digits only, the value separator `$`, a kept answer the prefilter itself would use (cache_hours:
@@ -52,6 +59,7 @@ import re
 import time
 import urllib.error
 import urllib.parse
+import uuid
 
 import tenx_alert_persist
 import tenx_kv_intf
@@ -70,6 +78,10 @@ CONSUME_KEY = 'consume_kv'
 STORED_KEY = 'templates_stored'
 STORED_AT = 'stored_at'
 RECORD_KEY = 'recompile'
+# The record one running pass holds (PassLock), its expiry and how often the pass moves it forward.
+LOCK_KEY = 'recompile_lock'
+LOCK_SECONDS = 600
+RENEW_SECONDS = 60
 # tenx_dml_to_kv.STAMP_SECONDS and tenx_prefilter_parser.CACHE_LAG_SECONDS.
 STAMP_SECONDS = 60
 CACHE_LAG_SECONDS = 900
@@ -181,6 +193,90 @@ class LastPass:
 			logger.warning("The completed pass could not be recorded ({}); the next one runs in full.".format(e))
 			return False
 		return True
+
+
+class LockLost(Exception):
+	"""The pass no longer holds PassLock's record."""
+
+
+class PassLock:
+	"""
+	The record LOCK_KEY of tenx_kv_state while one pass runs (see above). required=False, for a user's own
+	pass from the Compile Alert view: a user who cannot write the record runs unless another pass holds it.
+	"""
+
+	def __init__(self, server_connection, required=True, clock=time.time):
+		self.server_connection = server_connection
+		self.required = required
+		self.clock = clock
+		self.token = uuid.uuid4().hex
+		self.held = False
+		self.renewed = 0.0
+		self.why = ''
+		self.state = tenx_kv_intf.TenxKVInterface(collection_name=STATE_COLLECTION,
+			server_connection=server_connection, owner='nobody', app_name=APP_NAME)
+
+	def _where(self, **query):
+		return {'query': json.dumps(dict({'_key': LOCK_KEY}, **query))}
+
+	def _record(self, now):
+		return json.dumps({'_key': LOCK_KEY, 'token': self.token, 'until': int(now + LOCK_SECONDS)})
+
+	def take(self):
+		"""True when the pass may run: it holds the record, or, when not required, could not write it and no pass holds it."""
+		now = self.clock()
+		url = self.state.build_collection_url()
+		try:
+			self.server_connection.delete(url, self._where(until={'$lt': int(now)}))
+			self.server_connection.post(url, self._record(now))
+		except urllib.error.HTTPError as e:
+			if e.code == 409:
+				self.why = 'another recompile pass is running'
+				return False
+			self.why = 'the pass lock could not be taken ({})'.format(e)
+		except Exception as e:
+			self.why = 'the pass lock could not be taken ({})'.format(e)
+		else:
+			self.held, self.renewed = True, now
+			return True
+		if self.required:
+			return False
+		try:
+			record = self.state.get_record(LOCK_KEY) or {}
+			if float(record.get('until') or 0) >= now:
+				self.why = 'another recompile pass is running'
+				return False
+		except Exception:
+			pass
+		return True
+
+	def hold(self):
+		"""Before a write: moves the expiry forward every RENEW_SECONDS; raises LockLost when the record is not this pass's."""
+		if not self.held:
+			return
+		now = self.clock()
+		if now - self.renewed < RENEW_SECONDS:
+			return
+		try:
+			mine = now - self.renewed < LOCK_SECONDS and (self.state.get_record(LOCK_KEY) or {}).get('token') == self.token
+			if mine:
+				self.server_connection.post(self.state.build_record_url(LOCK_KEY), self._record(now))
+		except Exception as e:
+			raise LockLost('the pass lock could not be moved forward ({})'.format(e))
+		if not mine:
+			self.held = False
+			raise LockLost('the pass lock expired or another pass took it')
+		self.renewed = now
+
+	def release(self):
+		"""Deletes the record when it is this pass's."""
+		if not self.held:
+			return
+		self.held = False
+		try:
+			self.server_connection.delete(self.state.build_collection_url(), self._where(token=self.token))
+		except Exception as e:
+			logger.warning("The pass lock was not released ({}); it expires by itself.".format(e))
 
 
 class PassProbes:
