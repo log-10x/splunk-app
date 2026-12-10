@@ -147,15 +147,16 @@ class TestSplunkbaseListingRules:
 	def test_package_id_matches_the_folder(self):
 		assert conf('app.conf').get('package', 'id') == os.path.basename(APP)
 
-	def test_the_manifest_names_the_app_and_the_three_workloads(self):
-		# slim partition (Splunk's packaging toolkit) reads targetWorkloads to give search heads, indexers and
-		# forwarders their own package; the indexer and forwarder packages keep the parsing settings only.
+	def test_the_manifest_names_the_app_and_its_two_workloads(self):
+		# slim partition (Splunk's packaging toolkit) reads targetWorkloads to give search heads and indexers
+		# their own package; the indexer package keeps the parsing settings only and serves heavy forwarders
+		# too. Universal Forwarders take nothing of the app.
 		import json
 		m = json.load(open(os.path.join(APP, 'app.manifest'), encoding='utf-8'))
 		assert m['schemaVersion'] == '2.0.0'
 		assert m['info']['id']['name'] == os.path.basename(APP)
 		assert m['info']['id']['version'] == conf('app.conf').get('id', 'version')
-		assert m['targetWorkloads'] == ['_search_heads', '_indexers', '_forwarders']
+		assert m['targetWorkloads'] == ['_search_heads', '_indexers']
 		assert '_distributed' in m['supportedDeployments'] and '_search_head_clustering' in m['supportedDeployments']
 
 	def test_scripts_find_their_libraries_next_to_themselves(self):

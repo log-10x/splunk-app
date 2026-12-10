@@ -1046,8 +1046,7 @@ and compact; the results are in the
 In a distributed deployment, run `$SPLUNK_HOME/bin/slim partition tenx-for-splunk-<version>.tar.gz`
 once, on a clean copy of the package. Its `_indexers` package holds the parsing settings and
 schedules no search; it goes on the indexers and on heavy forwarders. The search heads take the
-`_search_heads` package or the whole app. The `_forwarders` package it also writes is not used: on
-a heavy forwarder it logs error lines at restart. `slim` prints "Undefined setting" warnings for
+`_search_heads` package or the whole app. `slim` prints "Undefined setting" warnings for
 settings it does not know, among them `python.required` and `INGEST_EVAL`, and each archive it
 writes holds a folder with the package archive inside.
 
