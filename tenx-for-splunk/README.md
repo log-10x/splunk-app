@@ -1156,6 +1156,20 @@ and 3, results equal to raw in every cell:
 With `splunk`, the tag search showed on every run the warning that Splunk's index terms for the
 comparison could not be read.
 
+Processor time for a mix of searches run back to back, raw and compact, on the same stack. Each
+mix ran its searches in passes for at least 100 seconds an arm, in the order raw, compact, raw,
+compact, with 20 seconds between arms and 60 seconds idle before and after. CPU is read from
+`_introspection` (the splunkd processes and the host, sampled every 10 seconds), net of the idle
+arms' mean; a pass is one run of every search in the mix. Hostwide reports 2 cores on this stack,
+where `server/info` reports 4. All 915 jobs returned the same numbers of events and results as the
+raw side, and each event search returned the same event times:
+
+| Mix | Passes, raw and compact | splunkd CPU-s per pass, raw and compact | Host CPU-s per pass, raw and compact |
+|---|---|---|---|
+| Windows 199,464 with the profile, typed: the first four searches of the profile table and `\| datamodel Authentication Authentication search \| search index=<index> \| stats count by Authentication.action` | 18 and 30 | 1.062 and 0.339 | 4.765 and 2.842 |
+| Application, through `tx`: `action`, `kubernetes.container_name=cart`, `\| stats count by kubernetes.container_name` | 81 and 4 | 0.137 and 35.761 | 1.148 and 26.836 |
+| The six compiled alerts above | 66 and 4 | 0.872 and 68.250 | 1.335 and 36.856 |
+
 #### Sizing a Search
 
 A search that reads compact events as indexed took 0.37 to 1.10 times the raw time in the tables
