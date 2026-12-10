@@ -1676,7 +1676,11 @@ index=* sourcetype=tenx_encoded earliest=-15m
 
 Splunk indexes the compact event, the template hash and the event's variable values, with the
 forwarder's metadata and any attached fields as indexed fields. `tx` and `tenx-inflate` rebuild the
-original line from the stored template at search time. A template that cannot rebuild its lines
+original line from the stored template at search time. Through Fluent Bit, the original line is
+the record Fluent Bit handed to the Receiver: its `tail` input ends each line at a line feed and
+drops a carriage return just before it, and a multiline parser ends each record with a line feed,
+so a Windows XML event read from a file with CR LF line ends comes back with LF line ends and a
+final LF. A template that cannot rebuild its lines
 exactly (a back-reference, more than one timestamp, or a stored text that does not give its
 template hash) is detected when stored; its events stay compact and carry `tenx_expand_refused` naming the reason, so every
 expanded line is the original line. Splunk computes `linecount` and `punct` from the compact text it
