@@ -96,20 +96,19 @@ one event grouped, and a Universal Forwarder read them. In the last four rows, R
 compacts public data sets with the source's field profile (see
 [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)),
 and the bytes are counted on the event text sent to the HTTP Event Collector, the text Splunk
-indexes as `_raw`; these four sets were not indexed on a stack. Each row gives two reductions
-against the raw events: the compact events plus one send of every template record, and the
-compact events plus two sends of every template record, as after one Receiver restart. The second
-figure adds the row's template record bytes once more to the bytes counted.
+indexes as `_raw`; these four sets were not indexed on a stack. Each row gives the reduction
+against the raw events of the compact events plus one send of every template record. What each
+further Receiver start adds is in [Template Records at Each Receiver Start](#template-records-at-each-receiver-start).
 
-| Source | Events | Raw bytes | Compact event bytes | Template records | Reduction, template records sent once | Reduction, template records sent twice | Receiver, app, Splunk | How the bytes were counted |
-|---|---:|---:|---:|---:|---:|---:|---|---|
-| Windows Security in XML (`XmlWinEventLog`), five hosts | 8,311 | 10,744,067 | 1,983,272 | 1,880 records, 2,404,772 bytes | 59.2% | 36.8% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | The event text sent to the HTTP Event Collector, which Splunk indexes as `_raw`; 8,311 of 8,311 events indexed on each side, every compact event expanded through `tx` |
-| OpenTelemetry demo application logs (Kubernetes JSON) | 197,430 | 214,841,731 | 74,802,265 | 3,364 records, 2,889,931 bytes | 63.8% | 62.5% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | As above; 197,430 of 197,430 events indexed on each side, every compact event expanded through `tx` |
-| OpenTelemetry demo application logs, through a Universal Forwarder | 197,430 lines in 157,228 events | 214,841,731 | 74,338,244 | 2,988 records, 3,194,224 bytes | 63.9% | 62.4% | Engine 1.1.139, app 1.1.5, Splunk Enterprise 10.4.3 | Splunk's `license_usage.log`, `type=Usage` lines by index ([log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), `results-2026-10-10`) |
-| Windows Security as classic text (`WinEventLog:Security`), Boss of the SOC v1: 26.5 hours of 1,757 hosts | 559,673 | 599,999,157 | 112,621,574 | 1,096 records, 1,383,969 bytes | 81.0% | 80.8% | Receiver 1.1.183 with the `windows-security-classic` profile; not indexed | The event text sent to the HTTP Event Collector, counted on the payload; every compact event expanded offline with the app's template parsing and equal to its raw event |
-| Windows Security in XML (`XmlWinEventLog:Security`), Splunk attack_data `redline-local-state-security-xml.log`: 30 minutes of one host, 97% of them event 4663 | 249,867 | 308,403,618 | 55,103,188 | 22,320 records, 27,797,954 bytes | 73.1% | 64.1% | Receiver 1.1.183 with the `windows-security-xml` profile; not indexed | As in the row above |
-| FortiGate traffic (`fortigate_traffic`), Boss of the SOC v1: 53.8 hours of one firewall | 1,120,630 | 599,999,785 | 260,454,097 | 389 records, 183,743 bytes | 56.6% | 56.5% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row |
-| FortiGate UTM (`fortigate_utm`), Boss of the SOC v1: the whole export, 28 days of one firewall | 257,477 | 148,252,772 | 49,877,767 | 3,202 records, 1,859,956 bytes | 65.1% | 63.8% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row; 34 events sent as text, counted at their full size |
+| Source | Events | Raw bytes | Compact event bytes | Template records | Reduction, template records counted | Receiver, app, Splunk | How the bytes were counted |
+|---|---:|---:|---:|---:|---:|---|---|
+| Windows Security in XML (`XmlWinEventLog`), five hosts | 8,311 | 10,744,067 | 1,983,272 | 1,880 records, 2,404,772 bytes | 59.2% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | The event text sent to the HTTP Event Collector, which Splunk indexes as `_raw`; 8,311 of 8,311 events indexed on each side, every compact event expanded through `tx` |
+| OpenTelemetry demo application logs (Kubernetes JSON) | 197,430 | 214,841,731 | 74,802,265 | 3,364 records, 2,889,931 bytes | 63.8% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | As above; 197,430 of 197,430 events indexed on each side, every compact event expanded through `tx` |
+| OpenTelemetry demo application logs, through a Universal Forwarder | 197,430 lines in 157,228 events | 214,841,731 | 74,338,244 | 2,988 records, 3,194,224 bytes | 63.9% | Engine 1.1.139, app 1.1.5, Splunk Enterprise 10.4.3 | Splunk's `license_usage.log`, `type=Usage` lines by index ([log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), `results-2026-10-10`) |
+| Windows Security as classic text (`WinEventLog:Security`), Boss of the SOC v1: 26.5 hours of 1,757 hosts | 559,673 | 599,999,157 | 112,621,574 | 1,096 records, 1,383,969 bytes | 81.0% | Receiver 1.1.183 with the `windows-security-classic` profile; not indexed | The event text sent to the HTTP Event Collector, counted on the payload; every compact event expanded offline with the app's template parsing and equal to its raw event |
+| Windows Security in XML (`XmlWinEventLog:Security`), Splunk attack_data `redline-local-state-security-xml.log`: 30 minutes of one host, 97% of them event 4663 | 249,867 | 308,403,618 | 55,103,188 | 22,320 records, 27,797,954 bytes | 73.1% | Receiver 1.1.183 with the `windows-security-xml` profile; not indexed | As in the row above |
+| FortiGate traffic (`fortigate_traffic`), Boss of the SOC v1: 53.8 hours of one firewall | 1,120,630 | 599,999,785 | 260,454,097 | 389 records, 183,743 bytes | 56.6% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row |
+| FortiGate UTM (`fortigate_utm`), Boss of the SOC v1: the whole export, 28 days of one firewall | 257,477 | 148,252,772 | 49,877,767 | 3,202 records, 1,859,956 bytes | 65.1% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row; 34 events sent as text, counted at their full size |
 
 The figures are those of the release named in each row; Receiver 1.1.183 loads a security
 symbol library beside its default one. On the raw side, the text sent to the HTTP Event Collector
@@ -120,42 +119,68 @@ Windows set copied 24 times, the Receiver gave the same compact text, 48,089,024
 Windows XML field profile and without it; the fields a profile attaches are indexed fields and add
 no licence bytes (see [What Splunk Counts](#what-splunk-counts)).
 
-Template records are a cost per Receiver start, counted in bytes of template records. A Receiver
-sends each template once, the first time it sees it after it starts, so each start adds the template
-records of the templates its events use, once. The cost grows with the number of templates, as new
-ones appear, and how fast they appear depends on the source. Measured with Receiver 1.1.183, each
-template counted from the first event that uses it, in the order the source wrote its events:
+#### Template Records at Each Receiver Start
 
-| Source | Events | Template records | Template record bytes as a share of raw bytes | Reduction, template records sent once | Reduction, template records sent twice |
-|---|---:|---:|---:|---:|---:|
-| Windows Security in XML, five hosts | 8,311 | 1,880 | 22.4% | 59.2% | 36.8% |
-| OpenTelemetry demo application logs | 197,430 | 3,364 | 1.3% | 63.8% | 62.5% |
-| Windows Security as classic text, Boss of the SOC v1 | 10,000 | 154 | 2.0% | 79.3% | 77.3% |
-| | 100,000 | 453 | 0.56% | 80.7% | 80.2% |
-| | 300,000 | 811 | 0.33% | 80.9% | 80.6% |
-| | 559,673 | 1,096 | 0.23% | 81.0% | 80.8% |
-| Windows Security in XML, attack_data | 10,000 | 362 | 3.6% | 78.9% | 75.3% |
-| | 30,000 | 1,959 | 6.4% | 76.1% | 69.7% |
-| | 100,000 | 7,850 | 7.8% | 74.8% | 67.0% |
-| | 249,867 | 22,320 | 9.0% | 73.1% | 64.1% |
-| FortiGate traffic, Boss of the SOC v1 | 10,000 | 266 | 2.3% | 54.3% | 51.9% |
-| | 100,000 | 383 | 0.34% | 56.2% | 55.9% |
-| | 300,000 | 389 | 0.11% | 56.5% | 56.4% |
-| | 1,120,630 | 389 | 0.03% | 56.6% | 56.5% |
-| FortiGate UTM, Boss of the SOC v1 | 30,000 | 89 | 0.29% | 66.4% | 66.1% |
-| | 100,000 | 3,174 | 3.2% | 63.2% | 60.0% |
-| | 257,477 | 3,202 | 1.25% | 65.1% | 63.8% |
+A Receiver sends each template once, the first time it sees it after it starts, so each start adds
+the template records of the templates its events use, once. That cost is counted in bytes per
+Receiver start per source, and grows with the number of distinct templates the events after the
+start use, not with the number of events. As a share of a day of the source through one Receiver,
+each start costs:
+
+points of reduction per start = 100 × T / V, with T the template record bytes a start sends and V
+the raw bytes of that source through that Receiver in a day (GB here is 10^9 bytes).
+
+The day columns take T as the template record bytes each set produced. The "On the set" column is
+the same formula with V the raw bytes of the set itself, so it reads that set's size, not a day:
+
+| Source | Set | T: template records each start sends | On the set: points per start, and the reduction with one more start | Points per start at 1 GB a day | At 10 GB a day | At 100 GB a day |
+|---|---|---:|---|---:|---:|---:|
+| Windows Security in XML, five hosts | 8,311 events, 10,744,067 raw bytes | 1,880 records, 2,404,772 bytes | 22.4 points: 59.2% to 36.8% | 0.24 | 0.024 | 0.0024 |
+| OpenTelemetry demo application logs | 197,430 events, 214,841,731 raw bytes | 3,364 records, 2,889,931 bytes | 1.3 points: 63.8% to 62.5% | 0.29 | 0.029 | 0.0029 |
+| Windows Security as classic text, Boss of the SOC v1 | 559,673 events, 599,999,157 raw bytes | 1,096 records, 1,383,969 bytes | 0.23 points: 81.0% to 80.8% | 0.14 | 0.014 | 0.0014 |
+| FortiGate traffic, Boss of the SOC v1 | 1,120,630 events, 599,999,785 raw bytes | 389 records, 183,743 bytes | 0.03 points: 56.6% to 56.5% | 0.018 | 0.0018 | 0.0002 |
+| FortiGate UTM, Boss of the SOC v1 | 257,477 events, 148,252,772 raw bytes | 3,202 records, 1,859,956 bytes | 1.25 points: 65.1% to 63.8% | 0.19 | 0.019 | 0.0019 |
+| Windows Security in XML, attack_data: 30 minutes of one host | 249,867 events, 308,403,618 raw bytes | 22,320 records, 27,797,954 bytes in 30 minutes, still rising | 9.0 points: 73.1% to 64.1% | No day figure: T grows through the set | | |
+
+A day column is exact where the count of a source's templates levels off, so that each start sends
+the same T; where templates keep arriving, a start sends the templates of what the source writes
+after it, and T over a day is larger than the set's. The counts by events below show how four of the
+sets behaved. The five-host Windows XML set holds one template in every 4.4 events, and growth was
+not measured on it or on the application log set. On the attack_data set the count rises through its
+30 minutes, so the table gives no day figure for it: T over a day of that host is at least
+27,797,954 bytes, and how much more was not measured.
+
+The count of templates by events, measured with Receiver 1.1.183, each template counted from the
+first event that uses it, in the order the source wrote its events. The share column is the cost of
+one more start on that many events:
+
+| Source | Events | Template records | Template record bytes as a share of raw bytes | Reduction, template records counted |
+|---|---:|---:|---:|---:|
+| Windows Security as classic text, Boss of the SOC v1 | 10,000 | 154 | 2.0% | 79.3% |
+| | 100,000 | 453 | 0.56% | 80.7% |
+| | 300,000 | 811 | 0.33% | 80.9% |
+| | 559,673 | 1,096 | 0.23% | 81.0% |
+| Windows Security in XML, attack_data | 10,000 | 362 | 3.6% | 78.9% |
+| | 30,000 | 1,959 | 6.4% | 76.1% |
+| | 100,000 | 7,850 | 7.8% | 74.8% |
+| | 249,867 | 22,320 | 9.0% | 73.1% |
+| FortiGate traffic, Boss of the SOC v1 | 10,000 | 266 | 2.3% | 54.3% |
+| | 100,000 | 383 | 0.34% | 56.2% |
+| | 300,000 | 389 | 0.11% | 56.5% |
+| | 1,120,630 | 389 | 0.03% | 56.6% |
+| FortiGate UTM, Boss of the SOC v1 | 30,000 | 89 | 0.29% | 66.4% |
+| | 100,000 | 3,174 | 3.2% | 63.2% |
+| | 257,477 | 3,202 | 1.25% | 65.1% |
 
 On the FortiGate traffic set the count of templates levels off: 389 templates from 300,000 events
-to the last of its 1,120,630, and a second send of every template costs 0.03 points. On the classic
-Windows set new templates keep arriving through the 26.5 hours, more slowly than events, and their
-share of the raw bytes falls from 2.0% at 10,000 events to 0.23% at 559,673. On the attack_data XML
-set the count does not level off. The Receiver keeps the object path that each 4663 event names, a
-file or a registry key, as template text, so each new path makes a new template. Template records
-reach 9.0% of the raw bytes there, and a second send takes the reduction from 73.1% to 64.1%. On
-the FortiGate UTM set the count stays at 89 templates for the first 30,000 events; 3,004 of its
-3,202 templates belong to web filter events, most of them from a web scan in the data whose
-requested URLs are template text.
+to the last of its 1,120,630. On the classic Windows set new templates keep arriving through the
+26.5 hours, more slowly than events, and their share of the raw bytes falls from 2.0% at 10,000
+events to 0.23% at 559,673. On the attack_data XML set the count does not level off. The Receiver
+keeps the object path that each 4663 event names, a file or a registry key, as template text, so
+each new path makes a new template, and template records reach 9.0% of the raw bytes of its
+249,867 events. On the FortiGate UTM set the count stays at 89 templates for the first 30,000
+events; 3,004 of its 3,202 templates belong to web filter events, most of them from a web scan in
+the data whose requested URLs are template text.
 
 By this measure a poor fit is a source whose events name many distinct paths, URLs or other
 open-ended values that become template text: its templates keep arriving, and each Receiver start
@@ -1573,6 +1598,8 @@ How the Receiver, Fluent Bit and the app behave when one part stops or slows:
 
 - **The Receiver restarts.** Fluent Bit keeps the records it reads on disk
   (`storage.type filesystem`) and, with `Retry_Limit False`, sends them when the Receiver is back.
+  Each start sends again the template records of the templates its events use, counted by Splunk
+  like other data (see [Template Records at Each Receiver Start](#template-records-at-each-receiver-start)).
   The Receiver and the second Fluent Bit process run in the first process's network, so restart
   them after each restart of the first.
 - **The destination takes events slower than they come.** The Receiver logs the WARN line
