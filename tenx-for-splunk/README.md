@@ -1292,6 +1292,60 @@ The per-event figures come from one node; how the expansion divides across sever
 measured. For a daily volume, the events a search selects are the events in its time range that its
 words select: the Windows sets average 1,295 bytes of raw text per event, the application set 1,088.
 
+#### Events Scanned
+
+The events each measured search read on each side (the job's `scanCount`, median of the measured
+runs). On these sets, a search typed on a set with the field profile read no more events than the raw
+search, a word through `tx` read the events of the templates that carry it, and a field comparison or
+a tag through `tx` read every compact event in range. A `tx` field search reads every compact event
+in range because the compact text carries the field's value without its name, so Splunk has no index
+term for the comparison and the prefilter, with `field_narrowing` set to `false` as shipped, selects
+by words only; on a set with the profile the field is an indexed field of the event, and Splunk reads
+only the events whose index terms match.
+
+| Set | Search | Compact side | Events scanned, raw | Events scanned, compact |
+|---|---|---|---|---|
+| Application, 197,430 | `info` | `tx` | 56,353 | 126,041 |
+| Application, 197,430 | `action` | `tx` | 20 | 160 |
+| Application, 197,430 | `kubernetes.container_name=cart` | `tx` | 39,914 | 197,430 |
+| Application, 197,430 | `kubernetes.container_name=cart cart` | `tx` | 39,914 | 39,927 |
+| Application, 197,430 | `\| stats count by kubernetes.container_name` | `tx` | 197,430 | 197,430 |
+| Application, 197,430 | `\| timechart span=1d count by kubernetes.container_name` | `tx` | 197,430 | 197,430 |
+| Application, 197,430 | `\| tstats count by host source` | `tstats` | 197,430 | 197,430 |
+| Application, 197,430 | `\| tstats count by sourcetype` (`by tenx_sourcetype` on the compact side) | `tstats` | 197,430 | 197,430 |
+| Application, 197,430 | `kubernetes.container_name=cart` | compiled alert | 39,914 | 39,927 |
+| Application, 197,430 | `action` | compiled alert | 20 | 160 |
+| Application with the profile | `action` | `tx` | 20 | 181 |
+| Application with the profile | `kubernetes.container_name=cart` | as typed | 39,914 | 39,292 |
+| Application with the profile | `\| stats count by kubernetes.container_name` | as typed | 197,430 | 197,430 |
+| Windows, 8,311 | `images` | `tx` | 1,894 | 2,043 |
+| Windows, 8,311 | `account` | `tx` | 20 | 28 |
+| Windows, 8,311 | `EventCode=4663` | `tx` | 7,649 | 8,311 |
+| Windows, 8,311 | `EventCode=4663 4663` | `tx` | 7,649 | 7,649 |
+| Windows, 8,311 | `tag=authentication action=failure` | `tx` | 178 | 8,311 |
+| Windows, 8,311 | `\| stats count by EventCode` | `tx` | 8,311 | 8,311 |
+| Windows, 8,311 | `\| timechart span=1d count by EventCode` | `tx` | 8,311 | 8,311 |
+| Windows, 8,311 | `\| tstats count by host source` | `tstats` | 8,311 | 8,311 |
+| Windows, 8,311 | `\| tstats count by sourcetype` (`by tenx_sourcetype` on the compact side) | `tstats` | 8,311 | 8,311 |
+| Windows, 8,311 | `EventCode=4625` | compiled alert | 50 | 8,311 |
+| Windows, 8,311 | `account` | compiled alert | 20 | 28 |
+| Windows, 199,464 | `images` | `tx` | 45,456 | 46,921 |
+| Windows, 199,464 | `anonymous` | `tx` | 24 | 24 |
+| Windows, 199,464 | `EventCode=4663` | `tx` | 183,576 | 199,464 |
+| Windows, 199,464 | `EventCode=4663 4663` | `tx` | 183,576 | 183,576 |
+| Windows, 199,464 | `tag=authentication action=failure` | `tx` | 4,272 | 199,464 |
+| Windows, 199,464 | `\| stats count by EventCode` | `tx` | 199,464 | 199,464 |
+| Windows, 199,464 | `\| timechart span=1d count by EventCode` | `tx` | 199,464 | 199,464 |
+| Windows, 199,464 | `\| tstats count by host source` | `tstats` | 199,464 | 199,464 |
+| Windows, 199,464 | `\| tstats count by sourcetype` (`by tenx_sourcetype` on the compact side) | `tstats` | 199,464 | 199,464 |
+| Windows, 199,464 | `EventCode=4625` | compiled alert | 1,200 | 199,464 |
+| Windows, 199,464 | `anonymous` | compiled alert | 24 | 24 |
+| Windows 199,464 with the profile | `EventCode=4625 \| stats count by user` | as typed | 1,200 | 1,200 |
+| Windows 199,464 with the profile | `tag=authentication action=failure` | as typed | 4,272 | 4,272 |
+| Windows 199,464 with the profile | `tag=authentication action=failure` | `tx` | 4,272 | 199,464 |
+| Windows 199,464 with the profile | `\| tstats summariesonly=false count from datamodel=Authentication by Authentication.action` | `tstats` | 4,272 | 4,272 |
+| Windows 199,464 with the profile | `\| tstats summariesonly=false count from datamodel=Change by All_Changes.object_category All_Changes.action` | `tstats` | 199,464 | 199,464 |
+
 ### How `tx` Chooses the Events to Expand
 
 The subsearch of `tx` runs `tenxprefilter` once per search. The command reads the search's own text,
