@@ -830,10 +830,14 @@ def test_records_piped_to_the_action_dispatch_it_too(monkeypatch, tmp_path):
 	assert Dispatches.last.posts == []
 
 
-def test_a_longer_text_under_a_stored_hash_dispatches_it(monkeypatch, tmp_path):
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', '$(yyyy-MM-dd HH:mm:ss) INFO payment')])
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=StoreKV.last)
-	assert StoreKV.last.records['-Abc123xyz']['pattern'] == TEMPLATE_A
+def test_a_text_that_replaces_a_stored_one_dispatches_it(monkeypatch, tmp_path):
+	record_hash, text = real_template()
+	kv = StoreKV()
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, text[:30]), _key=record_hash, search_copy='written')
+
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
+
+	assert kv.records[record_hash]['pattern'] == text
 	assert Dispatches.last.posts == [DISPATCH]
 
 

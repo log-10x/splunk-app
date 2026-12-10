@@ -783,8 +783,8 @@ RECOMPILE_SEARCH = 'Recompile Compiled Alerts'
 
 def recompile_alerts(server_connection, store):
 	"""
-	Dispatches RECOMPILE_SEARCH when this run stored a new template, or a longer text under a stored
-	hash, so compiled alerts select its events from their next run on. Returns whether it dispatched.
+	Dispatches RECOMPILE_SEARCH when this run stored a new template, or a text that replaces a stored
+	one, so compiled alerts select its events from their next run on. Returns whether it dispatched.
 	"""
 	stored = store.counts[RECONCILE_CREATED] + store.counts[RECONCILE_REPLACED]
 	if not stored:
