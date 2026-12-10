@@ -1447,14 +1447,19 @@ step 3 set through the REST API as sc_admin:
   [Search Cost on Compact Events](#search-cost-on-compact-events).
 
 The app's `props.conf` gives compact events of three sources the fields the add-ons read from event
-text, from the fields the Receiver attaches. The settings are exported to every app and apply to
-every event of these sources, raw events included:
+text, from the fields the Receiver attaches. The `[props]` object is exported to every app
+(`metadata/default.meta`), and the stanzas are keyed on `source::`, so they apply to every event of
+these sources, raw events included. What each setting does to a raw event's fields, in the order
+Splunk applies them (extractions, then aliases, then calculated fields):
 
-| Stanza | Settings |
-|---|---|
-| `source::XmlWinEventLog:Security` | `dest` from `Computer`, on an event with no `dest` |
-| `source::WinEventLog:Security` | `dest` from `ComputerName`, on an event with no `dest`; `src_nt_domain` from the add-on's first three steps and then `Subject_Security_ID`; `src_subject_security_id` from `Subject_Security_ID`; `vendor_privilege` rewritten on compact events only |
-| `source::stream:*` | `src` from `src_ip` and `dest` from `dest_ip`, each on an event with no value for it |
+| Stanza | Setting | On a raw event |
+|---|---|---|
+| `source::XmlWinEventLog:Security` | `FIELDALIAS-tenx_dest = Computer ASNEW dest` | Runs after every extraction, the Windows add-on's included. Sets `dest` to `Computer` only when `dest` has no value; a `dest` the add-on set is left as it is |
+| `source::WinEventLog:Security` | `REPORT-0tenx_src_nt_domain` | Four extractions into `src_nt_domain`, in this order: from `Caller_Domain`, from `Client_Domain`, from the first line of `Account_Domain` (each a copy of the transform of the same step in Splunk Add-on for Microsoft Windows 12.0.0, `Caller_Domain_as_src_nt_domain`, `Client_Domain_as_src_nt_domain` and `Account_Domain_as_src_nt_domain`, none matching a value of `-`), then from `Subject_Security_ID` up to its first backslash. The class name sorts before the add-on's `REPORT-src_nt_domain_for_windows_security`, so on a raw event these run first and `src_nt_domain` keeps the first value they give. With add-on 12.0.0 the first three are the add-on's own first three steps; with an add-on whose first steps differ, a raw event's `src_nt_domain` comes from this copy whenever one of its steps matches |
+| `source::WinEventLog:Security` | `REPORT-tenx_src_subject_security_id` | Adds the field `src_subject_security_id`, the part of `Subject_Security_ID` up to its first backslash, to an event that has a `Subject_Security_ID` field; an event without one gets nothing |
+| `source::WinEventLog:Security` | `FIELDALIAS-tenx_dest = ComputerName ASNEW dest` | Runs after every extraction. Sets `dest` to `ComputerName` only when `dest` has no value; the add-on sets `dest` from `ComputerName` with an extraction, which this leaves as it is |
+| `source::WinEventLog:Security` | `EVAL-vendor_privilege` | Returns the event's own `vendor_privilege` when the event has no `tenx_sourcetype`, as a raw event has none; only an event with `tenx_sourcetype` gets the rewritten value |
+| `source::stream:*` | `FIELDALIAS-tenx_src_dest = src_ip ASNEW src dest_ip ASNEW dest` | Runs after every extraction. Sets `src` to `src_ip` and `dest` to `dest_ip`, each only when that field has no value |
 
 Every transform these settings name is defined in this app's `transforms.conf`.
 
