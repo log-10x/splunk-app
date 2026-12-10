@@ -178,16 +178,17 @@ The `tenx_dml` collection stores parsed template data with fields:
 #### Background Searches
 
 Five saved searches run on a schedule, on the search head, as the app's scheduled searches. The
-"Measured" column is one dispatch of each on the Splunk Cloud trial of
-[Search Cost on Compact Events](#search-cost-on-compact-events), with 405,205 compact events indexed in
-the previous 7 days, the sets' 5,244 templates and three compiled alerts.
+"Measured" column gives the scheduler's run time per run over 24 hours on the Splunk Cloud trial of
+[Search Cost on Compact Events](#search-cost-on-compact-events) (`index=_internal sourcetype=scheduler`),
+with 604,669 compact events indexed in the previous 7 days, 5,244 templates and the compiled alerts of
+that measurement: the number of runs, the median and the longest.
 
 | Saved search | Schedule | What it reads and does | Grows with | Measured |
 |--------------|----------|------------------------|------------|----------|
-| Consume KV | every 5 minutes | `\| makeresults` starts the alert action `tenx_dml_to_kv`, which reads the template records indexed since the last one it stored and stores them in the KV store, with their searchable copies. A longer interval delays new templates and skips none | New template records since the last run | 0.035 s for the search; the alert action's own time is not in that figure |
-| Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of each alert. Rewrites an alert only when its compiled form changed | Compiled alerts, their words, and stored templates | 3.8 s |
-| Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the compact indexes, all time; and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, a test of every rule on made-up events, and the writes of the replay macros | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: buckets of the compact indexes over all time | 22.4 s for a rebuild |
-| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay over the last 7 days only for an original sourcetype, or a sourcetype with a source, host or index, it does not cover yet | Compact events of the last ten minutes | 0.94 s |
+| Consume KV | every 5 minutes | `\| makeresults` starts the alert action `tenx_dml_to_kv`, which reads the template records indexed since the last one it stored and stores them in the KV store, with their searchable copies. A longer interval delays new templates and skips none | New template records since the last run | 202 runs: the search 0.01 s; the alert action 0.73 s, longest 3.92 s |
+| Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of each alert. Rewrites an alert only when its compiled form changed | Compiled alerts, their words, and stored templates | 68 runs: 3.82 s, longest 5.07 s |
+| Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the compact indexes, all time; and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, a test of every rule on made-up events, and the writes of the replay macros | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
+| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay over the last 7 days only for an original sourcetype, or a sourcetype with a source, host or index, it does not cover yet | Compact events of the last ten minutes | 201 runs: 0.69 s, longest 1.84 s |
 | Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`, which reads from `_audit` the `tx` searches of the last 20 minutes and, for their words and those searched in the last 7 days (at most 1,000), completes the `tx` prefilter's kept answers with the template records stored since, or reads every template record for a word without one and once a day | Distinct searched words, and stored templates for the daily read | Not measured |
 
 Two more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored, and **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does.
@@ -811,15 +812,20 @@ carry it; a field comparison or a tag selects every compact event in range (see
 [How `tx` Chooses the Events to Expand](#how-tx-chooses-the-events-to-expand)), where Splunk reads
 only the raw events that hold the index terms of the comparison.
 
-Compiled alerts, one run each, dispatched as saved searches, against the same word typed on the raw
-index and through `tx` (medians from the table above). Each returned the same events as the raw
-search:
+Compiled alerts, saved through the **Alerts** page's endpoint and run ad hoc five times each, against
+the same search on the raw index (medians of runs 2 to 5). Each returned the same events as the raw
+search. `EventCode=4625` is a field condition with no keyword, so its alert has no prefilter and reads
+every compact event in range. The compiler reads a field name that holds a dot as a search term, so
+`kubernetes.container_name=cart` compiled with a prefilter of the templates that carry `cart`:
 
-| Set | Word | Raw s | Compiled alert s | `tx` s | Events |
+| Set | Alert search | Raw s | Compiled alert s | Events read, raw and compiled | Events |
 |---|---|---|---|---|---|
-| Application, 197,430 | `action` | 0.166 | 0.466 | 2.167 | 20 |
-| Windows, 8,311 | `account` | 0.167 | 0.537 | 2.516 | 20 |
-| Windows, 199,464 | `anonymous` | 0.228 | 0.562 | 3.638 | 24 |
+| Application, 197,430 | `action` | 0.169 | 0.456 | 20 and 160 | 20 |
+| Application, 197,430 | `kubernetes.container_name=cart` | 0.637 | 10.436 | 39,914 and 39,927 | 39,292 |
+| Windows, 8,311 | `account` | 0.170 | 0.561 | 20 and 28 | 20 |
+| Windows, 8,311 | `EventCode=4625` | 0.194 | 3.556 | 50 and 8,311 | 50 |
+| Windows, 199,464 | `anonymous` | 0.173 | 0.560 | 24 and 24 | 24 |
+| Windows, 199,464 | `EventCode=4625` | 0.286 | 72.816 | 1,200 and 199,464 | 1,200 |
 
 `field_narrowing` in `tenx_config.conf` sets whether a field comparison narrows the events `tx`
 selects; it is `false` as shipped. With `splunk`, the compact events must hold the index terms Splunk
@@ -860,12 +866,21 @@ event:
   and on Splunk Enterprise 10.4.3 with the FortiGate add-on (100,000 events) field replay was 72 to 75%
   of a `tx` search's indexer CPU. Searches that transform their events run only the rules behind the
   fields they read.
-- **Template store.** The store in these runs held the sets' templates, 3,364 and 1,880, and the
-  prefilter's template read is inside the per-search figure above. A read of every template record
-  grows with the number of templates: on Splunk Enterprise 10.4.3 it took about 10 CPU-seconds of the search head at 403,196
-  templates. A word with a kept answer reads only the records stored since; the "Keep Template
-  Answers" search keeps the answers of the words every role searches (see
-  [Background Searches](#background-searches)).
+- **Template store.** A word with no kept answer reads every template record in the prefilter's
+  subsearch; the expansion looks up only the templates of the events it expands. On the trial, with
+  the store raised from 5,244 to 405,244 templates by 400,000 made-up records no event uses (medians
+  of 4 runs, Windows set of 199,464 events):
+
+  | Search | 5,244 templates | 405,244 templates |
+  |---|---|---|
+  | `` `tx` anonymous ``, no kept answer | 2.37 s, subsearch 1.27 s | 7.12 s, subsearch 6.03 s |
+  | `` `tx` anonymous ``, kept answer | 1.76 s, subsearch 0.68 s | 1.69 s, subsearch 0.62 s |
+  | `` `tx` \| stats count by EventCode `` | 61.5 s | 61.8 s |
+  | Recompile Compiled Alerts, one run with the measurement's compiled alerts | 9.9 s | 84.4 s |
+
+  A word with a kept answer reads only the records stored since. The "Keep Template Answers" search
+  keeps the answers of the words every role searches (see [Background Searches](#background-searches)).
+  Recompile Compiled Alerts reads every template record once for each word of each compiled alert.
 
 The per-event figures come from one node; how the expansion divides across several indexers was not
 measured. For a daily volume, the events a search selects are the events in its time range that its
