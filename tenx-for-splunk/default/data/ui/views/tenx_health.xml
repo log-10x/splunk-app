@@ -181,7 +181,7 @@
       <title>Template store</title>
       <table>
         <search>
-          <query>| inputlookup tenx-kv-state-lookup | eval "Last load"=strftime(updated, "%Y-%m-%d %H:%M:%S"), "Loaded through"=strftime(loaded_through, "%Y-%m-%d %H:%M:%S") | rename status as Status, records as "Records in last load", detail as Detail | table "Last load" Status "Loaded through" "Records in last load" Detail</query>
+          <query>| inputlookup tenx-kv-state-lookup | where _key="consume_kv" | eval "Last load"=strftime(updated, "%Y-%m-%d %H:%M:%S"), "Loaded through"=strftime(loaded_through, "%Y-%m-%d %H:%M:%S") | rename status as Status, records as "Records in last load", detail as Detail | table "Last load" Status "Loaded through" "Records in last load" Detail</query>
         </search>
         <option name="drilldown">none</option>
       </table>
