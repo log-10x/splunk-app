@@ -314,7 +314,7 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 | `tenx_dml_to_kv.py` | Alert action that populates KV store from template JSON |
 | `tenx_dml_builder.py` | Core logic for parsing templates into KV-storable format |
 | `tenx_util.py` | Utility functions (REST client, logging, config loading) |
-| `tenx_tls.py` | The certificate check of every call to splunkd, from `server.conf` |
+| `tenx_tls.py` | The certificate check of each call the app's commands, endpoints and alert action make to splunkd, from `server.conf` |
 | `tenx_consts.py` | Default configuration constants |
 | `tenx_kv_intf.py` | KV store interface (get/create entries) |
 | `tenx_template_hash.py` | The template hash the Receiver writes, computed from a template's text |
