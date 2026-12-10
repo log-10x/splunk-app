@@ -85,7 +85,7 @@ def get_app_service(server_uri, token):
 		app='tenx-for-splunk',
 		sharing='app',
 		verify=True,
-		context=tenx_tls.context())
+		context=tenx_tls.context_for(server_uri) or tenx_tls.context())
 
 
 SPLUNK_SOURCE_PREFIX = 'source::'

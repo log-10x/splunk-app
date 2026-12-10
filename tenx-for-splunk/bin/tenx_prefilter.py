@@ -94,9 +94,9 @@ SUBSEARCH_SID = re.compile(r"^subsearch_(.+)_\d+\.\d+$")
 UNREAD = object()
 
 
-def tls_context():
-	"""The TLS context of every request to splunkd: server.conf's certificate settings (tenx_tls)."""
-	return tenx_tls.context()
+def tls_context(uri):
+	"""The TLS context of a request to splunkd at uri: server.conf's certificate settings (tenx_tls)."""
+	return tenx_tls.context_for(uri)
 
 
 class HTTPError(Exception):
@@ -115,6 +115,7 @@ class Splunkd(object):
 
 	def __init__(self, uri):
 		parts = urllib.parse.urlsplit(uri)
+		self.uri = uri
 		self.secure, self.host, self.port, self.base = parts.scheme == "https", parts.hostname, parts.port, parts.path.rstrip("/")
 		self.connection = None
 
@@ -128,7 +129,7 @@ class Splunkd(object):
 		for attempt in (1, 2):
 			kept = self.connection is not None
 			if not kept:
-				self.connection = (http.client.HTTPSConnection(self.host, self.port, timeout=60, context=tls_context())
+				self.connection = (http.client.HTTPSConnection(self.host, self.port, timeout=60, context=tls_context(self.uri))
 								   if self.secure else http.client.HTTPConnection(self.host, self.port, timeout=60))
 			try:
 				self.connection.request(method, self.base + path, body=body, headers=headers)

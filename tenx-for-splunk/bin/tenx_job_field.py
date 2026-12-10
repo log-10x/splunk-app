@@ -66,7 +66,7 @@ def read_job(splunkd_uri, session_key, sid):
 	"""The content of the job's REST entry, read as the searching user."""
 	parts = urllib.parse.urlsplit(splunkd_uri)
 	if parts.scheme == "https":
-		connection = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=30, context=tenx_tls.context())
+		connection = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=30, context=tenx_tls.context_for(splunkd_uri))
 	else:
 		connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
 	try:

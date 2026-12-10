@@ -2218,21 +2218,25 @@ The `tenx_dml_builder.py` script converts Java SimpleDateFormat to Splunk strfti
 ### Certificate Checks on splunkd Calls
 
 The app's Python code calls splunkd at the address Splunk gives each command, endpoint and alert
-action. Each call follows the certificate settings in the search head's `server.conf`, read from
-Splunk's merged configuration on disk before the first call (`bin/tenx_tls.py`):
+action. Each call follows the rules of Splunk's own Python client (`splunk.rest`) with the
+certificate settings in the search head's `server.conf`, read from Splunk's merged configuration on
+disk before the first call (`bin/tenx_tls.py`). A call to a loopback address (`127.0.0.1`,
+`localhost`, `::1`) on splunkd's management port (`mgmtHostPort` in `web.conf`) is sent without a
+certificate check, as `splunk.rest` sends it. For any other address, each setting of
+`[pythonSslClientConfig]` replaces the same setting of `[sslConfig]` where it is set:
 
 | `server.conf` | Certificate check on each call |
 |---|---|
-| `sslVerifyServerCert` false or unset in `[sslConfig]` and in `[pythonSslClientConfig]` | None |
-| `sslVerifyServerCert = true` in either stanza, with `sslRootCAPath` (or `caCertFile` in `caPath`) | The chain is checked against that CA file; a call that fails the check sends nothing |
-| `sslVerifyServerCert = true` in either stanza, with no CA file set | The chain is checked against the default CA store of Splunk's Python |
+| `sslVerifyServerCert` false or unset | None |
+| `sslVerifyServerCert = true`, with `sslRootCAPath` (or `caCertFile` in `caPath`) | The chain is checked against that CA file; a call that fails the check sends nothing |
+| `sslVerifyServerCert = true`, with no CA file set | The chain is checked against the default CA store of Splunk's Python |
 
-With the chain check on, `sslVerifyServerName = true` in either stanza adds a check of the
-address's host name against the certificate, and `sslCommonNameToCheck` or `sslAltNameToCheck`
-requires the certificate's common name or one of its alternative names to be listed there. When
-the merged configuration cannot be read, the app reads the `server.conf` files under
-`$SPLUNK_HOME/etc` and turns a check on when any of them turns it on; when no file can be read,
-it checks the chain and the host name against the default CA store.
+With the chain check on, `sslVerifyServerName = true` adds a check of the address against the
+certificate: an IP address as written, a host name as its fully qualified name. A value in
+`sslCommonNameToCheck` or `sslAltNameToCheck` requires the certificate's common name or one of its
+alternative names to be listed there. When the merged configuration cannot be read, the app reads
+the `server.conf` files under `$SPLUNK_HOME/etc` and turns a check on when any of them turns it on;
+when no file can be read, it checks the chain and the host name against the default CA store.
 
 ---
 
