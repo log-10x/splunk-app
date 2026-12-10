@@ -255,9 +255,10 @@ Splunk Web serves the new dashboard script. The app keeps its local settings: th
 macro, saved search schedules and the template collection. The app and the Receiver can be
 upgraded in either order.
 
-A `tenx-events` macro set on an earlier version keeps its value. Add `tenx_sourcetype::*` to its
-sourcetype clause, as the default now has it, so `tx` also reads compact events that carry
-`tenx_sourcetype` under another sourcetype.
+Where the `tenx-events` macro was never set, the pages and `tx` read the indexes each role
+searches by default; set it to the compact index. A `tenx-events` macro set on an earlier version
+keeps its value. Add `tenx_sourcetype::*` to its sourcetype clause, as the default now has it, so
+`tx` also reads compact events that carry `tenx_sourcetype` under another sourcetype.
 
 The field map tool and its saved searches, Field Map Events Without Fields and Field Map Dropped
 Events, are no longer part of the app. Where a field map is installed, move its source off the map
@@ -384,9 +385,11 @@ This applies the field extraction that parses compact events into `tenx_hash`, `
 
 The app's Overview and Health pages read the `tenx-events` macro, and every `tx`
 search starts with it, so it limits what they read as well. Its default,
-`index=* (sourcetype::tenx_encoded OR tenx_sourcetype::*)`, finds the app's sourcetype, and every
-event that carries `tenx_sourcetype`, in every index that can be searched. Set it to the compact
-index, and add any custom sourcetype, under **Settings > Advanced search > Search macros**. Write each sourcetype in the indexed form `sourcetype::`:
+`(sourcetype::tenx_encoded OR tenx_sourcetype::*)`, names no index: it finds the app's sourcetype,
+and every event that carries `tenx_sourcetype`, in the indexes the searching role searches by
+default; the field replay's saved searches read it the same way. Compact events in any other index
+are found once the macro names it. Set it to the compact index, and add any custom sourcetype,
+under **Settings > Advanced search > Search macros**. Write each sourcetype in the indexed form `sourcetype::`:
 beside the prefilter `tx` adds to this clause, Splunk dropped some events matched with
 `sourcetype=`:
 
@@ -394,7 +397,8 @@ beside the prefilter `tx` adds to this clause, Splunk dropped some events matche
 index=my_compact_index (sourcetype::tenx_encoded OR sourcetype::my_custom_sourcetype OR tenx_sourcetype::*)
 ```
 
-Naming the index makes every panel faster. Raw events of the same sources, such as those
+With the default definition, a `tx` search that names an index before the macro, such as
+``index=my_compact_index `tx` error``, reads that index. Raw events of the same sources, such as those
 indexed before the Receiver, are named in a second macro; see the next section.
 
 ### Compact Events Under the Original Sourcetype

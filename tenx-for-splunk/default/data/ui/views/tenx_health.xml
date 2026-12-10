@@ -25,7 +25,7 @@
         <option name="useColors">1</option>
         <option name="rangeColors">["0xdc4e41","0x53a051"]</option>
         <option name="rangeValues">[0.5]</option>
-        <option name="underLabel">0 means the Receiver is not sending here</option>
+        <option name="underLabel">0: set the tenx-events macro to the compact index, or the Receiver is not sending here</option>
       </single>
     </panel>
     <panel>

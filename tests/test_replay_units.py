@@ -190,6 +190,21 @@ def without_marker(text):
 		'definition = index=* (sourcetype::tenx_encoded)', 'definition = index=* sourcetype::tenx_encoded')
 
 
+# tenx-events without an index default, and the lines of its comment on it (test_original_sourcetype.py).
+INDEX_DEFAULT_LINES = ("""# search > Search macros). The default names no index, so a search reads the indexes the
+# searching role searches by default (authorize.conf srchIndexesDefault); compact events
+# in another index are found once this definition names it.
+""", """# search > Search macros). The default finds the app's own sourcetype in every index the
+# searcher can read, which works out of the box and is slower than naming the index.
+""")
+
+
+def without_index_default(text):
+	return text.replace(*INDEX_DEFAULT_LINES).replace(
+		'definition = (sourcetype::tenx_encoded OR tenx_sourcetype::*)',
+		'definition = index=* (sourcetype::tenx_encoded OR tenx_sourcetype::*)')
+
+
 def macros():
 	conf = configparser.RawConfigParser(strict=False)
 	conf.read(MACROS)
@@ -268,10 +283,11 @@ class TestTxIsTheShippedMacro:
 		# values read from _raw (test_inflate_values_from_raw.py), by the step that drops the last CR
 		# (test_inflate_trailing_cr.py), by the split of the values (test_inflate_values_from_raw.py), by the hash
 		# read from _raw (test_original_sourcetype.py) and by the sub-second step; tenx-events by its marker term
+		# and by its index default
 		for name in shipped.sections():
 			if name != 'tx':
-				assert without_marker(without_split(without_values_from_raw(without_empty_guard(without_subsecond(
-					without_text_events(without_trailing_cr(without_hash_step(stanza_text(ours, name))))))))) == (
+				assert without_marker(without_index_default(without_split(without_values_from_raw(without_empty_guard(without_subsecond(
+					without_text_events(without_trailing_cr(without_hash_step(stanza_text(ours, name)))))))))) == (
 					stanza_text(base.stdout, name)), name
 
 	def test_only_tx_is_shipped_for_users(self):

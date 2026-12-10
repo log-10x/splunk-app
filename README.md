@@ -211,7 +211,7 @@ Start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timest
 
 ### Step 4: Point the Dashboards at Your Index
 
-Set the `tenx-events` macro to your compact index under **Settings > Advanced search > Search macros**, for example `index=my_compact_index sourcetype::tenx_encoded`. Every `tx` search starts with this macro too, so it uses the indexed form `sourcetype::`.
+Set the `tenx-events` macro to your compact index under **Settings > Advanced search > Search macros**, for example `index=my_compact_index sourcetype::tenx_encoded`. Every `tx` search starts with this macro too, so it uses the indexed form `sourcetype::`. Its shipped definition names no index, so until it names yours the pages and `tx` read the indexes each role searches by default.
 
 Where an index also holds raw events of the same sources, such as those indexed before the Receiver, name them in the `tenx-raw-events` macro so that `tx` returns them too: see [Raw Events from Before the Receiver](tenx-for-splunk/README.md#raw-events-from-before-the-receiver).
 
