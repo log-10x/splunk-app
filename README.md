@@ -320,10 +320,10 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 
 | Page | What it shows |
 |------|---------------|
-| **Overview** | Compact events for the chosen time range, the event text volume they save and the reduction of the event text, template records not counted, per index and source type; a row opens a `tx` search of that source. Sizes are estimated from a sample of the events; event counts are exact. |
+| **Overview** | Compact events for the chosen time range, the event text volume they save and the reduction of the event text, template records not counted, per index and source type; a row opens a `tx` search of that source. Sizes are estimated from a sample of the events; event counts are exact. The licence figures at the top of this README count the template records too, which Splunk indexes in `tenx_dml`: on the 8,311 Windows Security events in XML the event text alone is 81.5% smaller, and with the template records counted 59.2% smaller. |
 | **Health** | Seven checks: compact events and template records arriving, templates stored and not yet stored, templates the app refuses to expand, the latest 2,000 compact events in range expanded with none left in compact form, and the template store against the template index. Five events are shown as indexed beside the text a search returns, with the template store's last load. When there are any, the page lists templates the app refuses to expand, template records the app did not store, and source types with index-time masks in the search head's props. |
 | **Search** | Splunk's search page; write `tx` in front of the search terms. |
-| **Alerts** | Compile a search into a scheduled alert that runs as native SPL. |
+| **Alerts** | Compile a search and a name into a saved search that runs as native SPL. Its schedule, time range and actions are set on the saved search afterwards, or sent with the search to the `/tenx-alert` endpoint (see [SAVE_TIME_ALERTS.md](SAVE_TIME_ALERTS.md)). |
 
 ## Components
 

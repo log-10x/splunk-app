@@ -39,7 +39,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > Compact events cut the bytes Splunk counts against the license or as ingest, and expand back
 > to their original lines at search time, with every event indexed. One macro in front of a
 > search covers the search bar, Dashboard Studio, saved searches and alerts, and the CIM data
-> models read compact Windows Security and FortiGate events.
+> models read compact Windows Security and FortiGate events indexed under their original
+> sourcetype.
 
 **Details**
 
@@ -55,7 +56,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > **Pages**
 >
 > Overview shows, per index and sourcetype, the compact events in the chosen time range and
-> how much event text volume they save. Clicking a row opens a `tx` search of that index and
+> how much event text volume they save; its reduction leaves out the template records, which the
+> licence figures in the summary count. Clicking a row opens a `tx` search of that index and
 > sourcetype. Health checks that compact events and their template records arrive, that the
 > templates are stored as indexed, and that the latest 2,000 compact events in range expand.
 >
@@ -78,11 +80,12 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >
 > **Data models**
 >
-> Security sources with a field profile are indexed under their original sourcetype. The Receiver, at release 1.1.183,
-> takes the source's field profile and attaches the fields that the CIM models read, and
-> one `props.conf` line where events are parsed, `TRANSFORMS-tenx_type = tenx-original-sourcetype`
-> on `tenx_encoded`, indexes each compact event under its original sourcetype. On Splunk Cloud
-> Platform the line is set through the REST API as sc_admin. Searches on those models, accelerated
+> As shipped, compact events are indexed as `tenx_encoded`, which the CIM data models do not read.
+> For a security source, the Receiver, at release 1.1.183, takes the source's field profile and
+> attaches the fields that the CIM models read, and an operator adds one `props.conf` line where
+> events are parsed, `TRANSFORMS-tenx_type = tenx-original-sourcetype` on `tenx_encoded`, which
+> indexes each compact event under its original sourcetype. The app ships the transform and does not
+> set the line. On Splunk Cloud Platform the line is set through the REST API as sc_admin. Searches on those models, accelerated
 > or not and through `tstats`, then return what the same events return indexed raw:
 >
 > - Windows Security in XML: Authentication, Change
@@ -193,7 +196,7 @@ Upload in this order, from `splunkbase/screenshots/`; Splunkbase takes up to fiv
 900 and no captions. They were taken on Splunk Cloud Platform 10.7 against 2.3 million compact
 Windows Security and FortiGate events.
 
-1. `1_overview.png`: Overview, compact events per index and source type and the reduction
+1. `1_overview.png`: Overview, compact events per index and source type and the reduction of the event text, template records not counted
 2. `2_health.png`: Health, the checks from compact events arriving to compact events expanding
 3. `3_tx_search.png`: a `tx` search on a compact FortiGate index
 4. `4_data_model.png`: the Authentication data model on the raw and the compact Windows index
@@ -270,9 +273,12 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 ## Checks run on this package
 
+Each row names the release of the app it was run on.
+
 | Check | Result |
 |---|---|
-| 1.3.5 unit tests | 2,884 passed |
+| 1.3.5 unit tests | [UNIT TEST COUNT, SET AT PACKAGING] passed |
+| 1.3.5 AppInspect, offline: precert, cloud, private_victoria | [APPINSPECT RESULT, SET AT PACKAGING] |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
 | 1.3.5 template store on Splunk Cloud Platform 10.8.0.2, the template records of the runs above, written by Receiver 1.1.183 | the template hash Consume KV computes equals the Receiver's on 9,004 of 9,004 indexed template records and 5,244 of 5,244 stored; Template Store Integrity returns no row; Template Store Writes lists each batch write of Consume KV with its user, record and status 200 |
@@ -283,7 +289,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 | 1.3.0 data models with engine 1.1.183 on Splunk 10.4.3, against the same events indexed raw | Windows Security in XML (Authentication, Change), Windows Security as classic text (Authentication, Change, Endpoint) and FortiGate (Network_Traffic): equal counts, and no table differs through `tstats`, accelerated and not, or `datamodel` search |
 | 1.3.0 on Splunk Cloud Platform 10.7 with CIM 8.8.0, the Windows add-on 12.0.0 and the FortiGate add-on 1.6.10: 299,196 Windows Security events in XML, 1,000,000 as classic text and 1,000,000 FortiGate events, each indexed raw and compact | every table of the Authentication, Change, Endpoint Processes and Network_Traffic data models equal to raw; through `tx`, text, time, host and source equal to raw on every Windows XML and FortiGate event |
 | 1.3.5 on Splunk Cloud Platform 10.8.0.2, one node, with CIM 8.9.0 and the Windows add-on 12.0.0: 199,464 Windows Security events in XML (8,311 events copied 24 times with shifted times and record ids) and their compact events from Receiver 1.1.183 with the `windows-security-xml` profile, sent through the HTTP Event Collector and indexed under `XmlWinEventLog` by the `props.conf` line set through the REST API as sc_admin; the same events indexed raw | 199,464 of 199,464 compact events indexed as `XmlWinEventLog`, `EventCode` indexed on each; searched without `tx`, the same counts as raw: `tag=authentication action=failure` 2,400 events, `EventCode=4625 \| stats count by user` 50 rows, `tstats summariesonly=false` over Authentication 3,696 events and over Change 8,448 events |
-| Search report on Splunk 10.4.3 with the Windows add-on 12.0.0, the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0: 117 saved searches, 18 of them ESCU detection base searches, and two dashboards, one Simple XML and one Dashboard Studio, over 8,311 Windows Security, 5,000 CloudTrail and 10,923 FortiGate events (132 objects), each run on the events indexed raw and on the same events compact, without and with a field map (FortiGate without), as written or with the report's edit | Every object the report gives as unchanged or needing `tx` returns the same number of events or rows as on raw (58 and 63 on Windows without and with a map, 16 and 21 on CloudTrail, 13 on FortiGate); all return the same rows except 4, which return the same events at the same times with their text compact: an alert that lists events, as its reason says, and two dashboard base searches whose panels return the same rows (Windows), and a CloudTrail alert that lists events. The objects that need a field map return nothing as written. Of the limits, punct, `tstats` on sourcetype, `NOT CASE()` (more events), event time on CloudTrail without a map and on FortiGate, and through a map `vendor_privilege`, the CloudTrail delete event type and `sessionToken` return other results than raw; a comma after the macro stops the search with its message; the rest return what raw returns on these events. Read over REST and from the files, the report gives the same verdicts and edits on all 238 object runs |
+| 1.2.2 search report on Splunk 10.4.3 with the Windows add-on 12.0.0, the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0: 117 saved searches, 18 of them ESCU detection base searches, and two dashboards, one Simple XML and one Dashboard Studio, over 8,311 Windows Security, 5,000 CloudTrail and 10,923 FortiGate events (132 objects), each run on the events indexed raw and on the same events compact as `tenx_encoded`, as written or with the report's edit | Every object the report gives as unchanged or needing a macro in front of its search terms returns the same number of events or rows as on raw (58 on Windows, 16 on CloudTrail, 13 on FortiGate). Of the limits, punct, `tstats` on sourcetype, `NOT CASE()` (more events), and event time on CloudTrail and on FortiGate return other results than raw; a comma after the macro stops the search with its message; the rest return what raw returns on these events. Read over REST and from the files, the report gives the same verdicts and edits on every object |
 | 1.2.1 unit tests | 1016 passed, among them the field replay, the field map and its fail-safe, field comparisons written with spaces, the index time of template records, the Consume KV window, and the term that selects a template whose hash contains `*` |
 | 1.2.1 AppInspect 4.4.0: default, cloud, future, private_victoria, private_classic | 0 errors, 0 failures, 0 future failures; warnings 6, 5, 0, 6, 6 in that order |
 | 1.2.1 as packaged on Splunk 10.4.3, upgraded in place over 1.1.7 with Splunk's app install; Windows Security, OpenTelemetry demo and synthetic key=value events with their templates | every stored template kept; 64 of 75 searches unchanged; 10 now equal raw; one, a wildcard inside a word (`Se*Privilege`), follows the limit stated in the README: 3 events on raw, 662 through `tx`; after the upgrade step, records sent with 2022 event times are stored and their events expand (200 of 200) |

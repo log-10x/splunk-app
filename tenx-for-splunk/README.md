@@ -4,7 +4,7 @@ Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 throu
 
 Compact events and their template records come from the Receiver, the Log10x engine running beside a log forwarder such as Fluent Bit or Fluentd; [deploying the Receiver](https://doc.log10x.com/apps/receiver/deploy/) is described in the Log10x documentation.
 
-In compact mode every event of a source reaches Splunk and is indexed. The Receiver's rate regulator ships with no budget, so a burst reaches Splunk whole unless an operator sets one; security sources get none (see [Security Sources](https://github.com/log-10x/splunk-app/blob/main/README.md#security-sources) in the repository README). Outside Kubernetes, [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype) keys the budgets by sourcetype. Security sources with a field profile are indexed under their original sourcetype, as [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) describes, and [Sources and Routes](#sources-and-routes) lists those whose add-on fields and data models were checked against the same events indexed raw. [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks, filters or index routing.
+In compact mode every event of a source reaches Splunk and is indexed. The Receiver's rate regulator ships with no budget, so a burst reaches Splunk whole unless an operator sets one; security sources get none (see [Security Sources](https://github.com/log-10x/splunk-app/blob/main/README.md#security-sources) in the repository README). Outside Kubernetes, [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype) keys the budgets by sourcetype. As shipped, compact events are indexed under the sourcetype they arrive with, `tenx_encoded`. A security source with a field profile on its Receiver is indexed under its original sourcetype once an operator adds the props line `TRANSFORMS-tenx_type = tenx-original-sourcetype` where its events are parsed; the app ships the transform and does not set the line (step 3 of [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)). [Sources and Routes](#sources-and-routes) lists those whose add-on fields and data models were checked against the same events indexed raw. [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks, filters or index routing.
 
 ## Table of Contents
 
@@ -1842,19 +1842,23 @@ time terms before it, every other term after it.
 | not classified | A macro the tool cannot expand, `map`, `savedsearch`, a subsearch that writes search terms, a dashboard token without a default, or a shape not measured |
 | not affected | Reads none of the moved data |
 
-Searches of compact events need `tx`, except searches that count by index, host and
-source. Data models and their accelerations read the original sourcetype's fields. A compact event
-does not carry them, so data models do not count it. `tstats` reads the indexed sourcetype, which
-on a compact event stays the compact one. A `tstats` search by or on the original sourcetype
-therefore counts no compact events. The original sourcetype is in `tenx_sourcetype`, for example
-`where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`. For compact events indexed
-under their original sourcetype, [Search Cost on Compact Events](#search-cost-on-compact-events)
+The search report reads a source as moving to compact events indexed as `tenx_encoded`, as the app
+ships, and this paragraph covers those events. Searches of compact events need `tx`, except searches
+that count by index, host and source. Data models and their accelerations read the original
+sourcetype's fields. A compact event does not carry them, so data models do not count it. `tstats`
+reads the indexed sourcetype, which on a compact event stays the compact one. A `tstats` search by or
+on the original sourcetype therefore counts no compact events. The original sourcetype is in
+`tenx_sourcetype`, for example `where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`.
+Compact events indexed under their original sourcetype, with the props line of
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype), carry
+the attached fields and that sourcetype: the data models that [Sources and Routes](#sources-and-routes)
+lists for their source count them, and [Search Cost on Compact Events](#search-cost-on-compact-events)
 lists the searches that read them without `tx`.
 
-Checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0, the AWS add-on 8.3.1, the
-FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them ESCU detections, and two
-dashboards over Windows Security, CloudTrail and FortiGate events, each run on the same events raw
-and compact; the results are in the
+The report of release 1.2.2 was checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0,
+the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them
+ESCU detections, and two dashboards over Windows Security, CloudTrail and FortiGate events, each run
+on the same events raw and compact as `tenx_encoded`; the results are in the
 [listing's checks](https://github.com/log-10x/splunk-app/blob/main/splunkbase/LISTING.md#checks-run-on-this-package).
 
 ## What to Install on Each Tier
