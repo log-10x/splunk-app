@@ -18,9 +18,12 @@ after **Confirm and schedule**.
 
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
-the alert when the alert is compiled again. The **Recompile Compiled Alerts** saved search
-does that every 15 minutes for every user's alerts, through the `| tenxrecompile` command,
-so a new template reaches an alert within about 15 minutes of reaching the KV Store.
+the alert when the alert is compiled again. A new template takes three steps: the next
+**Consume KV** run, every five minutes, stores it in the KV Store; the **Recompile Compiled
+Alerts** saved search, every 15 minutes for every user's alerts, compiles it into the alerts
+whose words it carries, through the `| tenxrecompile` command; and from that run on, the
+alert selects its events. A new template therefore reaches an alert within about 15 minutes
+of reaching the KV Store.
 **Recompile all managed alerts** in the view runs the same pass at once for the current
 user. Both recompile from the search as originally written, rewrite an alert only when its
 compiled form changed, leave an alert a person edited by hand alone, and never apply a
@@ -93,8 +96,9 @@ compact data by eventtype, index alone or macro compiles as PASSTHROUGH without 
 
 ## Time
 
-The alert's time range selects on `_time`, which for a compact event is the time Splunk
-indexed it. See [Event time on compact events](README.md#event-time-on-compact-events).
+The alert's time range selects on `_time`, which for a compact event is the time in its
+original line wherever the template has a timestamp, and the time Splunk indexed it
+otherwise; an event marked `tenx_time=sender` keeps the time its sender gave it. See [Event time on compact events](README.md#event-time-on-compact-events).
 
 ## Permissions
 

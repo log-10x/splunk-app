@@ -1,13 +1,16 @@
 # Log10x App
 
-Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 through 10.6. The package passes AppInspect's Splunk Cloud checks. 10x replaces repetitive patterns with compact template hashes, cutting stored volume while maintaining full searchability.
+Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 through 10.6 and Splunk Cloud Platform (checked on 10.7). The package passes AppInspect's Splunk Cloud checks. 10x replaces repetitive patterns with compact template hashes, and this app expands them back at search time, so every event stays indexed and searchable.
 
 Compact events and their template records come from the Receiver, the Log10x engine running beside a log forwarder such as Fluent Bit or Fluentd; [deploying the Receiver](https://doc.log10x.com/apps/receiver/deploy/) is described in the Log10x documentation.
+
+In compact mode every event of a source reaches Splunk and is indexed. [Sources and Routes](#sources-and-routes) lists the security sources whose add-on fields and data models were checked against the same events indexed raw, and [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks or filters.
 
 ## Table of Contents
 
 - [Overview](#overview)
 - [Architecture](#architecture)
+- [Where the Receiver Runs](#where-the-receiver-runs)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Usage](#usage)
@@ -25,7 +28,7 @@ Compact events and their template records come from the Receiver, the Log10x eng
 
 ### What is 10x?
 
-10x reduces the bytes a Splunk licence counts. The 10x Receiver sends each event as a compact event, the hash of its template and its variable values, and sends each template once as a template record:
+10x compacts each event before Splunk indexes it, and this app expands it back at search time. Under ingest and activity-based pricing, Splunk counts the compact bytes; under workload pricing, a per-service budget keeps indexing load on budget (see [Splunk Pricing Types](https://github.com/log-10x/splunk-app/blob/main/README.md#splunk-pricing-types) in the repository README). The 10x Receiver sends each event as a compact event, the hash of its template and its variable values, and sends each template once as a template record:
 
 1. **Templates**: the static text of a pattern, with placeholders for its variable values
 2. **Compact events**: the template hash and the event's variable values
@@ -58,11 +61,12 @@ $(yyyy-MM-dd'T'HH:mm:ss.SSS'Z') INFO [main] com.example.Service - Processing req
 
 At search time, the `tenx-inflate` macro reconstructs the original event by combining the template with the variable values.
 
-The Receiver sends each template once per run, the first time it sees it, and Splunk counts it like
-any other data. After a restart, an upgrade included, it sends again each template it then sees.
-Where new templates keep arriving, as on a small or varied source, the template records can
-outweigh what compaction saves.
-On a steady source the count of templates levels off.
+The Receiver sends each template once, the first time it sees it after it starts, an upgrade
+included, and Splunk counts template records like any other data; the licence figures in the
+[listing's checks](https://github.com/log-10x/splunk-app/blob/main/splunkbase/LISTING.md#checks-run-on-this-package)
+include them. Compaction fits steady, high-volume sources, where the count of templates levels
+off. On a small or highly varied source, where new templates keep arriving, the template records
+take a larger share of what Splunk counts.
 
 ---
 
@@ -171,15 +175,20 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `appserver/static/dashboard.js` + `javascript/search/tenx_search_hook.js` | Loaded on every classic dashboard in an app that carries `dashboard.js`; routes panel searches through `/tenx-search` |
 | `/tenx-search` REST endpoint | Rewrites a search and returns an ordinary job id; what the dashboard hook calls |
 
-#### Saved Searches
+#### Background Searches
 
-| Saved search | Schedule | What it does |
-|--------------|----------|--------------|
-| Consume KV | every 5 minutes | Stores in the KV store every template record indexed since the last one it stored |
-| Backfill KV | not scheduled | The same load from the start of the index, after the KV store was emptied or restored |
-| Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile` so compiled alerts pick up new templates |
-| Rebuild Field Replay | every hour | Runs `tenxreplay`, which writes the replay macros `tx` runs |
-| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` for original sourcetypes not yet covered |
+Four saved searches run on a schedule, on the search head:
+
+| Saved search | Schedule | What it reads and does |
+|--------------|----------|------------------------|
+| Consume KV | every 5 minutes | Reads the template records indexed since the last one it stored, and stores them in the KV store. A longer interval delays new templates and skips none |
+| Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates, and rewrites an alert only when its compiled form changed |
+| Rebuild Field Replay | every hour | Runs `tenxreplay`, a `tstats` over the compact events indexed in the last 7 days, which writes the replay macros `tx` runs; it writes nothing when nothing changed |
+| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay only for an original sourcetype it does not cover yet |
+
+Two more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored, and **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does.
+
+The Overview and Health pages and the field replay searches read the `tenx-events` macro; naming the compact index there (Installation step 5) sets what they read.
 
 #### Python Scripts
 
@@ -208,11 +217,34 @@ The `tenx_dml` collection stores parsed template data with fields:
 
 ---
 
+## Where the Receiver Runs
+
+The Receiver runs in one of three documented arrangements:
+
+| Arrangement | What happens | Setup |
+|---|---|---|
+| Beside a heavy forwarder | The heavy forwarder parses the events with its add-ons and writes the chosen sourcetypes to its ingest actions file destination; Fluent Bit and the Receiver on the same host compact them, and the heavy forwarder sends the compact events to the indexers with its own outputs | [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder) |
+| Beside Fluent Bit or Fluentd, sending to the HTTP Event Collector | Fluent Bit reads the logs and hands each record to the Receiver, then sends the template records and compact events to the HTTP Event Collector (HEC) | [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver) |
+| Universal Forwarder relay lines | Fluent Bit writes the Receiver's compact events to files, with the attached fields and each event's time, and a Universal Forwarder reads them | [Universal Forwarder Relay Lines](#universal-forwarder-relay-lines) |
+
+Beside a heavy forwarder, the heavy forwarder's index-time rules (index overrides, masks such as
+`SEDCMD` and `_raw` rewrites, and `nullQueue` filters) apply before compaction, and no HEC token is
+needed. Sources whose raw events depend on index-time masks or filters go through this arrangement.
+
+With the Receiver on each host, ahead of the heavy forwarder, those rules, and the index-time rules
+of the original sourcetype on the indexers, apply to raw events only: a value such a mask hides on raw
+events is readable after expansion, and events such a filter drops are indexed and counted against
+the license. The Health page lists each original sourcetype whose index-time masks, as the search
+head's props define them, do not apply to its compact events; `tenxreplay` records them in
+`masked_at_index_time`.
+
+---
+
 ## Installation
 
 ### Prerequisites
 
-- Splunk Enterprise 9.4 through 10.6
+- Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7; see [Splunk Cloud Platform](#splunk-cloud-platform))
 - Python 3.9 or later, as shipped with those versions of Splunk
 - Admin access to install apps
 
@@ -242,7 +274,9 @@ The `tenx_dml` collection stores parsed template data with fields:
      like any indexed event; their searchable copy, written there with `collect` (sourcetype
      `stash`, source `tenx_dml_pure`), does not. Compact events (`tenx_encoded`) go to any index.
 
-5. **Point the dashboards at your compact index:** set the `tenx-events` macro, see
+5. **Point the app at your compact index:** set the `tenx-events` macro to the compact index.
+   Every `tx` search, the Overview and Health pages and the field replay searches start from this
+   macro, so it decides which indexes they read. See
    [Pointing the Pages at Your Compact Events](#pointing-the-pages-at-your-compact-events).
 
 6. **Load templates already indexed:** run the backfill search once, see
@@ -272,6 +306,27 @@ before upgrading the app:
 
 Searches on the fields of that source then use `tx`, as for any compact source (see
 [Which Searches Change When a Source Moves](#which-searches-change-when-a-source-moves)).
+
+### Keeping History Readable
+
+Compact events expand with the `tenx-inflate` macro, which is SPL and a lookup on the `tenx_dml`
+KV store collection. The app is open source under the MIT license and makes no outbound calls, so
+compact history stays readable with this app alone, whether or not a Receiver still runs.
+
+- **Templates.** The template records stay in the `tenx_dml` index, and the template store is
+  rebuilt from them, from the start of the index, with
+  `| makeresults | sendalert tenx_dml_to_kv param.from=0` (see
+  [Loading Templates Indexed Earlier](#loading-templates-indexed-earlier)). Keep the `tenx_dml`
+  index at least as long as the longest-kept compact index, or include the `tenx_dml` collection in
+  the KV store backups.
+- **Fields of the original sourcetype.** The field replay keeps an original sourcetype's fields
+  while compact events of that sourcetype remain in the indexes `tenx-events` names.
+  `replay_expire_days` in `tenx_config.conf` (400 by default; 0 keeps them for ever) sets when a
+  sourcetype with no compact event left, and unseen for that many days, loses them.
+- **Moving a source back to raw.** Send its events raw again and name them in the
+  `tenx-raw-events` macro: one `tx` search then returns the compact events of the earlier period
+  and the raw events of the later one (see
+  [Raw Events from Before the Receiver](#raw-events-from-before-the-receiver)).
 
 ### Directory Structure
 
@@ -382,20 +437,20 @@ This applies the field extraction that parses compact events into `tenx_hash`, `
 
 ### Pointing the Pages at Your Compact Events
 
-The app's Overview and Health pages read the `tenx-events` macro, and every `tx`
-search starts with it, so it limits what they read as well. Its default,
+Every `tx` search, the Overview and Health pages and the field replay searches start from the
+`tenx-events` macro, so it decides which indexes they read. Its default,
 `index=* (sourcetype::tenx_encoded OR tenx_sourcetype::*)`, finds the app's sourcetype, and every
-event that carries `tenx_sourcetype`, in every index that can be searched. Set it to the compact
-index, and add any custom sourcetype, under **Settings > Advanced search > Search macros**. Write each sourcetype in the indexed form `sourcetype::`:
-beside the prefilter `tx` adds to this clause, Splunk dropped some events matched with
-`sourcetype=`:
+event that carries `tenx_sourcetype`, in every index the searcher can read. Set it to the compact
+index, and add any custom sourcetype, under **Settings > Advanced search > Search macros**. Write
+each sourcetype in the indexed form `sourcetype::`, which matches every event beside the prefilter
+`tx` adds:
 
 ```spl
 index=my_compact_index (sourcetype::tenx_encoded OR sourcetype::my_custom_sourcetype OR tenx_sourcetype::*)
 ```
 
-Naming the index makes every panel faster. Raw events of the same sources, such as those
-indexed before the Receiver, are named in a second macro; see the next section.
+Raw events of the same sources, such as those indexed before the Receiver, are named in a second
+macro; see the next section.
 
 ### Compact Events Under the Original Sourcetype
 
@@ -570,24 +625,21 @@ The words after `tx` are ordinary SPL, applied to the expanded lines. Phrases,
 and parentheses behave as on the original data, with Splunk's precedence. The fields
 are the ones Splunk extracts from the original lines, key=value pairs and JSON alike, and those
 the original sourcetype's add-on defines (see [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)).
-
-Under `NOT` through the `tx` macro, two kinds of word can return fewer events than on
-the original lines: a wildcard inside a word (`Se*Privilege`), and `TERM()` of part of a longer
-term (`TERM(10.2.236.94)` inside `client_ip=10.2.236.94`). Outside `NOT`, both match as on the
-original lines. Under `NOT` in `| tx`, the same words give the exact opposite of the word, which
-can be more events than Splunk's own `NOT` returns on the original lines. `TERM()` of text that
-holds a major breaker, outside `NOT`, and `NOT CASE()` can return more events than on the original
-lines, never fewer. Under `NOT` through the macro, such a `TERM()` can return fewer.
 Searching an IP address, a hostname or an ID works the same way: the words go after `tx`,
-whether they are values or template text.
+whether they are values or template text. A wildcard inside a word and `TERM()` of part of a
+longer term match as on the original lines outside `NOT`; [Words Under `NOT`](#words-under-not)
+covers them under `NOT`.
 
-**Classic dashboards.** `dashboard.js` loads on every classic dashboard in the app that
-carries it and routes the panel's search through the app's REST endpoint. Panels keep
-their SPL. To cover another app's dashboards, copy the file into that app's
-`appserver/static/` and restart.
+**Classic dashboards.** `dashboard.js` loads on every classic dashboard of this app and routes
+the panel's search through the app's REST endpoint. Panels keep their SPL. Panels in other apps
+put the `tx` macro in their SPL, as Dashboard Studio panels do.
 
 **Rules.**
 
+- Schedule alerts and detections on the **Alerts** page. The compiler reads the search when it is
+  saved, flags for review the shapes that scan wider or depend on the expanded text (`NOT`, no
+  keyword, a field condition), and stores native SPL that the scheduler runs as it is (see
+  [Save-time alert compilation](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md)).
 - Time modifiers (`earliest=`, `latest=`) go before `tx`. After it they would match no
   event, so the search stops with a message saying so.
 - A search word after `tx` with a comma outside quotes, such as `4625,` in `4625, 4624`, is
@@ -612,29 +664,8 @@ their SPL. To cover another app's dashboards, copy the file into that app's
   record is one event, a count counts events, and words joined with AND can match on different lines
   of one event.
 
-When `tx` stops a search, the search fails with a message. The search bar, dashboard panels
-and Jobs show it; a REST job holds it (on Splunk 10.0 through 10.6 the job also ends FAILED), and a
-oneshot job returns it. The REST export endpoint returns it with `output_mode=xml`; with `csv`, and
-on Splunk 10.4 and 10.6 with `json`, it returns HTTP 200 and an empty body, as Splunk does for any
-search that fails while running, so treat an empty export as a failure. A scheduled alert that stops
-does not fire, and its job holds the message: on Splunk 9.4 the job ends DONE and the scheduler log
-records the run as a success with no results; on 10.4 and 10.6 the job ends FAILED and `splunkd.log`
-holds the message.
-
-**How `tx` chooses the events to expand.** Its subsearch runs `tenxprefilter` once per
-search. The command reads the search's own text, takes the words after `tx`, finds which
-templates carry each word, and selects the compact events that carry each word as a value
-or through their template. Templates are read from the KV store the expansion uses. A word a
-rendered timestamp could print, a word with a character outside a-z and 0-9, and a word carried
-by more than 5,000 templates select nothing on their own, and a `NOT`, a field comparison, or an
-`OR` with any of these selects every event in range. A run of digits narrows unless a stored
-template's timestamp could print it (a year, two digits of a time, a fraction of that length).
-The search after `tx` then applies the full terms, so the selection may be wider than
-the result, never narrower. A `tx` word search reads the template store, which adds a few seconds per
-search where it holds hundreds of thousands of templates. The answer for each word is kept in the
-`tenx_dict_cache` collection, and a later search for the same word reads only the templates stored in
-the hours since. Every template is read again once a day, after the app is installed or upgraded, and
-after the template load is run from the start of the index.
+When `tx` stops a search, the search fails with a message; see
+[When `tx` Stops a Search](#when-tx-stops-a-search) for where the message shows.
 
 **The `tx` and `tenxsearch` commands.** `| tx index=myindex sourcetype=tenx_encoded error`
 and `| tenxsearch searchstring="..."` run a rewritten search and write every event out
@@ -647,17 +678,78 @@ searches written with them keep working. The search they run must name the compa
 - Without `tx`, a keyword search over compact data returns only the events where the
   word is a value, and a search with no keywords returns compact `~hash,...` rows. Keep
   compact indexes out of default index sets and name them in searches.
-- A template appears in the dictionary when the Consume KV search stores it, every five
-  minutes. Until then its events stay compact, with `tenx_expand_refused` set to `no-template`, and a
-  search for a word of that template does not select them.
-- While the KV store is loaded again after it was emptied or restored, `tx` expands events but a
-  search for a word of a template not yet stored does not select them; the Health page shows the load.
+- A new template becomes searchable by its words in three steps: the next Consume KV run, every
+  five minutes, stores it in the dictionary; in a distributed deployment the next knowledge bundle
+  carries it to the indexers, about a minute later; from then on a word of its text selects its
+  events. Until it is stored, its events stay compact, with `tenx_expand_refused` set to
+  `no-template`. Compiled alerts take it at the next recompile, within 15 minutes.
+- With the Receiver's `templateCreateAfter` option, an event whose template the Receiver has not
+  made yet arrives as its own text, and the `tx` macro, the `| tx` command, the dashboard hook and
+  compiled alerts find it by its words (see [Events Sent as Text](#events-sent-as-text)).
+- While the KV store is loaded again after it was emptied or restored, `tx` keeps expanding events,
+  and a word of a template not yet stored selects its events once the load stores it; the Health
+  page shows the load.
 
-**Speed.** On one laptop running Splunk 10.4.3, a `tx` search over 157,228 compact events
+### Search Cost on Compact Events
+
+These searches read compact events as they are indexed, with no expansion:
+
+- `tstats` and searches that count by index, host, source or `tenx_sourcetype`, such as
+  `| tstats count where index=<index> by host`.
+- On the heavy-forwarder and Universal Forwarder file routes, a count per pattern:
+  `| tstats count where index=<index> by tenx_pattern` (see
+  [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)).
+- For Windows Security and FortiGate events indexed under their original sourcetype, the CIM data
+  models and their accelerations, through `tstats` or a `datamodel` search, with the fields the
+  Receiver attached (see [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)
+  and [Sources and Routes](#sources-and-routes)).
+
+Alerts compiled on the **Alerts** page run as native SPL, with no Python between the scheduler and
+the data, and expand only the events their prefilter selects (see
+[Save-time alert compilation](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md)).
+
+`tx` expands only the compact events its prefilter selects: those that carry a searched word as a
+value or through their template. These narrow the selection:
+
+- the index, host and the forwarder's indexed fields, written before `tx`;
+- the words after `tx`, each read against the template store;
+- a compared value written as a word as well, as in `EventCode=4625 4625`, which reads only the
+  events that carry it (see [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)).
+
+The shapes that select every event in range are listed under
+[How `tx` Chooses the Events to Expand](#how-tx-chooses-the-events-to-expand).
+
+Measured on one laptop running Splunk 10.4.3: a `tx` search over 157,228 compact events
 returned in about 1.5 to 4 seconds, where the same search over the raw lines took under a
 second. About 0.3 seconds of each is the `tenxprefilter` command and about 0.4 seconds is
 Splunk starting it. The `| tx` command, which writes every event out itself, took two to five
 times as long as the macro.
+
+### How `tx` Chooses the Events to Expand
+
+The subsearch of `tx` runs `tenxprefilter` once per search. The command reads the search's own text,
+takes the words after `tx`, finds which templates carry each word, and selects the compact events
+that carry each word as a value or through their template. Templates are read from the KV store the
+expansion uses. A word a rendered timestamp could print, a word with a character outside a-z and
+0-9, and a word carried by more than 5,000 templates select nothing on their own, and a `NOT`, a
+field comparison, or an `OR` with any of these selects every event in range. A run of digits
+narrows unless a stored template's timestamp could print it (a year, two digits of a time, a
+fraction of that length). The search after `tx` then applies the full terms, so the selection may
+be wider than the result, never narrower. A `tx` word search reads the template store, which adds a
+few seconds per search where the store has hundreds of thousands of templates. The answer for each
+word is kept in the `tenx_dict_cache` collection, and a later search for the same word reads only
+the templates stored in the hours since. Every template is read again once a day, after the app is
+installed or upgraded, and after the template load is run from the start of the index.
+
+### Words Under `NOT`
+
+Under `NOT` through the `tx` macro, two kinds of word can return fewer events than on
+the original lines: a wildcard inside a word (`Se*Privilege`), and `TERM()` of part of a longer
+term (`TERM(10.2.236.94)` inside `client_ip=10.2.236.94`). Outside `NOT`, both match as on the
+original lines. Under `NOT` in `| tx`, the same words give the exact opposite of the word, which
+can be more events than Splunk's own `NOT` returns on the original lines. `TERM()` of text that
+contains a major breaker, outside `NOT`, and `NOT CASE()` can return more events than on the original
+lines, never fewer. Under `NOT` through the macro, such a `TERM()` can return fewer.
 
 ### Basic Expansion
 
@@ -835,6 +927,27 @@ events not written` or `forward output closed with events not delivered` names e
 did not hand back to Fluent Bit, which are lost. The HEC token is read by the second Fluent Bit
 process only, and does not reach the Receiver or its log.
 
+### Running the Receiver
+
+What the path does when one part of it stops or slows:
+
+- **The Receiver restarts.** Fluent Bit keeps the records it reads on disk
+  (`storage.type filesystem`) and, with `Retry_Limit False`, sends them when the Receiver is back.
+  The Receiver and the second Fluent Bit process run in the first process's network, so restart
+  them after each restart of the first.
+- **The destination takes events slower than they come.** The Receiver logs the WARN line
+  `forward output buffer full`; events wait, and the Receiver reads more slowly.
+- **Events the Receiver did not hand back.** The ERROR lines `forward output: an event was not
+  written`, `forward output closed with events not written` and `forward output closed with events
+  not delivered` name them. Alert on these lines in the Receiver's log.
+- **An indexer restarts.** Beside a heavy forwarder with indexer acknowledgement on its output
+  (`useACK = true`), an indexer restart loses no compact event (see
+  [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)).
+- **The template store loads again.** While the KV store is loaded again after it was emptied or
+  restored, `tx` keeps expanding events, and the Health page shows the load.
+- **Consume KV stops.** `tx` warns when Consume KV failed, is still loading, or has not run for
+  fifteen minutes.
+
 ## Fields of the Original Sourcetype
 
 `tx` gives an expanded event the search-time knowledge of its original sourcetype, as its add-on
@@ -844,6 +957,33 @@ defines it: field extractions, aliases, calculated fields, lookups, event types 
 index=wineventlog `tx` tag=authentication action=failure
 index=wineventlog `tx` EventCode=4625 | stats count by user
 ```
+
+### Sources and Routes
+
+How the original sourcetype, the attached fields and the event time reach a compact event, by route:
+
+| Route | Where the Receiver runs | How `tenx_sourcetype` and the attached fields arrive | `_time` of a compact event |
+|---|---|---|---|
+| Fluent Bit or Fluentd to the HTTP Event Collector ([Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver)) | Beside the forwarder; with Fluent Bit, in its network | As HEC indexed fields: with Fluent Bit, the `splunk` output's `event_field` and the event's `fields` | The first timestamp in the original line, or the time Splunk indexed it when the line has none |
+| Heavy forwarder file destination ([Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)) | On the heavy forwarder's host | `[tenx-record-unwrap]` on the heavy forwarder, from each line | The time the heavy forwarder gave the raw event, marked `tenx_time=sender` |
+| Universal Forwarder relay lines ([Universal Forwarder Relay Lines](#universal-forwarder-relay-lines)) | Beside Fluent Bit, which writes the files a Universal Forwarder reads | `[tenx-relay-line]` and `[tenx-record-unwrap]` on the indexer or heavy forwarder that parses them | The line's time, marked `tenx_time=sender` |
+
+Sources checked against the same events indexed raw, on Splunk Enterprise 10.4.3 and Splunk Cloud
+Platform 10.7 (results in the
+[listing's checks](https://github.com/log-10x/splunk-app/blob/main/splunkbase/LISTING.md#checks-run-on-this-package)):
+
+| Source | Add-on | Through `tx` | CIM data models on compact events under the original sourcetype |
+|---|---|---|---|
+| Windows Security, rendered XML (`XmlWinEventLog`) | Splunk Add-on for Microsoft Windows 12.0.0 | Original text, and the add-on's search-time fields | Authentication, Change |
+| Windows Security, classic text (`WinEventLog:Security`) | Splunk Add-on for Microsoft Windows 12.0.0 | Original text, and the add-on's search-time fields | Authentication, Change, Endpoint (Processes) |
+| FortiGate | Fortinet FortiGate Add-on for Splunk 1.6.10 | Original text, and the add-on's search-time fields | Network_Traffic |
+| AWS CloudTrail | Splunk Add-on for AWS 8.3.1 | Original text, and the add-on's search-time fields | Searched through `tx` |
+
+The data models read compact events accelerated or not, and through `tstats`. They need the
+Receiver at release 1.1.183 or later with the source's field profile, and the one `props.conf` line
+in [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype).
+
+### Field Replay
 
 `tx` holds the rules of every original sourcetype the app has recorded in the compact indexes, up
 to `replay_max_sourcetypes` (tenx_config.conf), the busiest first. Where their rules would take more
@@ -906,11 +1046,10 @@ To set it up:
    `tenx.tenx-stdout`, which an output matching `tenx.*` indexes as a compact event at every start.
 
    Windows Security events reach the Receiver as the rendered XML of each event, one event per
-   record: the form the Windows add-on's `XmlWinEventLog` sourcetype holds. For events in files,
-   Fluent Bit's `tail` input with a multiline parser that starts a record at `<Event` gives that
-   form, the parser in a parsers file named by `Parsers_File` in `[SERVICE]`. Events read from the
-   Windows event log itself, by a Universal Forwarder's `WinEventLog` input or Fluent Bit's
-   `winevtlog` input, are outside these steps. Set `storage.path` in `[SERVICE]` as well and
+   record: the form the Windows add-on's `XmlWinEventLog` sourcetype reads. These steps read them
+   from files of rendered XML with Fluent Bit's `tail` input and a multiline parser that starts a
+   record at `<Event`, the parser in a parsers file named by `Parsers_File` in `[SERVICE]`. Set
+   `storage.path` in `[SERVICE]` as well and
    `storage.type filesystem` on the input, so a record the parser completes while the input is paused
    waits on disk:
 
@@ -958,13 +1097,8 @@ so three fields that depend on that indexing (`xmlns`, `vendor_privilege`, `priv
 on expanded events. `linecount` and `punct` are computed by Splunk from the compact text it indexes,
 so on expanded events they differ from the raw event's.
 
-With the Receiver on each host, before the heavy forwarder, the heavy forwarder's index-time rules
-do not apply to compact events: index overrides, masks (`SEDCMD`, `_raw` rewrites), `nullQueue`
-filters and index-time fields. A value such a mask hides on raw events is readable after expansion,
-and events such a filter drops are indexed and counted against the license. To keep these rules,
-[place the Receiver after the heavy forwarder's parsing](#receiver-beside-a-heavy-forwarder). The
-same holds for the index-time rules of the original sourcetype on the indexers; `tenxreplay` names
-such a mask in `masked_at_index_time`.
+Index-time rules (index overrides, masks, `nullQueue` filters and index-time fields) and where they
+apply to compact events are covered in [Where the Receiver Runs](#where-the-receiver-runs).
 
 Through `tx`, a field whose name holds `*`, such as the JSON key `"a*"`, has each value twice on an
 event the sender passed whole; on a compact event it is as on the raw event.
@@ -972,16 +1106,27 @@ event the sender passed whole; on a compact event it is as on the raw event.
 For FortiGate, the sender sets `tenx_sourcetype` to `fortigate_traffic`, `fortigate_utm`,
 `fortigate_event` or `fortigate_anomaly` by the line's `type=`.
 
-A compact event's `_time` is the first timestamp the Receiver found in the line. In a CloudTrail
-record that can be `userIdentity.sessionContext.attributes.creationDate`, which comes before
-`eventTime`.
+### Event Time by Source
 
-A FortiGate line has its date and time in two fields, `date=` and `time=`; a compact FortiGate
-event's `_time` is the line's own date and time.
+| Source | `_time` of a compact event |
+|---|---|
+| Windows Security, rendered XML | The event's `SystemTime` |
+| FortiGate | The line's own date and time, from its two fields `date=` and `time=` |
+| Any other line with a timestamp, without `tenx_time=sender` | The first timestamp the Receiver found in the line |
+| An event marked `tenx_time=sender`: the heavy-forwarder route, relay lines, or an HEC sender that sets the field | The time the sender gave the event |
+| A line without a timestamp | The time Splunk indexed it |
+
+For AWS CloudTrail, the heavy-forwarder route gives each compact event the time the heavy forwarder
+gave the raw event with its add-ons. Without `tenx_time=sender`, `_time` is the first timestamp in
+the record, which in a CloudTrail record can be
+`userIdentity.sessionContext.attributes.creationDate`, before `eventTime`.
 
 A timestamp without a year takes its year from the time the event is processed, so a replayed or
 backfilled file from an earlier year gets the wrong year. Splunk guesses the year for such lines
-too, and the two guesses can differ. The Receiver sends an event of 65,535 characters or more whole, without a template: it is licensed at its full size, and its `_time` is the time its sender gave it rather than a time in its text (see [Events Sent as Text](#events-sent-as-text)).
+too, and the two guesses can differ. A time from the line applies when it falls between 2,000 days
+before indexing and 2 days after (see
+[Event time on compact events](https://github.com/log-10x/splunk-app/blob/main/README.md#event-time-on-compact-events)).
+The Receiver sends an event of 65,535 characters or more whole, without a template: it is licensed at its full size, and its `_time` is the time its sender gave it rather than a time in its text (see [Events Sent as Text](#events-sent-as-text)).
 
 ## Which Searches Change When a Source Moves
 
@@ -1154,6 +1299,15 @@ text`, `compactFieldsKey meta` and `compactFieldsSeparator ::`. A `sourcetype` k
 Install the `_indexers` package on the parsing instance before Fluent Bit writes this format. Without
 it, the whole line is indexed and counted against the licence, and nothing expands.
 
+### Splunk Cloud Platform
+
+Checked on Splunk Cloud Platform 10.7.0.5: upgrade installs of the app, and a run with CIM 8.8.0,
+the Windows add-on 12.0.0 and the FortiGate add-on 1.6.10 over 299,196 Windows Security events in
+XML, 1,000,000 as classic text and 1,000,000 FortiGate events, each indexed raw and compact. Every
+table of the Authentication, Change, Endpoint Processes and Network_Traffic data models is equal to
+raw, and through `tx` the text, time, host and source of every Windows XML and FortiGate event equal
+the raw event's. The listing's screenshots come from this run.
+
 ## Getting Started
 
 ### Step 1: Configure the Receiver
@@ -1229,6 +1383,24 @@ index=* sourcetype=tenx_encoded earliest=-15m
 - `<hash>`: Template hash identifier
 - `<var0>`: First variable (typically epoch timestamp in milliseconds or nanoseconds)
 - `<var1>...`: Additional variable values
+
+### What Splunk Indexes for a Compact Event
+
+Splunk indexes the compact event, the template hash and the event's variable values, with the
+forwarder's metadata and any attached fields as indexed fields. `tx` and `tenx-inflate` rebuild the
+original line from the stored template at search time. A template that cannot rebuild its lines
+exactly (a back-reference, more than one timestamp, or two templates under one hash) is detected
+when stored; its events stay compact and carry `tenx_expand_refused` naming the reason, so every
+expanded line is the original line. Splunk computes `linecount` and `punct` from the compact text it
+indexes, so on expanded events they differ from the raw event's. The template records that rebuild
+the lines stay in the `tenx_dml` index; [Keeping History Readable](#keeping-history-readable) covers
+how long to keep them.
+
+Checked line by line against the same events indexed raw: through `tx`, every Windows Security XML
+and FortiGate event of the [Splunk Cloud Platform](#splunk-cloud-platform) run returns its original
+text, time, host and source, and 5,000 of 5,000
+application log lines return byte-identical through the HTTP Event Collector event and raw
+endpoints and a file input.
 
 ### Template Format
 
@@ -1392,6 +1564,18 @@ Templates indexed before the app was installed are loaded only by the
   Consume KV run, or store it at once with the search under
   [Loading Templates Indexed Earlier](#loading-templates-indexed-earlier).
 
+### When `tx` Stops a Search
+
+When `tx` stops a search, the search fails with a message. The search bar, dashboard panels
+and Jobs show it; a REST job carries it (on Splunk 10.0 through 10.6 the job also ends FAILED), and a
+oneshot job returns it. The REST export endpoint returns it with `output_mode=xml`; with `csv`, and
+on Splunk 10.4 and 10.6 with `json`, it returns HTTP 200 and an empty body, as Splunk does for any
+search that fails while running, so treat an empty export as a failure. A scheduled alert that stops
+does not fire, and its job carries the message: on Splunk 9.4 the job ends DONE and the scheduler log
+records the run as a success with no results; on 10.4 and 10.6 the job ends FAILED and `splunkd.log`
+contains the message. Alerts scheduled from the **Alerts** page run as compiled native SPL, without
+the `tx` macro.
+
 ### Expansion Returns Empty or Wrong Results
 
 1. **Check KV store has entry for hash:**
@@ -1458,8 +1642,11 @@ Templates indexed before the app was installed are loaded only by the
 This app is released under the MIT License, see [LICENSE](LICENSE). The bundled libraries
 keep their own licenses, see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
 
-Compacting events requires the Log10x Receiver, which is commercial. The app in this
-directory is MIT-licensed open source.
+Compacting events requires the Log10x Receiver. The Receiver is priced per node, at the same
+price for any volume, and runs on the built-in Free tier with no licence token on up to 10 nodes,
+with no expiry. Prices and how nodes are counted are on
+[log10x.com/pricing](https://www.log10x.com/pricing). The app in this directory is MIT-licensed
+open source.
 
 ---
 

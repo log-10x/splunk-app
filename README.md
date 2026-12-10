@@ -2,11 +2,19 @@
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-Search and visualize [compact](https://doc.log10x.com/run/transform/#compact) events in Splunk. This open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=hero) app expands compact events back to their original lines at search time, while the ingested volume, and with it the license bill, stays reduced. It runs on Splunk Enterprise 9.4 through 10.6, and the package passes AppInspect's Splunk Cloud checks.
+The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=hero) app searches, charts and alerts on [compact](https://doc.log10x.com/run/transform/#compact) events in Splunk. The 10x Receiver compacts each event before Splunk indexes it, and the app expands it back to its original line at search time, so every event stays indexed and searchable. Splunk's `license_usage.log` counted 50.5 to 53.2% fewer bytes on Windows Security and CloudTrail events than on the same events indexed raw, and 63.91% fewer on the OpenTelemetry demo's application logs, template records included in both. The app runs on Splunk Enterprise 9.4 through 10.6 and on Splunk Cloud Platform (checked on 10.7), and the package passes AppInspect's Splunk Cloud checks. [Splunk Pricing Types](#splunk-pricing-types) says what 10x does under ingest, activity-based and workload pricing.
 
 > **Blog:** [Search compact logs in Splunk using the 10x app](https://www.log10x.com/blog/cutting-splunk-log-storage/?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=blog). How Splunk stores fewer bytes and still returns the original log lines.
 
-To find optimization opportunities in your existing Splunk data, point the [Log10x MCP server](https://doc.log10x.com/apps/mcp/) at your Splunk backend with read-only credentials and ask it to run a cost POC. It pulls a representative sample via SPL, runs the 10x engine locally to rank message types, and returns a per-pattern cost and savings report with drop/compact/offload actions. Install with `claude mcp add --transport stdio --env LOG10X_API_KEY=your-api-key log10x -- npx -y log10x-mcp`.
+## Splunk Pricing Types
+
+**Ingest pricing: 10x cuts license, keeps every event.** 10x compacts events before Splunk indexes them, and this app auto-expands them at search time. Splunk counts the compact bytes against the license.
+
+**Activity-based pricing: 10x cuts ingest, keeps every event.** 10x compacts events before Splunk ingests them in the same way, and this app auto-expands them at search time.
+
+**Workload pricing: keep Splunk compute on budget.** A burst of logs from one service raises the indexing load for the whole stack. 10x caps the burst and keeps every line: 10x routes the part of a burst above the budget to low-cost storage. A budget is set once per service, and 10x enforces it before logs reach Splunk.
+
+Which searches read compact events without expanding them, and how `tx` limits the events it expands, is in [Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events).
 
 ## How It Works
 
@@ -31,7 +39,7 @@ Search bar, Dashboard Studio, saved search:  `tx` macro  -->  prefilter (tenxpre
 Classic dashboard panel:  dashboard.js hook  -->  /tenx-search rewrite  -------------------/
 ```
 
-On one laptop running Splunk 10.4.3, a `tx` search over 157,228 compact events returned in about 1.5 to 4 seconds, where the same search over the raw lines took under a second; the `| tx` command, which writes every event out itself, took two to five times as long as the macro.
+[Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read compact events without expansion, how `tx` narrows the events it expands, and a measured timing.
 
 Scheduled alerts run server-side, where the browser hook never fires. An alert created on the **Alerts** page, or through the `/tenx-alert` endpoint, is **compiled once at save time** into native SPL, a template hash prefilter plus the `tenx-inflate` macro, so the scheduler runs an ordinary saved search. This is handled by the `/tenx-alert` REST endpoint and the **Alerts** page (with a recompile pass that converts `| tx` and `| tenxsearch` alerts and refreshes prefilters as templates appear). See [SAVE_TIME_ALERTS.md](SAVE_TIME_ALERTS.md).
 
@@ -57,7 +65,9 @@ The Receiver runs in Fluent Bit's network, so restart the Receiver after each re
 With `Retry_Limit False`, Fluent Bit keeps the records it reads in the meantime and sends them when the
 Receiver is back.
 Fluent Bit's side, two processes with their buffers on disk, is in the app's README:
-[Fluent Bit Beside the Receiver](tenx-for-splunk/README.md#fluent-bit-beside-the-receiver).
+[Fluent Bit Beside the Receiver](tenx-for-splunk/README.md#fluent-bit-beside-the-receiver), and
+how the Receiver behaves through restarts and a slow destination is in
+[Running the Receiver](tenx-for-splunk/README.md#running-the-receiver).
 
 The three options live in two files of the Receiver's config folder (`$TENX_CONFIG`, mounted at
 `/etc/tenx/config` in the container image):
@@ -148,7 +158,8 @@ date, which the Receiver and Splunk complete differently (glog lines carry no ye
 lines carry only a time of day), and three lines where Splunk reads a number as a time. Where
 a template's timestamp stops at whole seconds, `_time` does too.
 
-The transform adds no licence-metered bytes: in the E21 licence run on Splunk 10.4.3 the
+The transform adds no licence-metered bytes: in the licence run published in
+[log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license) (`splunk-license/`), on Splunk 10.4.3, the
 compact events metered exactly their raw text, 74,338,244 bytes, with it on. It is a parsing
 setting, so it runs where compact events are parsed (see Step 1).
 
@@ -167,7 +178,7 @@ Asia/Kolkata, Etc/GMT-4): every line is the UTC text. A zone in the timestamp fo
 
 | Requirement | Description |
 |-------------|-------------|
-| Splunk Enterprise | 9.4 through 10.6 |
+| Splunk platform | Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7) |
 | Admin Access | Required for app installation and KV Store setup |
 
 ### Step 1: Install Splunk App
@@ -209,9 +220,11 @@ Create an index named `tenx_dml` for templates, then two HTTP Event Collector to
 
 Start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC`, `timestampMaxPerObject 1` and `groupJoinLines false` (see [Receiver-side configuration](#receiver-side-configuration)), and point your forwarder at both tokens: templates to `tenx_dml`, and each compact event as the message with the record's metadata as indexed fields. The [setup guide](https://doc.log10x.com/apps/receiver/compact/splunk/) has the Fluent Bit and Fluentd configuration.
 
-### Step 4: Point the Dashboards at Your Index
+Sources whose raw events depend on a heavy forwarder's index-time masks or filters take the arrangement beside the heavy forwarder, where those rules apply before compaction: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs).
 
-Set the `tenx-events` macro to your compact index under **Settings > Advanced search > Search macros**, for example `index=my_compact_index sourcetype::tenx_encoded`. Every `tx` search starts with this macro too, so it uses the indexed form `sourcetype::`.
+### Step 4: Point the App at Your Compact Index
+
+Set the `tenx-events` macro to the compact index under **Settings > Advanced search > Search macros**, for example `index=my_compact_index (sourcetype::tenx_encoded OR tenx_sourcetype::*)`. Every `tx` search, the Overview and Health pages and the field replay searches start from this macro, so it decides which indexes they read. Write each sourcetype in the indexed form `sourcetype::`, as in the example.
 
 Where an index also holds raw events of the same sources, such as those indexed before the Receiver, name them in the `tenx-raw-events` macro so that `tx` returns them too: see [Raw Events from Before the Receiver](tenx-for-splunk/README.md#raw-events-from-before-the-receiver).
 
@@ -246,7 +259,16 @@ index=your_logs_index `tx` | head 10
 
 ## Security Sources
 
-The `tx` macro gives expanded events the fields, event types and tags of their original sourcetype. Setup: [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype), [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier). Before a source moves, [the search report](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) lists which of a search head's saved searches, alerts and dashboard panels need an edit.
+In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all of them: the compact events and the events the Receiver sends as their own text. A per-service budget applies only to the services it is set for.
+
+The `tx` macro gives expanded events the fields, event types and tags of their original sourcetype. Windows Security and FortiGate events indexed under their original sourcetype are read by the CIM data models, accelerated or not and through `tstats`.
+
+- Sources, routes and data models: [Sources and Routes](tenx-for-splunk/README.md#sources-and-routes)
+- Index-time masks and filters: [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs)
+- Event time per source: [Event Time by Source](tenx-for-splunk/README.md#event-time-by-source)
+- Setup: [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype), [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier)
+
+Before a source moves, [the search report](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) lists which of a search head's saved searches, alerts and dashboard panels need an edit.
 
 ## Pages
 
@@ -280,6 +302,10 @@ The `tx` macro gives expanded events the fields, event types and tags of their o
 | **Overview Page** | Compact events, volume saved and reduction per source |
 | **Health Page** | Checks that events arrive, templates are stored and events expand |
 
+## Estimate the Saving on Existing Splunk Data
+
+To find optimization opportunities in your existing Splunk data, point the [Log10x MCP server](https://doc.log10x.com/apps/mcp/) at your Splunk backend with read-only credentials and ask it to run a cost POC. The server pulls a representative sample via SPL, runs the 10x engine locally to rank message types, and returns a per-pattern cost and savings report with drop/compact/offload actions. Install with `claude mcp add --transport stdio --env LOG10X_API_KEY=your-api-key log10x -- npx -y log10x-mcp`.
+
 ## Documentation
 
 For complete documentation including troubleshooting, advanced configuration, and integration guides, see:
@@ -295,17 +321,18 @@ This repository is licensed under the [MIT License](LICENSE).
 
 ### Log10x Receiver license
 
-This repository contains a Splunk app for expanding Log10x compact events. The app is open source. The Log10x Receiver that produces compact events runs on the built-in Free tier with no license token on up to 10 nodes, with no expiry; above 10 nodes it takes a paid license.
+This repository contains a Splunk app for expanding Log10x compact events. The app is open source. The Log10x Receiver that produces compact events is priced per node, at the same price for any volume, and runs on the built-in Free tier with no license token on up to 10 nodes, with no expiry. Prices and how nodes are counted are on [log10x.com/pricing](https://www.log10x.com/pricing?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=license).
 
 | Component | License |
 |-----------|---------|
 | This repository (Splunk app) | MIT (open source) |
-| Log10x Receiver | Free tier on up to 10 nodes; paid license above 10 |
+| Log10x Receiver | Free tier on up to 10 nodes; priced per node above 10 |
 
 **What this means:**
-- You can freely use, modify, and distribute this Splunk app
+- This Splunk app may be used, modified and distributed freely under the MIT License
 - The Log10x Receiver runs with no license token on up to 10 nodes
-- Above 10 nodes, the Receiver takes a paid license
+- Above 10 nodes, the Receiver is priced per node, at the same price for any volume
+- Compact events stay readable with this app alone, which makes no outbound calls: see [Keeping History Readable](tenx-for-splunk/README.md#keeping-history-readable)
 
 **Get Started:**
 - [Log10x Pricing](https://www.log10x.com/pricing?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=footer)
