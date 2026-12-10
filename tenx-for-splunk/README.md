@@ -715,8 +715,9 @@ Receiver 1.1.150 and on 19 written by Receiver 1.1.89.
 as sourcetype `tenx_dml_raw_json`, and the app reads those records without changing them. They are
 the reference the store is checked against and rebuilt from.
 
-**The check.** The **Template Store Integrity** saved search, which Health runs as check 7, compares
-the store with every template record in the index and lists three findings, each with the first
+**The check.** The **Template Store Integrity** saved search, which Health runs as check 7 when
+**Run check 7** is chosen on the page, compares the store with every template record in the index,
+of all time, and lists three findings, each with the first
 index time, host and source of every text involved and whether that text is the stored one:
 
 - a stored record whose text differs from every record indexed under its hash;

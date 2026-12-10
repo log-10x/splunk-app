@@ -112,9 +112,13 @@
   <row>
     <panel>
       <title>7. Template store against the template index</title>
+      <input type="link" token="integrity_from" searchWhenChanged="true">
+        <label>Reads every template record, all time; runs when chosen</label>
+        <choice value="0">Run check 7</choice>
+      </input>
       <search id="integrity">
         <query>index=tenx_dml sourcetype=tenx_dml_raw_json | eval template=if(template=="null" AND isnull(json_extract(_raw, "template")), "", template) | eval tenx_key=trim(templateHash), tenx_md5=md5(coalesce(template, "")) | stats min(_indextime) as tenx_first, earliest(host) as tenx_host, earliest(source) as tenx_source, count as tenx_records by tenx_key, tenx_md5 | eval tenx_row=tenx_md5."|".tenx_first."|".tenx_records."|".tenx_host."|".tenx_source | fields tenx_key, tenx_md5, tenx_row | inputlookup append=true tenx-dml-lookup | eval tenx_key=coalesce(tenx_key, _key), tenx_stored=if(isnull(tenx_row), md5(coalesce(pattern, "")), null()) | stats values(tenx_row) as tenx_rows, dc(tenx_md5) as tenx_texts, values(tenx_stored) as tenx_stored by tenx_key | eval tenx_finding=case(isnotnull(tenx_stored) AND tenx_texts==0, "stored, no template record in the index", isnotnull(tenx_stored) AND isnull(mvfind(tenx_rows, "^".tenx_stored)), "stored text differs from every indexed text", tenx_texts&gt;1, "two or more texts indexed under one hash") | where isnotnull(tenx_finding) | eval tenx_rows=coalesce(tenx_rows, "-||||") | mvexpand tenx_rows | rex field=tenx_rows "^(?&lt;tenx_md5&gt;[^|]*)\|(?&lt;tenx_first&gt;[^|]*)\|(?&lt;tenx_records&gt;[^|]*)\|(?&lt;tenx_host&gt;[^|]*)\|(?&lt;tenx_source&gt;.*)$" | eval tenx_seen=strftime(tonumber(tenx_first), "%Y-%m-%d %H:%M:%S"), tenx_in_store=case(tenx_md5=="-", "", tenx_md5==tenx_stored, "yes", true(), "no") | rename tenx_key as Template, tenx_finding as Finding, tenx_seen as "First indexed", tenx_host as Host, tenx_source as Source, tenx_records as Records, tenx_in_store as "Text stored", tenx_md5 as "Text MD5" | table Template Finding "First indexed" Host Source Records "Text stored" "Text MD5"</query>
-        <earliest>0</earliest>
+        <earliest>$integrity_from$</earliest>
         <latest></latest>
         <done>
           <condition match="'job.resultCount' == 0">
