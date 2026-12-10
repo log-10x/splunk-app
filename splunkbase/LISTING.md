@@ -207,6 +207,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 | Version | 1.3.5, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8 |
+| Log10x Receiver | 1.1.181 through 1.1.183 |
 
 Checked on each platform line:
 
@@ -266,6 +267,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 | 1.3.5 unit tests | 2,862 passed |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
+| 1.3.5 template store on Splunk Cloud Platform 10.8.0.2, the template records of the runs above, written by Receiver 1.1.183 | the template hash Consume KV computes equals the Receiver's on 9,004 of 9,004 indexed template records and 5,244 of 5,244 stored; Template Store Integrity returns no row; Template Store Writes lists each batch write of Consume KV with its user, record and status 200 |
 | 1.3.0 unit tests | 2,778 passed |
 | 1.3.0 AppInspect, offline: precert, cloud, private_victoria | 0 errors, 0 failures; warnings 6, 5 and 6 in that order |
 | 1.3.0 with engine 1.1.183 on Splunk 9.4.15, 10.0.12, 10.2.9, 10.4.3 and 10.6.0.5, each a fresh install: 8,311 Windows Security events in XML with the Receiver's Windows XML field profile and 5,000 OpenTelemetry demo lines | the same on each version: no error from the app's code in `splunkd.log`; 4,788 of 4,788 templates stored; `tx` returns every event with its original text; 8,311 of 8,311 compact Windows events indexed as `XmlWinEventLog` with 42 of 42 attached fields; Windows `_time` equal to the event's `SystemTime` on every event; the Analytics and Diagnostics panels run with no error; `live_endpoints` 3 of 3 and `live_tx_command_cr` 7 of 7. `live_tx_in_subsearch`, the field replay inside `union` included: 80 of 80 on 9.4.15, 10.4.3 and 10.6.0.5 |

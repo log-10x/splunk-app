@@ -373,6 +373,7 @@ The Universal Forwarder relay route was not run.
 
 - Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7 and 10.8; see [Splunk Cloud Platform](#splunk-cloud-platform))
 - Python 3.9 or later, as shipped with those versions of Splunk
+- The 10x Receiver at release 1.1.181 through 1.1.183 (see [Template Store Integrity](#template-store-integrity))
 - Admin access to install apps
 
 ### Installation Steps
@@ -561,8 +562,7 @@ collection.
 
 **What Consume KV stores.** Each template record carries a template hash, which the Receiver
 computes from the template text. Consume KV computes the same hash from the text of each record it
-reads (`bin/tenx_template_hash.py`; on 9,089 template records written by Receiver 1.1.183, every
-computed hash equals the one the Receiver wrote) and stores the record only when the two agree. The
+reads (`bin/tenx_template_hash.py`) and stores the record only when the two agree. The
 first text stored under a hash stays, and a different text that arrives under that hash later is
 listed and left out of the store. A template sent again with the stored text, as every Receiver
 does after a restart, writes nothing. Each record left out goes to the `tenx_dml_refused`
@@ -572,6 +572,13 @@ hash, as the first run after an upgrade does for every stored text, the record i
 `hash-mismatch`: its events stay compact with `tenx_expand_refused=hash-mismatch` until a record
 that gives the hash replaces it. The setting is `verify_template_hash = true` in
 `tenx_config.conf`.
+
+**Receiver releases.** Receiver releases 1.0.23 through 1.1.183 compute the template hash with the
+same function and encoding, and the app supports Receiver 1.1.181 through 1.1.183. On Splunk Cloud
+Platform 10.8.0.2, the hash Consume KV computes equals the Receiver's on 9,004 of 9,004 indexed
+template records and 5,244 of 5,244 stored ones, written by Receiver 1.1.183. The two hashes are
+also equal on the 9,089 records in Receiver 1.1.183's own output files, on 4,062 records written by
+Receiver 1.1.150 and on 19 written by Receiver 1.1.89.
 
 **The index record.** Every template record the Receiver sends is indexed in the `tenx_dml` index
 as sourcetype `tenx_dml_raw_json`, and the app reads those records without changing them. They are
@@ -588,11 +595,13 @@ index time, host and source of every text involved and whether that text is the 
 The search ships unscheduled. Scheduled under Edit Schedule, it becomes an alert that triggers when
 a run returns a row.
 
-**The audit report.** The **Template Store Writes** saved search lists each write to and deletion
-from the `tenx_dml` collection with its time, user, action, record key and status. The report reads
-the REST calls from splunkd's access log (`index=_internal sourcetype=splunkd_access`) and the searches
-that write with `outputlookup` from the `_audit` index, over the last seven days by default; set the
-time range to the audit period, within the retention of those two indexes.
+**The audit report.** The **Template Store Writes** saved search lists the writes to and deletions
+from the `tenx_dml` collection that splunkd's access log records
+(`index=_internal sourcetype=splunkd_access`), with time, user, action, record key and status, and
+the searches that write to the collection or its lookup with `outputlookup`, from the `_audit`
+index. On Splunk Cloud Platform 10.8.0.2 it lists each batch write of Consume KV under the user that
+ran it, with status 200. The report reads the last seven days by default; set the time range to the
+audit period, within the retention of those two indexes.
 
 **What to back up.** The `tenx_dml` index, kept as described in
 [Keeping History Readable](#keeping-history-readable), and the `tenx_dml` and `tenx_dml_refused`
