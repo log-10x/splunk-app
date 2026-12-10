@@ -831,8 +831,10 @@ class FakeSplunk(object):
 		"""A macro's acl as splunkd lists it: app sharing until an ACL write shares it."""
 		if name not in self.acl:
 			return {'sharing': 'app', 'owner': 'nobody', 'perms': {'read': ['*']}}
-		return {'sharing': self.acl[name]['sharing'], 'owner': 'nobody',
-				'perms': {'read': self.acl[name]['perms.read'].split(',')}}
+		perms = {'read': self.acl[name]['perms.read'].split(',')}
+		if self.acl[name].get('perms.write'):
+			perms['write'] = self.acl[name]['perms.write'].split(',')
+		return {'sharing': self.acl[name]['sharing'], 'owner': 'nobody', 'perms': perms}
 
 
 def run(fake, earliest='-7d'):

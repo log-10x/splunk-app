@@ -356,7 +356,7 @@ new templates and skips none.
 Every five minutes the **Consume KV** saved search stores every template record indexed since the last
 one it stored, and a run that stops is continued by the next. Its first run after an install or an
 upgrade reads every template record in the index. To load them again after the KV collection was emptied
-or restored, run this as an admin or power user:
+or restored, run this as a user with the admin or sc_admin role:
 
 ```spl
 | makeresults | sendalert tenx_dml_to_kv param.from=0

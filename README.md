@@ -217,7 +217,7 @@ Where an index also holds raw events of the same sources, such as those indexed 
 
 ### Step 5: Load Existing Templates
 
-The **Consume KV** saved search stores new templates every five minutes, and its first run after an install or an upgrade reads every template record in the index. To load them again after the KV collection was emptied or restored, run this once as an admin or power user:
+The **Consume KV** saved search stores new templates every five minutes, and its first run after an install or an upgrade reads every template record in the index. To load them again after the KV collection was emptied or restored, run this once as a user with the admin or sc_admin role:
 
 ```spl
 | makeresults | sendalert tenx_dml_to_kv param.from=0
