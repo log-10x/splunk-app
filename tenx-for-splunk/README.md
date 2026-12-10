@@ -177,14 +177,18 @@ The `tenx_dml` collection stores parsed template data with fields:
 
 #### Background Searches
 
-Four saved searches run on a schedule, on the search head:
+Five saved searches run on a schedule, on the search head, as the app's scheduled searches. The
+"Measured" column is one dispatch of each on the Splunk Cloud trial of
+[Search Cost on Compact Events](#search-cost-on-compact-events), with 405,205 compact events indexed in
+the previous 7 days, the sets' 5,244 templates and three compiled alerts.
 
-| Saved search | Schedule | What it reads and does |
-|--------------|----------|------------------------|
-| Consume KV | every 5 minutes | Reads the template records indexed since the last one it stored, and stores them in the KV store. A longer interval delays new templates and skips none |
-| Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates, and rewrites an alert only when its compiled form changed |
-| Rebuild Field Replay | every hour | Runs `tenxreplay`, a `tstats` over the compact events indexed in the last 7 days, which writes the replay macros `tx` runs; it writes nothing when nothing changed |
-| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay only for an original sourcetype it does not cover yet |
+| Saved search | Schedule | What it reads and does | Grows with | Measured |
+|--------------|----------|------------------------|------------|----------|
+| Consume KV | every 5 minutes | `\| makeresults` starts the alert action `tenx_dml_to_kv`, which reads the template records indexed since the last one it stored and stores them in the KV store, with their searchable copies. A longer interval delays new templates and skips none | New template records since the last run | 0.035 s for the search; the alert action's own time is not in that figure |
+| Recompile Compiled Alerts | every 15 minutes | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of each alert. Rewrites an alert only when its compiled form changed | Compiled alerts, their words, and stored templates | 3.8 s |
+| Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the compact indexes, all time; and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, a test of every rule on made-up events, and the writes of the replay macros | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: buckets of the compact indexes over all time | 22.4 s for a rebuild |
+| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay over the last 7 days only for an original sourcetype, or a sourcetype with a source, host or index, it does not cover yet | Compact events of the last ten minutes | 0.94 s |
+| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`, which reads from `_audit` the `tx` searches of the last 20 minutes and, for their words and those searched in the last 7 days (at most 1,000), completes the `tx` prefilter's kept answers with the template records stored since, or reads every template record for a word without one and once a day | Distinct searched words, and stored templates for the daily read | Not measured |
 
 Two more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored, and **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does.
 
@@ -211,6 +215,7 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 | `tenx_consts.py` | Default configuration constants |
 | `tenx_kv_intf.py` | KV store interface (get/create entries) |
 | `tenx_dml_intf.py` | DML sourcetype interface (submit events) |
+| `tenx_dict_warm.py` | The `tenxdictwarm` command, run every 15 minutes by the Keep Template Answers saved search: keeps the `tx` prefilter's template answers for the words searched |
 | `tenxreplay.py` | The `tenxreplay` command, run by the Rebuild Field Replay saved searches: writes the replay macros `tx` runs |
 | `tenx_replay_builder.py` | Turns the props of the original sourcetypes into the replay macros |
 | `tenx_search_report.py` | Says which saved searches, alerts and dashboard panels change when a source moves to compact events (see [Which Searches Change](#which-searches-change-when-a-source-moves)) |
@@ -693,38 +698,178 @@ searches written with them keep working. The search they run must name the compa
 
 ### Search Cost on Compact Events
 
-These searches read compact events as they are indexed, with no expansion:
+Which searches expand events depends on how a source's compact events are indexed.
 
-- `tstats` and searches that count by index, host, source or `tenx_sourcetype`, such as
-  `| tstats count where index=<index> by host`.
-- On the heavy-forwarder and Universal Forwarder file routes, a count per pattern:
-  `| tstats count where index=<index> by tenx_pattern` (see
+**Searches that read compact events as indexed.** These run without `tx` and expand nothing:
+
+- `tstats` and counts by index, host, source or `tenx_sourcetype`, on any compact event, such as
+  `| tstats count where index=<index> by host`. On the heavy-forwarder and Universal Forwarder file
+  routes, a count per pattern, `| tstats count where index=<index> by tenx_pattern` (see
   [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)).
-- For Windows Security and FortiGate events indexed under their original sourcetype, the CIM data
-  models and their accelerations, through `tstats` or a `datamodel` search, with the fields the
-  Receiver attached (see [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)
-  and [Sources and Routes](#sources-and-routes)).
+- On a source whose Receiver attaches its add-on's fields (the source's field profile) and whose
+  compact events are indexed under their original sourcetype (see
+  [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)), a
+  search written as on the raw events, without `tx`, that reads only attached fields: tags, event
+  types, field comparisons, and the CIM data models and their accelerations, through `tstats` or a
+  `datamodel` search. The first table below measures this on Windows Security XML events; the data
+  models were also checked, for equal results, on Windows Security as classic text and on FortiGate
+  (see [Sources and Routes](#sources-and-routes)).
 
-Alerts compiled on the **Alerts** page run as native SPL, with no Python between the scheduler and
-the data, and expand only the events their prefilter selects (see
-[Save-time alert compilation](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md)).
+**`tx` reads the original text.** A keyword search, a field the Receiver does not attach, and any
+search over a source without a field profile need `tx`, which expands the compact events its
+prefilter selects. Its cost is a part per search plus a part per selected event (see
+[Sizing a Search](#sizing-a-search)).
 
-`tx` expands only the compact events its prefilter selects: those that carry a searched word as a
-value or through their template. These narrow the selection:
+**Compiled alerts.** An alert saved on the **Alerts** page runs as native SPL: a prefilter of the
+template hashes that carried its words when it was compiled, then `tenx-inflate`, with no Python at
+run time (see [Save-time alert compilation](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md)).
+An alert with field conditions and no keyword has no prefilter: each run expands every compact event
+of its sourcetype in range, and the Alerts page flags it for review when it is saved.
 
-- the index, host and the forwarder's indexed fields, written before `tx`;
-- the words after `tx`, each read against the template store;
-- a compared value written as a word as well, as in `EventCode=4625 4625`, which reads only the
-  events that carry it (see [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)).
+#### What `tx` Runs
 
-The shapes that select every event in range are listed under
-[How `tx` Chooses the Events to Expand](#how-tx-chooses-the-events-to-expand).
+`tx` is a macro (`default/macros.conf`). For each search it runs four steps:
 
-Measured on one laptop running Splunk 10.4.3: a `tx` search over 157,228 compact events
-returned in about 1.5 to 4 seconds, where the same search over the raw lines took under a
-second. About 0.3 seconds of each is the `tenxprefilter` command and about 0.4 seconds is
-Splunk starting it. The `| tx` command, which writes every event out itself, took two to five
-times as long as the macro.
+1. **Prefilter.** A subsearch runs `tenxprefilter` (`bin/tenx_prefilter.py`) once. The command reads
+   the search's text from its job over REST, parses the words after `tx`, and finds the templates
+   that carry each word. The answer for a word comes from the `tenx_dict_cache` collection, completed
+   with the template records stored in the hours since it was kept; for a word with no kept answer,
+   and once a day, one search reads every template record (`| inputlookup tenx-dml-lookup`). The
+   command returns a search term that selects the compact events holding each word as a value or
+   through the hash of a template that carries it. The terms written before `tx` apply as written.
+2. **Lookup.** For each selected event, `tenx-inflate` splits the compact text into the template hash
+   and the values and looks the hash up in `tenx-dml-lookup`, the template collection, which Splunk
+   copies to the indexers with the knowledge bundle.
+3. **Rebuild.** The same macro joins the template's text and the values (`mvzip`) and renders the
+   timestamp in UTC.
+4. **Field replay.** `tenx-replay` runs the original sourcetype's search-time rules on the expanded
+   text: extractions, aliases, calculated fields, lookups, event types and tags. When the search
+   transforms its events, the replay plan the prefilter stored on the job, read back by
+   `tenxjobfield`, limits the rules to those that produce the fields the search reads (see
+   [Field Replay](#field-replay)). `extract` follows, then a `search` with the words written after
+   `tx`.
+
+Besides `tenxprefilter`, each `tx` search runs `tenxjobfield` in two subsearches, which read back
+what the prefilter stored on the job.
+
+#### Measured on Splunk Cloud Platform
+
+Splunk Cloud Platform trial stack: Splunk 10.8.0.2, one node, 4 vCPU and 6,182 MB of memory; this app
+at 1.3.5, the Windows add-on 12.0.0 and CIM 8.9.0. Each search ran five times on the raw index and
+five times on the compact index, alternating which ran first, over the set's own time range. The
+tables give the median of runs 2 to 5 of the job's run time (`runDuration`), in seconds; events read
+is the job's `scanCount`. The app's scheduled searches ran during the measurement.
+
+The sets, each indexed raw and compact:
+
+- Windows Security: 8,311 Windows Security XML events, and the same events copied 24 times with
+  shifted times and record ids, 199,464 events (258,348,104 bytes raw, 1,880 templates).
+- Application logs: 197,430 lines of the OpenTelemetry demo, Kubernetes JSON (214,841,731 bytes raw,
+  3,364 templates).
+
+Windows Security XML, 199,464 events, with the Receiver's profile `@run/fields/windows-security-xml.yaml`
+(42 attached fields) and the compact events indexed as `XmlWinEventLog`. The compact side is searched as
+typed, without `tx`, except in the last row, which read all 199,464 compact events where the raw
+search read 4,272:
+
+| Search | Raw s | Compact s | Compact / raw | Events, raw and compact | Results, raw and compact |
+|---|---|---|---|---|---|
+| `tag=authentication action=failure` | 0.544 | 0.385 | 0.71 | 2,400 and 2,400 | 2,400 and 2,400 |
+| `\| tstats summariesonly=false count from datamodel=Authentication where index=<index> by Authentication.action` | 0.840 | 0.738 | 0.88 | 3,696 and 3,696 | 2 and 2 rows |
+| `EventCode=4625 \| stats count by user` | 0.235 | 0.211 | 0.90 | 1,200 and 1,200 | 50 and 50 rows |
+| `\| tstats summariesonly=false count from datamodel=Change where index=<index> by All_Changes.object_category All_Changes.action` | 8.942 | 3.328 | 0.37 | 8,448 and 8,448 | 5 and 5 rows |
+| `` `tx` tag=authentication action=failure `` | 0.528 | 135.440 | 256 | 2,400 and 2,400 | 2,400 and 2,400 |
+
+Without a field profile, compact events indexed as `tenx_encoded`, searched through `tx` (the `tstats`
+rows run without it, by `tenx_sourcetype` on the compact side). Every row returned the same number
+of events and of results on both sides:
+
+| Set | Search | Raw s | `tx` s | `tx` / raw | Events read, raw and `tx` |
+|---|---|---|---|---|---|
+| Application, 197,430 | `info` (56,353 events) | 0.990 | 15.197 | 15.3 | 56,353 and 126,041 |
+| Application, 197,430 | `action` (20 events) | 0.166 | 2.167 | 13.1 | 20 and 160 |
+| Application, 197,430 | `kubernetes.container_name=cart` | 0.601 | 17.785 | 29.6 | 39,914 and 197,430 |
+| Application, 197,430 | `kubernetes.container_name=cart cart` | 0.686 | 6.460 | 9.4 | 39,914 and 39,927 |
+| Application, 197,430 | `\| stats count by kubernetes.container_name` | 1.031 | 13.706 | 13.3 | 197,430 and 197,430 |
+| Application, 197,430 | `\| timechart span=1d count by kubernetes.container_name` | 1.103 | 14.457 | 13.1 | 197,430 and 197,430 |
+| Application, 197,430 | `\| tstats count by host source` | 0.139 | 0.143 | 1.03 | 197,430 and 197,430 |
+| Windows, 8,311 | `tag=authentication action=failure` | 0.279 | 5.660 | 20.3 | 178 and 8,311 |
+| Windows, 8,311 | `EventCode=4663` | 0.629 | 6.041 | 9.6 | 7,649 and 8,311 |
+| Windows, 8,311 | `\| stats count by EventCode` | 0.435 | 3.350 | 7.7 | 8,311 and 8,311 |
+| Windows, 199,464 | `images` (45,456 events) | 1.109 | 24.680 | 22.3 | 45,456 and 46,921 |
+| Windows, 199,464 | `anonymous` (24 events) | 0.228 | 3.638 | 15.9 | 24 and 24 |
+| Windows, 199,464 | `tag=authentication action=failure` | 0.568 | 103.495 | 182 | 4,272 and 199,464 |
+| Windows, 199,464 | `EventCode=4663` | 12.258 | 111.508 | 9.1 | 183,576 and 199,464 |
+| Windows, 199,464 | `EventCode=4663 4663` | 11.637 | 104.162 | 9.0 | 183,576 and 183,576 |
+| Windows, 199,464 | `\| stats count by EventCode` | 6.574 | 50.673 | 7.7 | 199,464 and 199,464 |
+| Windows, 199,464 | `\| timechart span=1d count by EventCode` | 6.787 | 51.201 | 7.5 | 199,464 and 199,464 |
+| Windows, 199,464 | `\| tstats count by host source` | 0.136 | 0.142 | 1.05 | 199,464 and 199,464 |
+| Windows, 199,464 | `\| tstats count by sourcetype` (raw), `by tenx_sourcetype` (compact) | 0.129 | 0.141 | 1.10 | 199,464 and 199,464 |
+
+The ratio follows the events read. A word selects its events and the events of the templates that
+carry it; a field comparison or a tag selects every compact event in range (see
+[How `tx` Chooses the Events to Expand](#how-tx-chooses-the-events-to-expand)), where Splunk reads
+only the raw events that hold the index terms of the comparison.
+
+Compiled alerts, one run each, dispatched as saved searches, against the same word typed on the raw
+index and through `tx` (medians from the table above). Each returned the same events as the raw
+search:
+
+| Set | Word | Raw s | Compiled alert s | `tx` s | Events |
+|---|---|---|---|---|---|
+| Application, 197,430 | `action` | 0.166 | 0.466 | 2.167 | 20 |
+| Windows, 8,311 | `account` | 0.167 | 0.537 | 2.516 | 20 |
+| Windows, 199,464 | `anonymous` | 0.228 | 0.562 | 3.638 | 24 |
+
+`field_narrowing` in `tenx_config.conf` sets whether a field comparison narrows the events `tx`
+selects; it is `false` as shipped. With `splunk`, the compact events must hold the index terms Splunk
+requires of raw events for the comparison; with `true`, the value is read as a word. Medians of runs 2
+and 3, results equal to raw in every cell:
+
+| Search | `false` | `splunk` | `true` |
+|---|---|---|---|
+| Application, `kubernetes.container_name=cart` | 17.785 s, 197,430 read | 5.977 s, 39,927 read | 7.024 s, 39,927 read |
+| Windows 199,464, `EventCode=4663` | 111.508 s, 199,464 read | 106.015 s, 183,576 read | 103.951 s, 183,576 read |
+| Windows 199,464, `tag=authentication action=failure` | 103.495 s, 199,464 read | 103.206 s, 199,464 read | 102.836 s, 199,464 read |
+
+With `splunk`, the tag search showed on every run the warning that Splunk's index terms for the
+comparison could not be read.
+
+#### Sizing a Search
+
+A search that reads compact events as indexed took 0.37 to 1.10 times the raw time in the tables
+above, and reads nothing from the template store.
+
+The time of a `tx` search is a part per search plus the events its prefilter selects times a time per
+event:
+
+- **Per search.** A `tx` saved search that read no event took 2.1 to 2.3 s, of which 1.5 s was the
+  subsearch where the prefilter runs (the job's `dispatch.evaluate.search`). Searches that expanded 20
+  to 24 events took 2.2 to 3.6 s.
+- **Events selected.** The events read on the compact side (`scanCount`). They follow the words: in the
+  tables, a word read 1.0 to 8 times the events that hold it, and a field comparison or a tag every
+  event in range.
+- **Per selected event,** on this one node, from the two Windows sets (199,464 and 8,311 events, the
+  difference in time over the difference in events): `stats count by EventCode` 0.25 ms; the tag
+  search, which runs the add-on's event types and tags, 0.51 ms; `EventCode=4663`, which returns every
+  event with its fields, 0.55 ms. Application logs, 197,430 events, less 2.2 s per search: 0.06 ms for
+  `stats` and `timechart`, 0.08 ms for the field search that returns events. The same searches on the
+  raw events: 0.005 to 0.07 ms per event read.
+- **Field replay** is the largest step per event. In the tables, the Windows tag search took about
+  twice the time of `stats count by EventCode` over the same 199,464 events (103.5 s against 50.7 s),
+  and on Splunk Enterprise 10.4.3 with the FortiGate add-on (100,000 events) field replay was 72 to 75%
+  of a `tx` search's indexer CPU. Searches that transform their events run only the rules behind the
+  fields they read.
+- **Template store.** The store in these runs held the sets' templates, 3,364 and 1,880, and the
+  prefilter's template read is inside the per-search figure above. A read of every template record
+  grows with the number of templates: on Splunk Enterprise 10.4.3 it took about 10 CPU-seconds of the search head at 403,196
+  templates. A word with a kept answer reads only the records stored since; the "Keep Template
+  Answers" search keeps the answers of the words every role searches (see
+  [Background Searches](#background-searches)).
+
+The per-event figures come from one node; how the expansion divides across several indexers was not
+measured. For a daily volume, the events a search selects are the events in its time range that its
+words select: the Windows sets average 1,295 bytes of raw text per event, the application set 1,088.
 
 ### How `tx` Chooses the Events to Expand
 
@@ -736,11 +881,13 @@ expansion uses. A word a rendered timestamp could print, a word with a character
 field comparison, or an `OR` with any of these selects every event in range. A run of digits
 narrows unless a stored template's timestamp could print it (a year, two digits of a time, a
 fraction of that length). The search after `tx` then applies the full terms, so the selection may
-be wider than the result, never narrower. A `tx` word search reads the template store, which adds a
-few seconds per search where the store has hundreds of thousands of templates. The answer for each
-word is kept in the `tenx_dict_cache` collection, and a later search for the same word reads only
-the templates stored in the hours since. Every template is read again once a day, after the app is
-installed or upgraded, and after the template load is run from the start of the index.
+be wider than the result, never narrower. A `tx` word search reads the template store (see
+[Sizing a Search](#sizing-a-search)). The answer for each word is kept in the `tenx_dict_cache`
+collection, which admin and sc_admin write: their searches keep the answers of their words, and the
+"Keep Template Answers" search, every 15 minutes, keeps those of the words any role searched in the
+last 7 days. A search for a word with a kept answer reads only the templates stored in the hours
+since. Every template is read again once a day, after the app is installed or upgraded, and after
+the template load is run from the start of the index.
 
 ### Words Under `NOT`
 

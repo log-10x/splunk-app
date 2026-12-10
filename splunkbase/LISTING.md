@@ -115,11 +115,16 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >   dashboard panels of a search head run unchanged after a source moves to compact events, and
 >   which need `tx`.
 >
-> **Search cost**: data models and `tstats` read compact Windows Security and FortiGate events
-> indexed under their original sourcetype without expansion, and counts by index, host, source
-> or `tenx_sourcetype` read any compact event as indexed. Alerts compiled on the Alerts page run
-> as native SPL. `tx` expands only the events its words select. A classic dashboard expands
-> 20,000 events in about 5 seconds.
+> **Search cost**: `tstats` and counts by index, host, source or `tenx_sourcetype` read any
+> compact event as indexed. On Windows Security XML events whose Receiver attaches the add-on's
+> fields, indexed under their original sourcetype, tag, field and CIM data model searches written
+> without `tx` returned the same results as on the raw events in 0.37 to 0.90 of the raw time
+> (Splunk Cloud Platform, 199,464 events). `tx` reads the original text: it expands the events its
+> words select, at about 2 seconds per search plus a time per expanded event. Through `tx`, keyword
+> searches took 13 to 22 times the raw time, counts over every event 7 to 13 times, and a field
+> comparison or tag, which expands every event in range, up to 182 times. Alerts compiled on the
+> Alerts page run as native SPL. Tables and per-event figures:
+> https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#search-cost-on-compact-events
 >
 > **Network**: the app makes no outbound calls. It talks only to the local splunkd.
 >
