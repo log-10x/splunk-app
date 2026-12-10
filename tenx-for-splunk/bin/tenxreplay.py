@@ -149,13 +149,23 @@ def listed_entries(reply, names=None):
 	return sorted(out, key=lambda x: json.dumps(x, sort_keys=True, default=str))
 
 
+# The roles that may change a macro tenxreplay writes, as metadata/default.meta gives the shipped ones.
+WRITERS = ('admin', 'sc_admin')
+
+
 def shared_with_everyone(acl):
-	"""Whether a macro listing's acl shares it with every app and lets every role read it."""
+	"""
+	Whether a macro listing's acl shares it with every app, lets every role read it and lets no role
+	outside WRITERS change it.
+	"""
 	acl = acl or {}
-	read = (acl.get('perms') or {}).get('read') or []
-	if isinstance(read, str):
-		read = [r.strip() for r in read.split(',')]
-	return acl.get('sharing') == 'global' and '*' in read
+	perms = acl.get('perms') or {}
+
+	def roles(key):
+		value = perms.get(key) or []
+		return [r.strip() for r in value.split(',')] if isinstance(value, str) else list(value)
+
+	return acl.get('sharing') == 'global' and '*' in roles('read') and set(roles('write')) <= set(WRITERS)
 
 
 @Configuration()
@@ -616,7 +626,8 @@ class TenxReplayCommand(GeneratingCommand):
 				changed.append(name)
 			# Checked on every rebuild, not only after a create: an ACL write that failed once (the
 			# rebuild stops there) left the macro shared with this app only, and the rewrite in any
-			# other app would fail with "macro cannot be found".
+			# other app would fail with "macro cannot be found". A macro whose write list names a role
+			# outside WRITERS gets the same ACL as a new one.
 			if not shared.get(name):
 				self._share(name)
 				changed.append('acl:' + name)
@@ -693,7 +704,7 @@ class TenxReplayCommand(GeneratingCommand):
 
 	def _share(self, name):
 		self._rest(self._macro_path(name) + '/acl', {'sharing': 'global', 'owner': 'nobody', 'perms.read': '*',
-													 'perms.write': 'admin,sc_admin,power'})
+													 'perms.write': ','.join(WRITERS)})
 
 	def _write_plan(self, have, selection):
 		"""

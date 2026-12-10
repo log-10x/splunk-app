@@ -76,9 +76,14 @@ def selects(definition, event):
 class TestTheMarker:
 	def test_compact_events_are_found_by_indexed_fields_alone(self):
 		definition = macro('tenx-events')
-		assert definition == 'index=* (sourcetype::tenx_encoded OR tenx_sourcetype::*)'
+		assert definition == '(sourcetype::tenx_encoded OR tenx_sourcetype::*)'
 		# no field=value term, which Splunk would check against the text of every event it reads
-		assert '=' not in definition.replace('index=*', '')
+		assert '=' not in definition
+
+	def test_it_names_no_index(self):
+		# a search of it reads the indexes the searching role searches by default, until an admin names the
+		# compact index in its definition
+		assert not re.search(r'\bindex\s*(?:=|::)', macro('tenx-events'), re.I)
 
 	@pytest.mark.parametrize('event, found', [
 		({'sourcetype': 'tenx_encoded'}, True),

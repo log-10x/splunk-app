@@ -289,9 +289,10 @@ Splunk Web serves the new dashboard script. The app keeps its local settings: th
 macro, saved search schedules and the template collection. The app and the Receiver can be
 upgraded in either order.
 
-A `tenx-events` macro set on an earlier version keeps its value. Add `tenx_sourcetype::*` to its
-sourcetype clause, as the default now has it, so `tx` also reads compact events that carry
-`tenx_sourcetype` under another sourcetype.
+Where the `tenx-events` macro was never set, the pages and `tx` read the indexes each role
+searches by default; set it to the compact index. A `tenx-events` macro set on an earlier version
+keeps its value. Add `tenx_sourcetype::*` to its sourcetype clause, as the default now has it, so
+`tx` also reads compact events that carry `tenx_sourcetype` under another sourcetype.
 
 The field map tool and its saved searches, Field Map Events Without Fields and Field Map Dropped
 Events, are no longer part of the app. Where a field map is installed, move its source off the map
@@ -411,7 +412,7 @@ new templates and skips none.
 Every five minutes the **Consume KV** saved search stores every template record indexed since the last
 one it stored, and a run that stops is continued by the next. Its first run after an install or an
 upgrade reads every template record in the index. To load them again after the KV collection was emptied
-or restored, run this as an admin or power user:
+or restored, run this as a user with the admin or sc_admin role:
 
 ```spl
 | makeresults | sendalert tenx_dml_to_kv param.from=0
@@ -439,11 +440,11 @@ This applies the field extraction that parses compact events into `tenx_hash`, `
 
 Every `tx` search, the Overview and Health pages and the field replay searches start from the
 `tenx-events` macro, so it decides which indexes they read. Its default,
-`index=* (sourcetype::tenx_encoded OR tenx_sourcetype::*)`, finds the app's sourcetype, and every
-event that carries `tenx_sourcetype`, in every index the searcher can read. Set it to the compact
-index, and add any custom sourcetype, under **Settings > Advanced search > Search macros**. Write
-each sourcetype in the indexed form `sourcetype::`, which matches every event beside the prefilter
-`tx` adds:
+`(sourcetype::tenx_encoded OR tenx_sourcetype::*)`, names no index: it finds the app's sourcetype,
+and every event that carries `tenx_sourcetype`, in the indexes the searching role searches by
+default. Set it to the compact index, and add any custom sourcetype, under **Settings > Advanced
+search > Search macros**. Write each sourcetype in the indexed form `sourcetype::`, which matches
+every event beside the prefilter `tx` adds:
 
 ```spl
 index=my_compact_index (sourcetype::tenx_encoded OR sourcetype::my_custom_sourcetype OR tenx_sourcetype::*)
@@ -1187,8 +1188,7 @@ and compact; the results are in the
 In a distributed deployment, run `$SPLUNK_HOME/bin/slim partition tenx-for-splunk-<version>.tar.gz`
 once, on a clean copy of the package. Its `_indexers` package holds the parsing settings and
 schedules no search; it goes on the indexers and on heavy forwarders. The search heads take the
-`_search_heads` package or the whole app. The `_forwarders` package it also writes is not used: on
-a heavy forwarder it logs error lines at restart. `slim` prints "Undefined setting" warnings for
+`_search_heads` package or the whole app. `slim` prints "Undefined setting" warnings for
 settings it does not know, among them `python.required` and `INGEST_EVAL`, and each archive it
 writes holds a folder with the package archive inside.
 

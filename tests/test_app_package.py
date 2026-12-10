@@ -147,15 +147,16 @@ class TestSplunkbaseListingRules:
 	def test_package_id_matches_the_folder(self):
 		assert conf('app.conf').get('package', 'id') == os.path.basename(APP)
 
-	def test_the_manifest_names_the_app_and_the_three_workloads(self):
-		# slim partition (Splunk's packaging toolkit) reads targetWorkloads to give search heads, indexers and
-		# forwarders their own package; the indexer and forwarder packages keep the parsing settings only.
+	def test_the_manifest_names_the_app_and_its_two_workloads(self):
+		# slim partition (Splunk's packaging toolkit) reads targetWorkloads to give search heads and indexers
+		# their own package; the indexer package keeps the parsing settings only and serves heavy forwarders
+		# too. Universal Forwarders take nothing of the app.
 		import json
 		m = json.load(open(os.path.join(APP, 'app.manifest'), encoding='utf-8'))
 		assert m['schemaVersion'] == '2.0.0'
 		assert m['info']['id']['name'] == os.path.basename(APP)
 		assert m['info']['id']['version'] == conf('app.conf').get('id', 'version')
-		assert m['targetWorkloads'] == ['_search_heads', '_indexers', '_forwarders']
+		assert m['targetWorkloads'] == ['_search_heads', '_indexers']
 		assert '_distributed' in m['supportedDeployments'] and '_search_head_clustering' in m['supportedDeployments']
 
 	def test_scripts_find_their_libraries_next_to_themselves(self):
@@ -184,11 +185,26 @@ class TestPackageHygiene:
 		for name in ('LICENSE', 'THIRD_PARTY_NOTICES'):
 			assert os.path.getsize(os.path.join(APP, name)) > 0, name
 
-	def test_only_admins_and_power_users_write_the_template_store(self):
+	def test_only_admins_write_the_template_store(self):
 		meta = open(os.path.join(APP, 'metadata', 'default.meta')).read()
-		for stanza in ('collections/tenx_dml', 'transforms/tenx-dml-lookup', 'props'):
-			block = meta.split('[' + stanza + ']', 1)[1].split('\n[', 1)[0]
-			assert 'write : [ * ]' not in block, stanza
+		for stanza in ('', 'collections/tenx_dml', 'collections/tenx_dict_cache', 'transforms/tenx-dml-lookup', 'props'):
+			block = meta.split('[' + stanza + ']\n', 1)[1].split('\n[', 1)[0]
+			assert re.search(r'^access = read : \[ \* \], write : \[ admin, sc_admin \]$', block, re.M), stanza
+
+	def test_every_write_list_names_the_admin_roles_alone(self):
+		# The template collection, its cache, the lookup and the shared macros change how events read for every
+		# user; Consume KV and the scheduled rebuilds write them as the app's scheduled searches.
+		meta = open(os.path.join(APP, 'metadata', 'default.meta')).read()
+		writes = re.findall(r'write : \[([^\]]*)\]', meta)
+		assert writes
+		for listed in writes:
+			assert [r.strip() for r in listed.split(',')] == ['admin', 'sc_admin'], listed
+
+	def test_the_collections_without_a_stanza_take_the_app_default(self):
+		meta = open(os.path.join(APP, 'metadata', 'default.meta')).read()
+		for name in conf('collections.conf').sections():
+			if '[collections/%s]' % name not in meta:
+				assert '[]\naccess = read : [ * ], write : [ admin, sc_admin ]' in meta, name
 
 	def test_no_handler_logs_the_raw_request(self):
 		# The request payload carries the caller's session token.
