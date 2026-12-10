@@ -1,6 +1,6 @@
 <form version="1.1" theme="light">
   <label>Health</label>
-  <description>Six checks that compact events arrive, their templates are stored and events expand to their original text.</description>
+  <description>Seven checks that compact events arrive, their templates are stored as indexed and events expand to their original text.</description>
   <fieldset submitButton="false">
     <input type="time" token="t" searchWhenChanged="true">
       <label>Time range</label>
@@ -107,6 +107,46 @@
         <option name="rangeValues">[0.5]</option>
         <option name="underLabel">of the latest 2,000 compact events</option>
       </single>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>7. Template store against the template index</title>
+      <search id="integrity">
+        <query>index=tenx_dml sourcetype=tenx_dml_raw_json | eval template=if(template=="null" AND isnull(json_extract(_raw, "template")), "", template) | eval tenx_key=trim(templateHash), tenx_md5=md5(coalesce(template, "")) | stats min(_indextime) as tenx_first, earliest(host) as tenx_host, earliest(source) as tenx_source, count as tenx_records by tenx_key, tenx_md5 | eval tenx_row=tenx_md5."|".tenx_first."|".tenx_records."|".tenx_host."|".tenx_source | fields tenx_key, tenx_md5, tenx_row | inputlookup append=true tenx-dml-lookup | eval tenx_key=coalesce(tenx_key, _key), tenx_stored=if(isnull(tenx_row), md5(coalesce(pattern, "")), null()) | stats values(tenx_row) as tenx_rows, dc(tenx_md5) as tenx_texts, values(tenx_stored) as tenx_stored by tenx_key | eval tenx_finding=case(isnotnull(tenx_stored) AND tenx_texts==0, "stored, no template record in the index", isnotnull(tenx_stored) AND isnull(mvfind(tenx_rows, "^".tenx_stored)), "stored text differs from every indexed text", tenx_texts&gt;1, "two or more texts indexed under one hash") | where isnotnull(tenx_finding) | eval tenx_rows=coalesce(tenx_rows, "-||||") | mvexpand tenx_rows | rex field=tenx_rows "^(?&lt;tenx_md5&gt;[^|]*)\|(?&lt;tenx_first&gt;[^|]*)\|(?&lt;tenx_records&gt;[^|]*)\|(?&lt;tenx_host&gt;[^|]*)\|(?&lt;tenx_source&gt;.*)$" | eval tenx_seen=strftime(tonumber(tenx_first), "%Y-%m-%d %H:%M:%S"), tenx_in_store=case(tenx_md5=="-", "", tenx_md5==tenx_stored, "yes", true(), "no") | rename tenx_key as Template, tenx_finding as Finding, tenx_seen as "First indexed", tenx_host as Host, tenx_source as Source, tenx_records as Records, tenx_in_store as "Text stored", tenx_md5 as "Text MD5" | table Template Finding "First indexed" Host Source Records "Text stored" "Text MD5"</query>
+        <earliest>0</earliest>
+        <latest></latest>
+        <done>
+          <condition match="'job.resultCount' == 0">
+            <unset token="show_integrity"></unset>
+          </condition>
+          <condition>
+            <set token="show_integrity">1</set>
+          </condition>
+        </done>
+      </search>
+      <single>
+        <search base="integrity">
+          <query>stats dc(Template) as n</query>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="colorMode">block</option>
+        <option name="useColors">1</option>
+        <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
+        <option name="rangeValues">[0.5]</option>
+        <option name="underLabel">template hashes whose stored text and indexed records disagree; should be 0</option>
+      </single>
+    </panel>
+    <panel depends="$show_integrity$">
+      <title>Template store findings</title>
+      <table>
+        <search base="integrity">
+          <query>fields *</query>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
+        <option name="count">20</option>
+      </table>
     </panel>
   </row>
   <row>
