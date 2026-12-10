@@ -208,7 +208,7 @@ Four saved searches run on a schedule, on the search head:
 | Saved search | Schedule | What it reads and does |
 |--------------|----------|------------------------|
 | Consume KV | every 5 minutes | Reads the template records indexed since the last one it stored, and stores them in the KV store. A longer interval delays new templates and skips none |
-| Recompile Compiled Alerts | every 15 minutes, and after a Consume KV run that stores a new template | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates, and rewrites an alert only when its compiled form changed |
+| Recompile Compiled Alerts | every 15 minutes, after a Consume KV run that stores a new template, and after a field replay that changes what the search rewrite chooses for an index | Runs `tenxrecompile`, which compiles each alert made on the Alerts page again so it picks up new templates, and rewrites an alert only when its compiled form changed |
 | Rebuild Field Replay | every hour | Runs `tenxreplay`, a `tstats` over the compact events indexed in the last 7 days, which writes the replay macros `tx` runs; it writes nothing when nothing changed |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay only for an original sourcetype it does not cover yet |
 
@@ -237,7 +237,7 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 | `tenx_tls.py` | The certificate check of every call to splunkd, from `server.conf` |
 | `tenx_consts.py` | Default configuration constants |
 | `tenx_kv_intf.py` | KV store interface (get/create entries) |
-| `tenx_dml_intf.py` | DML sourcetype interface (submit events) |
+| `tenx_template_hash.py` | The template hash the Receiver writes, computed from a template's text |
 | `tenxreplay.py` | The `tenxreplay` command, run by the Rebuild Field Replay saved searches: writes the replay macros `tx` runs |
 | `tenx_replay_builder.py` | Turns the props of the original sourcetypes into the replay macros |
 | `tenx_search_report.py` | Says which saved searches, alerts and dashboard panels change when a source moves to compact events (see [Which Searches Change](#which-searches-change-when-a-source-moves)) |
@@ -379,7 +379,8 @@ tenx-for-splunk/
 │   ├── macros.conf              # SPL macros, including tx
 │   ├── props.conf               # Sourcetype definitions
 │   ├── restmap.conf, web.conf   # The /tenx-search and /tenx-alert endpoints
-│   ├── savedsearches.conf       # Consume KV, Backfill KV, Recompile Compiled Alerts, Rebuild Field Replay,
+│   ├── savedsearches.conf       # Consume KV, Backfill KV, Template Store Gap, Template Store Integrity,
+│   │                            # Template Store Writes, Recompile Compiled Alerts, Rebuild Field Replay,
 │   │                            # Rebuild Field Replay When New
 │   ├── searchbnf.conf, server.conf  # Command help; tenx_config and tenx_replay replicated in a search head cluster
 │   ├── tenx_config.conf         # App configuration
@@ -451,7 +452,7 @@ or restored, run this as a user with the admin or sc_admin role:
 ```
 
 The **Backfill KV** saved search holds the same search; the **Run** button does not fire its alert
-action, so run the search above. A run that stops before it ends leaves stored and copied what it
+action, so run the search above. A run that stops before it ends leaves stored what it
 finished, and the next run continues; the Health page shows the last run that did not finish.
 
 The Health page counts the template hashes indexed against those stored; `tx` warns
@@ -1582,8 +1583,8 @@ index=* sourcetype=tenx_encoded earliest=-15m
 Splunk indexes the compact event, the template hash and the event's variable values, with the
 forwarder's metadata and any attached fields as indexed fields. `tx` and `tenx-inflate` rebuild the
 original line from the stored template at search time. A template that cannot rebuild its lines
-exactly (a back-reference, more than one timestamp, or two templates under one hash) is detected
-when stored; its events stay compact and carry `tenx_expand_refused` naming the reason, so every
+exactly (a back-reference, more than one timestamp, or a stored text that does not give its
+template hash) is detected when stored; its events stay compact and carry `tenx_expand_refused` naming the reason, so every
 expanded line is the original line. Splunk computes `linecount` and `punct` from the compact text it
 indexes, so on expanded events they differ from the raw event's. The template records that rebuild
 the lines stay in the `tenx_dml` index; [Keeping History Readable](#keeping-history-readable) covers
@@ -1606,8 +1607,9 @@ Every event the Receiver puts in an index, and what Splunk's `license_usage.log`
 | Template record, `{"templateHash":...,"template":...}` | The Receiver, once per template after each start | `tenx_dml`, `tenx_dml_raw_json` | Its whole text | 3,194,224 bytes for 2,988 records, on Splunk Enterprise 10.4.3 (the same row) |
 | Event sent as text | The Receiver, for an event of 65,535 characters or more, or under `templateCreateAfter` | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
 
-The app itself writes no event into any index. The template store, its load checkpoint and the `tx`
-word cache are the KV store collections `tenx_dml`, `tenx_kv_state` and `tenx_dict_cache`; the
+The app itself writes no event into any index. The template store, the template records Consume KV did not
+store, its load checkpoint and the `tx` word cache are the KV store collections `tenx_dml`,
+`tenx_dml_refused`, `tenx_kv_state` and `tenx_dict_cache`; the
 replay macros and the compiled alerts are configuration. The reduction in
 [Measured Licence Reduction by Source](#measured-licence-reduction-by-source) comes from the compact
 events and the template records, both counted in full.
@@ -1687,6 +1689,7 @@ The `tenx_dml_builder.py` script converts Java SimpleDateFormat to Splunk strfti
 | `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/` | KV store operations |
 | `/servicesNS/{owner}/{app}/storage/collections/data/{collection}/batch_save` | Write template records in batches |
 | `/servicesNS/nobody/{app}/search/jobs/export` | Read the template records indexed since the checkpoint |
+| `/servicesNS/nobody/{app}/saved/searches/Recompile%20Compiled%20Alerts/dispatch` | Start the recompile after a run that stored a new template |
 
 ### Certificate Checks on splunkd Calls
 

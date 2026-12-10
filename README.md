@@ -297,7 +297,7 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 | Page | What it shows |
 |------|---------------|
 | **Overview** | Compact events for the chosen time range, the event text volume they save and the reduction of the event text, template records not counted, per index and source type; a row opens a `tx` search of that source. Sizes are estimated from a sample of the events; event counts are exact. |
-| **Health** | Six checks, from compact events arriving to every event expanding, including that a search returns the same event as was indexed, and the template store's last load. When there are any, the page lists templates the app refuses to expand and source types with index-time masks in the search head's props. |
+| **Health** | Seven checks, from compact events arriving to every event expanding and the template store against the template index, including that a search returns the same event as was indexed, and the template store's last load. When there are any, the page lists templates the app refuses to expand, template records the app did not store, and source types with index-time masks in the search head's props. |
 | **Search** | Splunk's search page; write `tx` in front of the search terms. |
 | **Alerts** | Compile a search into a scheduled alert that runs as native SPL. |
 
@@ -317,9 +317,9 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 | **Alerts Page** | Compiles, reviews and recompiles save-time alerts |
 | **Template Store** | The templates searches use to expand events, in the `tenx_dml` KV store collection |
 | **tenx-inflate Macro** | Expands each compact event with its template |
-| **Consume KV Search** | Scheduled search storing new templates in the template store |
+| **Consume KV Search** | Scheduled search storing new templates in the template store, each only when its text gives its template hash |
 | **Backfill KV Search** | The same template load from the start of the index, after the template store was emptied or restored |
-| **Recompile Compiled Alerts Search** | Runs `tenxrecompile` every 15 minutes |
+| **Recompile Compiled Alerts Search** | Runs `tenxrecompile` every 15 minutes, and after a Consume KV run that stores a new template |
 | **Rebuild Field Replay Searches** | Run `tenxreplay` every hour, and every five minutes for sourcetypes not yet covered |
 | **Overview Page** | Compact events, volume saved and reduction per source |
 | **Health Page** | Checks that events arrive, templates are stored and events expand |
