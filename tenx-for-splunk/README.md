@@ -75,36 +75,85 @@ In the first two rows the Receiver compacts each set with the five arguments of
 [Receiver-side configuration](https://github.com/log-10x/splunk-app/blob/main/README.md#receiver-side-configuration),
 and Splunk indexes the compact events beside the same events sent raw. The third row is the
 published benchmark run: the 10x engine 1.1.139 wrote the compact events to files with lines of
-one event grouped, and a Universal Forwarder read them. The reduction counts the compact events
-plus one send of every template record, against the raw events.
+one event grouped, and a Universal Forwarder read them. In the last four rows, Receiver 1.1.183
+compacts public data sets with the source's field profile (see
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)),
+and the bytes are counted on the event text sent to the HTTP Event Collector, the text Splunk
+indexes as `_raw`; these four sets were not indexed on a stack. Each row gives two reductions
+against the raw events: the compact events plus one send of every template record, and the
+compact events plus two sends of every template record, as after one Receiver restart. The second
+figure adds the row's template record bytes once more to the bytes counted.
 
-| Source | Events | Raw bytes | Compact event bytes | Template records | Reduction, template records included | Receiver, app, Splunk | How the bytes were counted |
-|---|---:|---:|---:|---:|---:|---|---|
-| Windows Security in XML (`XmlWinEventLog`), five hosts | 8,311 | 10,744,067 | 1,983,272 | 1,880 records, 2,404,772 bytes | 59.2% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | The event text sent to the HTTP Event Collector, which Splunk indexes as `_raw`; 8,311 of 8,311 events indexed on each side, every compact event expanded through `tx` |
-| OpenTelemetry demo application logs (Kubernetes JSON) | 197,430 | 214,841,731 | 74,802,265 | 3,364 records, 2,889,931 bytes | 63.8% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | As above; 197,430 of 197,430 events indexed on each side, every compact event expanded through `tx` |
-| OpenTelemetry demo application logs, through a Universal Forwarder | 197,430 lines in 157,228 events | 214,841,731 | 74,338,244 | 2,988 records, 3,194,224 bytes | 63.9% | Engine 1.1.139, app 1.1.5, Splunk Enterprise 10.4.3 | Splunk's `license_usage.log`, `type=Usage` lines by index ([log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), `results-2026-10-10`) |
+| Source | Events | Raw bytes | Compact event bytes | Template records | Reduction, template records sent once | Reduction, template records sent twice | Receiver, app, Splunk | How the bytes were counted |
+|---|---:|---:|---:|---:|---:|---:|---|---|
+| Windows Security in XML (`XmlWinEventLog`), five hosts | 8,311 | 10,744,067 | 1,983,272 | 1,880 records, 2,404,772 bytes | 59.2% | 36.8% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | The event text sent to the HTTP Event Collector, which Splunk indexes as `_raw`; 8,311 of 8,311 events indexed on each side, every compact event expanded through `tx` |
+| OpenTelemetry demo application logs (Kubernetes JSON) | 197,430 | 214,841,731 | 74,802,265 | 3,364 records, 2,889,931 bytes | 63.8% | 62.5% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | As above; 197,430 of 197,430 events indexed on each side, every compact event expanded through `tx` |
+| OpenTelemetry demo application logs, through a Universal Forwarder | 197,430 lines in 157,228 events | 214,841,731 | 74,338,244 | 2,988 records, 3,194,224 bytes | 63.9% | 62.4% | Engine 1.1.139, app 1.1.5, Splunk Enterprise 10.4.3 | Splunk's `license_usage.log`, `type=Usage` lines by index ([log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), `results-2026-10-10`) |
+| Windows Security as classic text (`WinEventLog:Security`), Boss of the SOC v1: 26.5 hours of 1,757 hosts | 559,673 | 599,999,157 | 112,621,574 | 1,096 records, 1,383,969 bytes | 81.0% | 80.8% | Receiver 1.1.183 with the `windows-security-classic` profile; not indexed | The event text sent to the HTTP Event Collector, counted on the payload; every compact event expanded offline with the app's template parsing and equal to its raw event |
+| Windows Security in XML (`XmlWinEventLog:Security`), Splunk attack_data `redline-local-state-security-xml.log`: 30 minutes of one host, 97% of them event 4663 | 249,867 | 308,403,618 | 55,103,188 | 22,320 records, 27,797,954 bytes | 73.1% | 64.1% | Receiver 1.1.183 with the `windows-security-xml` profile; not indexed | As in the row above |
+| FortiGate traffic (`fortigate_traffic`), Boss of the SOC v1: 53.8 hours of one firewall | 1,120,630 | 599,999,785 | 260,454,097 | 389 records, 183,743 bytes | 56.6% | 56.5% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row |
+| FortiGate UTM (`fortigate_utm`), Boss of the SOC v1: the whole export, 28 days of one firewall | 257,477 | 148,252,772 | 49,877,767 | 3,202 records, 1,859,956 bytes | 65.1% | 63.8% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row; 34 events sent as text, counted at their full size |
 
-The figures hold for the release named in each row; Receiver 1.1.183 loads a security
+The figures are those of the release named in each row; Receiver 1.1.183 loads a security
 symbol library beside its default one. On the raw side, the text sent to the HTTP Event Collector
 and what `license_usage.log` counted for the same OpenTelemetry lines are the same 214,841,731
-bytes. Without the template records, the compact events are 81.5% smaller than raw on the Windows
-set and 65.2% smaller on the application logs. On 199,464 events made of the Windows set copied
-24 times, the Receiver gave the same compact text, 48,089,024 bytes, with its Windows XML field
-profile and without it; the fields the profile attaches add no licence bytes (see
-[What Splunk Counts](#what-splunk-counts)).
+bytes. Without the template records, the compact events are 81.5% smaller than raw on the
+8,311-event Windows set and 65.2% smaller on the application logs. On 199,464 events made of that
+Windows set copied 24 times, the Receiver gave the same compact text, 48,089,024 bytes, with its
+Windows XML field profile and without it; the fields a profile attaches are indexed fields and add
+no licence bytes (see [What Splunk Counts](#what-splunk-counts)).
 
 Template records are a cost per Receiver start, counted in bytes of template records. A Receiver
 sends each template once, the first time it sees it after it starts, so each start adds the template
-records of the templates its events use, once. The cost does not grow with the number of events; it
-grows with the number of templates, as new ones appear. Measured:
+records of the templates its events use, once. The cost grows with the number of templates, as new
+ones appear, and how fast they appear depends on the source. Measured with Receiver 1.1.183, each
+template counted from the first event that uses it, in the order the source wrote its events:
 
-| Source | Events | Templates | Template record bytes per start |
-|---|---:|---:|---:|
-| Windows Security in XML | 8,311 | 1,880 | 2,404,772 |
-| Windows Security in XML, the same shapes copied 24 times | 199,464 | 1,880 | 2,404,772 |
-| OpenTelemetry demo application logs | 197,430 | 3,364 | 2,889,931 |
+| Source | Events | Template records | Template record bytes as a share of raw bytes | Reduction, template records sent once | Reduction, template records sent twice |
+|---|---:|---:|---:|---:|---:|
+| Windows Security in XML, five hosts | 8,311 | 1,880 | 22.4% | 59.2% | 36.8% |
+| OpenTelemetry demo application logs | 197,430 | 3,364 | 1.3% | 63.8% | 62.5% |
+| Windows Security as classic text, Boss of the SOC v1 | 10,000 | 154 | 2.0% | 79.3% | 77.3% |
+| | 100,000 | 453 | 0.56% | 80.7% | 80.2% |
+| | 300,000 | 811 | 0.33% | 80.9% | 80.6% |
+| | 559,673 | 1,096 | 0.23% | 81.0% | 80.8% |
+| Windows Security in XML, attack_data | 10,000 | 362 | 3.6% | 78.9% | 75.3% |
+| | 30,000 | 1,959 | 6.4% | 76.1% | 69.7% |
+| | 100,000 | 7,850 | 7.8% | 74.8% | 67.0% |
+| | 249,867 | 22,320 | 9.0% | 73.1% | 64.1% |
+| FortiGate traffic, Boss of the SOC v1 | 10,000 | 266 | 2.3% | 54.3% | 51.9% |
+| | 100,000 | 383 | 0.34% | 56.2% | 55.9% |
+| | 300,000 | 389 | 0.11% | 56.5% | 56.4% |
+| | 1,120,630 | 389 | 0.03% | 56.6% | 56.5% |
+| FortiGate UTM, Boss of the SOC v1 | 30,000 | 89 | 0.29% | 66.4% | 66.1% |
+| | 100,000 | 3,174 | 3.2% | 63.2% | 60.0% |
+| | 257,477 | 3,202 | 1.25% | 65.1% | 63.8% |
 
-These are measured sets of events, and none of them is a full day of a production source.
+On the FortiGate traffic set the count of templates levels off: 389 templates from 300,000 events
+to the last of its 1,120,630, and a second send of every template costs 0.03 points. On the classic
+Windows set new templates keep arriving through the 26.5 hours, more slowly than events, and their
+share of the raw bytes falls from 2.0% at 10,000 events to 0.23% at 559,673. On the attack_data XML
+set the count does not level off. The Receiver keeps the object path that each 4663 event names, a
+file or a registry key, as template text, so each new path makes a new template. Template records
+reach 9.0% of the raw bytes there, and a second send takes the reduction from 73.1% to 64.1%. On
+the FortiGate UTM set the count stays at 89 templates for the first 30,000 events; 3,004 of its
+3,202 templates belong to web filter events, most of them from a web scan in the data whose
+requested URLs are template text.
+
+By this measure a poor fit is a source whose events name many distinct paths, URLs or other
+open-ended values that become template text: its templates keep arriving, and each Receiver start
+sends the ones its events use again. A source with a steady set of event shapes, such as the
+FortiGate traffic set, is the fit. The estimate in the repository README
+([Estimate the Saving on Existing Splunk Data](https://github.com/log-10x/splunk-app/blob/main/README.md#estimate-the-saving-on-existing-splunk-data))
+runs the 10x engine on a sample of the events already in Splunk; whether a source's templates level
+off shows only over a full day of it. For that, send one full day of the source through one
+Receiver and read three figures: the reduction of the event text by index and source type on the
+Overview page, which leaves template records out; the bytes of the `tenx_dml` index, where the
+template records arrive, in `license_usage.log`; and the count of template records by hour in
+`tenx_dml`, which shows whether new templates stop arriving. Each further Receiver start adds up
+to that day's template record bytes again.
+
+These are measured public and lab sets, and none of them comes from a production estate.
 
 ---
 
@@ -1642,7 +1691,7 @@ For FortiGate, the sender sets `tenx_sourcetype` to `fortigate_traffic`, `fortig
 | Source | `_time` of a compact event |
 |---|---|
 | Windows Security, rendered XML | The event's `SystemTime` |
-| FortiGate | The line's own date and time, from its two fields `date=` and `time=`: equal to the raw event's on every FortiGate event of the [Splunk Cloud Platform](#splunk-cloud-platform) check |
+| FortiGate | Without a syslog header before `date=`, the line's own date and time, from its two fields `date=` and `time=`: equal to the raw event's on every FortiGate event of the [Splunk Cloud Platform](#splunk-cloud-platform) check. With a syslog header before `date=` (`Aug 01 00:00:24 192.168.250.1 date=2016-08-01 time=00:00:24 ...`), the header's month, day and time, which carry no year: on 1,378,073 of 1,378,073 compact events of the Boss of the SOC v1 FortiGate sets in [Measured Licence Reduction by Source](#measured-licence-reduction-by-source), written in 2016 and processed by the Receiver in 2026, the year is 2026, and on the 7,047 whose header differs from `time=` by a second, the time is the header's |
 | Any other line with a timestamp, without `tenx_time=sender` | The first timestamp the Receiver found in the line |
 | An event marked `tenx_time=sender`: the heavy-forwarder route, relay lines, or an HEC sender that sets the field | The time the sender gave the event |
 | A line without a timestamp | The time Splunk indexed it |
