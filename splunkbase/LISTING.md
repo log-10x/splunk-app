@@ -122,15 +122,19 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >   dashboard panels of a search head run unchanged after a source moves to compact events, and
 >   which need `tx`.
 >
-> **Search cost**: `tstats` and counts by index, host, source or `tenx_sourcetype` read any
-> compact event as indexed. On Windows Security XML events whose Receiver attaches the add-on's
-> fields, indexed under their original sourcetype, tag, field and CIM data model searches written
-> without `tx` returned the same results as on the raw events in 0.37 to 0.90 of the raw time
-> (Splunk Cloud Platform, 199,464 events). `tx` reads the original text: it expands the events its
-> words select, at about 2 seconds per search plus a time per expanded event. Through `tx`, keyword
-> searches took 13 to 22 times the raw time, counts over every event 7 to 13 times, and a field
-> comparison or tag, which expands every event in range, up to 256 times. Alerts compiled on the
-> Alerts page run as native SPL. Tables and per-event figures:
+> **Search cost**, by source setup (Splunk Cloud Platform trial stack, one node). On a source with
+> the Receiver's field profile, indexed under its original sourcetype, detections, tag, field and CIM
+> data model searches run as typed, without `tx`: on 199,464 Windows Security XML events they returned
+> the same results as on the raw events in 0.37 to 0.90 of the raw time, and on 197,430 application
+> log lines a field search took 0.50 s against 0.57 s and a `stats` 0.50 s against 1.17 s. `tstats` and
+> counts by index, host, source or `tenx_sourcetype` read any compact event as indexed. Free-text
+> search through `tx`, on any source, reads the original text: it expands the events its words select,
+> at about 2 seconds per search plus a time per expanded event, and keyword searches took 9 to 22
+> times the raw time. On a source without a field profile, a field comparison, a tag or a count through
+> `tx` expands every event in range: counts took 7 to 13 times the raw time and field comparisons and
+> tags up to 182 times (256 times for the tag search written through `tx` on the profiled Windows
+> set, which takes it as typed); the field profile is the setup under which they run as typed. Alerts compiled
+> on the Alerts page run as native SPL. Tables, processor time and per-event figures:
 > https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#search-cost-on-compact-events
 >
 > **Network**: the app makes no outbound calls. It talks only to the local splunkd.

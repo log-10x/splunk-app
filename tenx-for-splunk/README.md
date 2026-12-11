@@ -51,12 +51,15 @@ The app provides the infrastructure to:
   [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)), takes
   these searches as typed, without `tx`: they read the attached fields, and on the measured sets they
   returned the raw index's results and scanned no more events than on it (see
-  [Measured on Splunk Cloud Platform](#measured-on-splunk-cloud-platform) and
-  [Events Scanned](#events-scanned)).
+  [Sources with a Field Profile, Searched as Typed](#sources-with-a-field-profile-searched-as-typed)
+  and [Events Scanned](#events-scanned)).
 - **Free-text search.** `tx` in front of the words, on any source, and for the fields a profile does
-  not attach. `tx` expands the events its prefilter selects: the events of the templates that carry a
-  word, and every compact event in range for a field comparison or a tag. On a source without a
-  profile, a compiled alert with no keyword also reads every compact event in range.
+  not attach. `tx` expands the events its prefilter selects, the events of the templates that carry a
+  word (see [Free-Text Search Through `tx`](#free-text-search-through-tx-on-any-source)).
+- **Field and tag searches on a source without a profile.** Through `tx`, a field comparison, a tag
+  or a `stats` expands every compact event in range, and so does a compiled alert with no keyword (see
+  [Field and Tag Searches Through `tx` on a Source Without a Field Profile](#field-and-tag-searches-through-tx-on-a-source-without-a-field-profile)).
+  The field profile, with the original sourcetype, is the setup under which they run as typed.
 - **Index size of the profile.** The attached fields add no licence bytes and do add index size:
   8,311 Windows Security events took 2.684 MB on disk raw, 1.781 MB compact and 3.863 MB compact with
   the profile (see [Indexing CPU and Index Size](#indexing-cpu-and-index-size)).
@@ -1116,36 +1119,206 @@ searches written with them keep working. The search they run must name the compa
 
 ### Search Cost on Compact Events
 
-Which searches expand events depends on how a source's compact events are indexed.
+What a search costs on compact events depends on the source's setup and on whether the search reads
+the original text. The measurements below come in three groups, in this order:
 
-**Searches that read compact events as indexed.** These run without `tx` and expand nothing:
+1. [Sources with a field profile](#sources-with-a-field-profile-searched-as-typed): detections, data
+   models, field searches and `stats` written as on the raw events, without `tx`.
+2. [Free-text search through `tx`](#free-text-search-through-tx-on-any-source), on any source: a
+   keyword, a phrase, or a search that reads the event text.
+3. [Field and tag searches through `tx` on a source without a field profile](#field-and-tag-searches-through-tx-on-a-source-without-a-field-profile),
+   which expand every compact event in range.
 
-- `tstats` and counts by index, host, source or `tenx_sourcetype`, on any compact event, such as
-  `| tstats count where index=<index> by host`. On the heavy-forwarder and Universal Forwarder file
-  routes, a count per pattern, `| tstats count where index=<index> by tenx_pattern` (see
-  [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)).
+#### Measured on Splunk Cloud Platform
+
+Splunk Cloud Platform trial stack: Splunk 10.8.0.2, one node, 4 vCPU and 6,182 MB of memory; this app
+at 1.3.5, the Windows add-on 12.0.0 and CIM 8.9.0. Each search ran five times on the raw index and
+five times on the compact index, alternating which ran first, over the set's own time range. The
+tables give the median of runs 2 to 5 of the job's run time (`runDuration`), in seconds; events read
+is the job's `scanCount`. The app's scheduled searches ran during the measurement.
+
+The sets, each indexed raw and compact:
+
+- Windows Security: 8,311 Windows Security XML events, and the same events copied 24 times with
+  shifted times and record ids, 199,464 events (258,348,104 bytes raw, 1,880 templates).
+- Application logs: 197,430 lines of the OpenTelemetry demo, Kubernetes JSON (214,841,731 bytes raw,
+  3,364 templates).
+
+Processor time is measured for a mix of searches run back to back, raw and compact, on the same
+stack. Each mix ran its searches in passes for at least 100 seconds an arm, in the order raw, compact,
+raw, compact, with 20 seconds between arms and 60 seconds idle before and after. CPU is read from
+`_introspection` (the splunkd processes and the host, sampled every 10 seconds), net of the idle
+arms' mean; a pass is one run of every search in the mix, and a figure per search is the figure per
+pass divided by the searches in the mix. Two runs were made: in the first, all 915 jobs returned the
+same numbers of events and results as the raw side, and each event search returned the same event
+times; in the second, all 576 jobs returned the same numbers of events and results as the raw side.
+Two limits apply to every processor table. Hostwide reports 2 cores on this stack where
+`server/info` reports 4, so the host and splunkd columns are not on one scale. The splunkd figures
+come from samples every 10 seconds, which miss a search process that ends between two samples, as
+most raw searches here do (0.2 to 1.2 s each).
+
+#### Sources with a Field Profile, Searched as Typed
+
+These searches run without `tx` and expand nothing:
+
 - On a source whose Receiver attaches its add-on's fields (the source's field profile) and whose
   compact events are indexed under their original sourcetype (see
   [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)), a
   search written as on the raw events, without `tx`, that reads only attached fields: tags, event
-  types, field comparisons, and the CIM data models and their accelerations, through `tstats` or a
-  `datamodel` search. The first table below measures this on Windows Security XML events; the data
-  models were also checked, for equal results, on Windows Security as classic text and on FortiGate
-  (see [Sources and Routes](#sources-and-routes)).
+  types, field comparisons, `stats`, and the CIM data models and their accelerations, through `tstats`
+  or a `datamodel` search. The tables below measure this on Windows Security XML events and on
+  application logs; the data models were also checked, for equal results, on Windows Security as
+  classic text and on FortiGate (see [Sources and Routes](#sources-and-routes)).
+- On any compact event, with a profile or without one, `tstats` and counts by index, host, source or
+  `tenx_sourcetype`, such as `| tstats count where index=<index> by host`. On the heavy-forwarder and
+  Universal Forwarder file routes, a count per pattern, `| tstats count where index=<index> by tenx_pattern`
+  (see [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)).
 
-**`tx` reads the original text.** A keyword search, a search that reads the event text (such as a
-notable event's drilldown, a contributing-events search or a correlation search on words of the raw
-event), a field the Receiver does not attach, and any search over a source without a field profile
-take `tx` in front of their terms; without it they read the compact text. `tx` expands the compact
-events its prefilter selects, and gives the add-on's fields that the Receiver does not attach. Its
-cost is a part per search plus a part per selected event (see [Sizing a Search](#sizing-a-search)).
+Windows Security XML, 199,464 events, with the Receiver's profile `@run/fields/windows-security-xml.yaml`
+(42 field names over the set, 15.9 attached to an event on average) and the compact events indexed as
+`XmlWinEventLog`, searched as typed, without `tx`:
+
+| Search | Raw s | Compact s | Compact / raw | Events, raw and compact | Results, raw and compact |
+|---|---|---|---|---|---|
+| `tag=authentication action=failure` | 0.544 | 0.385 | 0.71 | 2,400 and 2,400 | 2,400 and 2,400 |
+| `\| tstats summariesonly=false count from datamodel=Authentication where index=<index> by Authentication.action` | 0.840 | 0.738 | 0.88 | 3,696 and 3,696 | 2 and 2 rows |
+| `EventCode=4625 \| stats count by user` | 0.235 | 0.211 | 0.90 | 1,200 and 1,200 | 50 and 50 rows |
+| `\| tstats summariesonly=false count from datamodel=Change where index=<index> by All_Changes.object_category All_Changes.action` | 8.942 | 3.328 | 0.37 | 8,448 and 8,448 | 5 and 5 rows |
+
+A source with the profile takes these searches as typed. Written through `tx` instead, the tag search
+read all 199,464 compact events where the raw search read 4,272, and took 135.440 s against 0.528 s
+raw (256 times), with 2,400 and 2,400 events and results.
+
+Application logs, 197,430 lines, with the Receiver's profile `@run/fields/kubernetes-json.yaml` (six
+field names, `stream` and five `kubernetes.*` fields) and the compact events indexed as
+`otel_k8s_json`, searched as typed, without `tx`. The field search read 39,292 compact events where
+the raw search read 39,914:
+
+| Search | Raw s | Compact s | Compact / raw | Events, raw and compact | Results, raw and compact |
+|---|---|---|---|---|---|
+| `kubernetes.container_name=cart` | 0.574 | 0.501 | 0.87 | 39,292 and 39,292 | 39,292 and 39,292 |
+| `\| stats count by kubernetes.container_name` | 1.174 | 0.499 | 0.43 | 197,430 and 197,430 | 36 and 36 rows |
+
+`tstats` by host and source, on the sets indexed as `tenx_encoded`, without `tx` (by `tenx_sourcetype`
+on the compact side where the raw search reads `sourcetype`):
+
+| Set | Search | Raw s | Compact s | Compact / raw | Events read, raw and compact |
+|---|---|---|---|---|---|
+| Application, 197,430 | `\| tstats count by host source` | 0.139 | 0.143 | 1.03 | 197,430 and 197,430 |
+| Windows, 199,464 | `\| tstats count by host source` | 0.136 | 0.142 | 1.05 | 199,464 and 199,464 |
+| Windows, 199,464 | `\| tstats count by sourcetype` (raw), `by tenx_sourcetype` (compact) | 0.129 | 0.141 | 1.10 | 199,464 and 199,464 |
+
+Processor time for the profiled sets. The Windows mix is the detection and data model searches,
+typed; the application mix is a hunting mix of one keyword through `tx` and two searches typed:
+
+| Mix | Passes, raw and compact | splunkd CPU-s per pass, raw and compact | Host CPU-s per pass, raw and compact | splunkd CPU-s per search, raw and compact | Host CPU-s per search, raw and compact |
+|---|---|---|---|---|---|
+| Windows 199,464 with the profile, typed: the four searches of the Windows table above and `\| datamodel Authentication Authentication search \| search index=<index> \| stats count by Authentication.action` (first run) | 18 and 30 | 1.062 and 0.339 | 4.765 and 2.842 | 0.212 and 0.068 | 0.953 and 0.568 |
+| Application with the profile: `` `tx` action ``, and `kubernetes.container_name=cart` and `\| stats count by kubernetes.container_name` typed (second run) | 65 and 47 | 0.098 and 0.445 | 1.722 and 2.035 | 0.033 and 0.148 | 0.574 and 0.678 |
+
+The attached fields add index size: with the profile, the 8,311 Windows events took 3.863 MB of
+hot buckets against 2.684 MB raw (see [Indexing CPU and Index Size](#indexing-cpu-and-index-size)).
+
+#### Free-Text Search Through `tx`, on Any Source
+
+A keyword search, a search that reads the event text (such as a notable event's drilldown, a
+contributing-events search or a correlation search on words of the raw event), a field the Receiver
+does not attach, and any search over a source without a field profile take `tx` in front of their
+terms; without it they read the compact text. `tx` expands the compact events its prefilter selects,
+and gives the add-on's fields that the Receiver does not attach. Its cost is a part per search plus
+a part per selected event (see [Sizing a Search](#sizing-a-search)). A word selects its events and the
+events of the templates that carry it.
+
+Keywords through `tx`. On the sets without a profile, indexed as `tenx_encoded`, every row returned
+the same number of events and of results on both sides; on the application set with the profile,
+`action` returned 20 and 20 events and results:
+
+| Set | Search | Raw s | `tx` s | `tx` / raw | Events read, raw and `tx` |
+|---|---|---|---|---|---|
+| Application, 197,430 | `info` (56,353 events) | 0.990 | 15.197 | 15.3 | 56,353 and 126,041 |
+| Application, 197,430 | `action` (20 events) | 0.166 | 2.167 | 13.1 | 20 and 160 |
+| Application, 197,430, with the profile | `action` (20 events) | 0.167 | 1.648 | 9.9 | 20 and 181 |
+| Application, 197,430 | `kubernetes.container_name=cart cart`, a field comparison with a word of its value | 0.686 | 6.460 | 9.4 | 39,914 and 39,927 |
+| Windows, 199,464 | `images` (45,456 events) | 1.109 | 24.680 | 22.3 | 45,456 and 46,921 |
+| Windows, 199,464 | `anonymous` (24 events) | 0.228 | 3.638 | 15.9 | 24 and 24 |
+| Windows, 199,464 | `EventCode=4663 4663`, a field comparison with a word of its value | 11.637 | 104.162 | 9.0 | 183,576 and 183,576 |
 
 **Compiled alerts.** An alert saved on the **Alerts** page runs as native SPL: a prefilter of the
 template hashes that carried its words when it was compiled, then `tenx-inflate`, with no Python at
 run time (see [Save-time alert compilation](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md)).
 Recompile Compiled Alerts compiles it again after a Consume KV run that stores a new template, at a
-run every 15 minutes when a template or another input of the compile changed, and at least once a day. An alert with field conditions and no keyword has no prefilter: each run expands every compact event
-of its sourcetype in range, and the Alerts page flags it for review when it is saved.
+run every 15 minutes when a template or another input of the compile changed, and at least once a
+day. Alerts with a keyword, saved through the **Alerts** page's endpoint on the sets without a profile
+and run ad hoc five times each, against the same search on the raw index (medians of runs 2 to 5);
+each returned the same events as the raw search. The compiler reads a field name that contains a dot as
+a search term, so `kubernetes.container_name=cart` compiled with a prefilter of the templates that
+carry `cart`:
+
+| Set | Alert search | Raw s | Compiled alert s | Events read, raw and compiled | Events |
+|---|---|---|---|---|---|
+| Application, 197,430 | `action` | 0.169 | 0.456 | 20 and 160 | 20 |
+| Application, 197,430 | `kubernetes.container_name=cart` | 0.637 | 10.436 | 39,914 and 39,927 | 39,292 |
+| Windows, 8,311 | `account` | 0.170 | 0.561 | 20 and 28 | 20 |
+| Windows, 199,464 | `anonymous` | 0.173 | 0.560 | 24 and 24 | 24 |
+
+#### Field and Tag Searches Through `tx` on a Source Without a Field Profile
+
+These figures are for sources without a field profile, whose compact events are indexed as
+`tenx_encoded`. A field comparison, a tag or a `stats` through `tx` there selects every compact event
+in range (see [How `tx` Chooses the Events to Expand](#how-tx-chooses-the-events-to-expand)), where
+Splunk reads only the raw events that hold the index terms of the comparison, and the ratio follows
+the events read. A field profile on the Receiver, with the compact events indexed under their original
+sourcetype, is the setup under which the same searches run as typed, without `tx`, as measured in
+[Sources with a Field Profile, Searched as Typed](#sources-with-a-field-profile-searched-as-typed).
+
+Field, tag and `stats` searches through `tx`, on sources without a field profile. Every row returned
+the same number of events and of results on both sides:
+
+| Set | Search | Raw s | `tx` s | `tx` / raw | Events read, raw and `tx` |
+|---|---|---|---|---|---|
+| Application, 197,430 | `kubernetes.container_name=cart` | 0.601 | 17.785 | 29.6 | 39,914 and 197,430 |
+| Application, 197,430 | `\| stats count by kubernetes.container_name` | 1.031 | 13.706 | 13.3 | 197,430 and 197,430 |
+| Application, 197,430 | `\| timechart span=1d count by kubernetes.container_name` | 1.103 | 14.457 | 13.1 | 197,430 and 197,430 |
+| Windows, 8,311 | `tag=authentication action=failure` | 0.279 | 5.660 | 20.3 | 178 and 8,311 |
+| Windows, 8,311 | `EventCode=4663` | 0.629 | 6.041 | 9.6 | 7,649 and 8,311 |
+| Windows, 8,311 | `\| stats count by EventCode` | 0.435 | 3.350 | 7.7 | 8,311 and 8,311 |
+| Windows, 199,464 | `tag=authentication action=failure` | 0.568 | 103.495 | 182 | 4,272 and 199,464 |
+| Windows, 199,464 | `EventCode=4663` | 12.258 | 111.508 | 9.1 | 183,576 and 199,464 |
+| Windows, 199,464 | `\| stats count by EventCode` | 6.574 | 50.673 | 7.7 | 199,464 and 199,464 |
+| Windows, 199,464 | `\| timechart span=1d count by EventCode` | 6.787 | 51.201 | 7.5 | 199,464 and 199,464 |
+
+Compiled alerts with a field condition and no keyword, on sources without a field profile, measured
+as the keyword alerts above. Such an alert has no prefilter: each run expands every compact event of
+its sourcetype in range, and the Alerts page flags it for review when it is saved. Each returned the
+same events as the raw search:
+
+| Set | Alert search | Raw s | Compiled alert s | Events read, raw and compiled | Events |
+|---|---|---|---|---|---|
+| Windows, 8,311 | `EventCode=4625` | 0.194 | 3.556 | 50 and 8,311 | 50 |
+| Windows, 199,464 | `EventCode=4625` | 0.286 | 72.816 | 1,200 and 199,464 | 1,200 |
+
+`field_narrowing` in `tenx_config.conf` sets whether a field comparison narrows the events `tx`
+selects; it is `false` as shipped. With `splunk`, the compact events must hold the index terms Splunk
+requires of raw events for the comparison; with `true`, the value is read as a word. Medians of runs 2
+and 3, results equal to raw in every cell:
+
+| Search | `false` | `splunk` | `true` |
+|---|---|---|---|
+| Application, `kubernetes.container_name=cart` | 17.785 s, 197,430 read | 5.977 s, 39,927 read | 7.024 s, 39,927 read |
+| Windows 199,464, `EventCode=4663` | 111.508 s, 199,464 read | 106.015 s, 183,576 read | 103.951 s, 183,576 read |
+| Windows 199,464, `tag=authentication action=failure` | 103.495 s, 199,464 read | 103.206 s, 199,464 read | 102.836 s, 199,464 read |
+
+With `splunk`, the tag search showed on every run the warning that Splunk's index terms for the
+comparison could not be read.
+
+Processor time on sources without a field profile, through `tx` and as compiled alerts. The
+application mix has one keyword, one field comparison and one `stats`, and ran in both runs:
+
+| Mix, on sources without a field profile | Passes, raw and compact | splunkd CPU-s per pass, raw and compact | Host CPU-s per pass, raw and compact |
+|---|---|---|---|
+| Application, through `tx`: `action`, `kubernetes.container_name=cart`, `\| stats count by kubernetes.container_name` (first run) | 81 and 4 | 0.137 and 35.761 | 1.148 and 26.836 |
+| The same application mix (second run) | 76 and 4 | 0.083 and 39.034 | 1.688 and 30.333 |
+| The six compiled alerts of the two alert tables above (first run) | 66 and 4 | 0.872 and 68.250 | 1.335 and 36.856 |
 
 #### What `tx` Runs
 
@@ -1172,135 +1345,6 @@ of its sourcetype in range, and the Alerts page flags it for review when it is s
 
 Besides `tenxprefilter`, each `tx` search runs `tenxjobfield` in two subsearches, which read back
 what the prefilter stored on the job.
-
-#### Measured on Splunk Cloud Platform
-
-Splunk Cloud Platform trial stack: Splunk 10.8.0.2, one node, 4 vCPU and 6,182 MB of memory; this app
-at 1.3.5, the Windows add-on 12.0.0 and CIM 8.9.0. Each search ran five times on the raw index and
-five times on the compact index, alternating which ran first, over the set's own time range. The
-tables give the median of runs 2 to 5 of the job's run time (`runDuration`), in seconds; events read
-is the job's `scanCount`. The app's scheduled searches ran during the measurement.
-
-The sets, each indexed raw and compact:
-
-- Windows Security: 8,311 Windows Security XML events, and the same events copied 24 times with
-  shifted times and record ids, 199,464 events (258,348,104 bytes raw, 1,880 templates).
-- Application logs: 197,430 lines of the OpenTelemetry demo, Kubernetes JSON (214,841,731 bytes raw,
-  3,364 templates).
-
-Windows Security XML, 199,464 events, with the Receiver's profile `@run/fields/windows-security-xml.yaml`
-(42 field names over the set, 15.9 attached to an event on average) and the compact events indexed as
-`XmlWinEventLog`. The compact side is searched as
-typed, without `tx`, except in the last row, which read all 199,464 compact events where the raw
-search read 4,272:
-
-| Search | Raw s | Compact s | Compact / raw | Events, raw and compact | Results, raw and compact |
-|---|---|---|---|---|---|
-| `tag=authentication action=failure` | 0.544 | 0.385 | 0.71 | 2,400 and 2,400 | 2,400 and 2,400 |
-| `\| tstats summariesonly=false count from datamodel=Authentication where index=<index> by Authentication.action` | 0.840 | 0.738 | 0.88 | 3,696 and 3,696 | 2 and 2 rows |
-| `EventCode=4625 \| stats count by user` | 0.235 | 0.211 | 0.90 | 1,200 and 1,200 | 50 and 50 rows |
-| `\| tstats summariesonly=false count from datamodel=Change where index=<index> by All_Changes.object_category All_Changes.action` | 8.942 | 3.328 | 0.37 | 8,448 and 8,448 | 5 and 5 rows |
-| `` `tx` tag=authentication action=failure `` | 0.528 | 135.440 | 256 | 2,400 and 2,400 | 2,400 and 2,400 |
-
-Application logs, 197,430 lines, with the Receiver's profile `@run/fields/kubernetes-json.yaml` (six
-field names, `stream` and five `kubernetes.*` fields) and the compact events indexed as
-`otel_k8s_json`. The field and `stats` searches ran as typed, without `tx`, and the field search read
-39,292 compact events where the raw search read 39,914; the keyword ran through `tx` and read 181
-compact events where the raw search read 20:
-
-| Search | Raw s | Compact s | Compact / raw | Events, raw and compact | Results, raw and compact |
-|---|---|---|---|---|---|
-| `kubernetes.container_name=cart` | 0.574 | 0.501 | 0.87 | 39,292 and 39,292 | 39,292 and 39,292 |
-| `\| stats count by kubernetes.container_name` | 1.174 | 0.499 | 0.43 | 197,430 and 197,430 | 36 and 36 rows |
-| `` `tx` action `` | 0.167 | 1.648 | 9.9 | 20 and 20 | 20 and 20 |
-
-Without a field profile, compact events indexed as `tenx_encoded`, searched through `tx` (the `tstats`
-rows run without it, by `tenx_sourcetype` on the compact side). Every row returned the same number
-of events and of results on both sides:
-
-| Set | Search | Raw s | `tx` s | `tx` / raw | Events read, raw and `tx` |
-|---|---|---|---|---|---|
-| Application, 197,430 | `info` (56,353 events) | 0.990 | 15.197 | 15.3 | 56,353 and 126,041 |
-| Application, 197,430 | `action` (20 events) | 0.166 | 2.167 | 13.1 | 20 and 160 |
-| Application, 197,430 | `kubernetes.container_name=cart` | 0.601 | 17.785 | 29.6 | 39,914 and 197,430 |
-| Application, 197,430 | `kubernetes.container_name=cart cart` | 0.686 | 6.460 | 9.4 | 39,914 and 39,927 |
-| Application, 197,430 | `\| stats count by kubernetes.container_name` | 1.031 | 13.706 | 13.3 | 197,430 and 197,430 |
-| Application, 197,430 | `\| timechart span=1d count by kubernetes.container_name` | 1.103 | 14.457 | 13.1 | 197,430 and 197,430 |
-| Application, 197,430 | `\| tstats count by host source` | 0.139 | 0.143 | 1.03 | 197,430 and 197,430 |
-| Windows, 8,311 | `tag=authentication action=failure` | 0.279 | 5.660 | 20.3 | 178 and 8,311 |
-| Windows, 8,311 | `EventCode=4663` | 0.629 | 6.041 | 9.6 | 7,649 and 8,311 |
-| Windows, 8,311 | `\| stats count by EventCode` | 0.435 | 3.350 | 7.7 | 8,311 and 8,311 |
-| Windows, 199,464 | `images` (45,456 events) | 1.109 | 24.680 | 22.3 | 45,456 and 46,921 |
-| Windows, 199,464 | `anonymous` (24 events) | 0.228 | 3.638 | 15.9 | 24 and 24 |
-| Windows, 199,464 | `tag=authentication action=failure` | 0.568 | 103.495 | 182 | 4,272 and 199,464 |
-| Windows, 199,464 | `EventCode=4663` | 12.258 | 111.508 | 9.1 | 183,576 and 199,464 |
-| Windows, 199,464 | `EventCode=4663 4663` | 11.637 | 104.162 | 9.0 | 183,576 and 183,576 |
-| Windows, 199,464 | `\| stats count by EventCode` | 6.574 | 50.673 | 7.7 | 199,464 and 199,464 |
-| Windows, 199,464 | `\| timechart span=1d count by EventCode` | 6.787 | 51.201 | 7.5 | 199,464 and 199,464 |
-| Windows, 199,464 | `\| tstats count by host source` | 0.136 | 0.142 | 1.05 | 199,464 and 199,464 |
-| Windows, 199,464 | `\| tstats count by sourcetype` (raw), `by tenx_sourcetype` (compact) | 0.129 | 0.141 | 1.10 | 199,464 and 199,464 |
-
-The ratio follows the events read. A word selects its events and the events of the templates that
-carry it; a field comparison or a tag selects every compact event in range (see
-[How `tx` Chooses the Events to Expand](#how-tx-chooses-the-events-to-expand)), where Splunk reads
-only the raw events that hold the index terms of the comparison.
-
-Compiled alerts, saved through the **Alerts** page's endpoint and run ad hoc five times each, against
-the same search on the raw index (medians of runs 2 to 5). Each returned the same events as the raw
-search. `EventCode=4625` is a field condition with no keyword, so its alert has no prefilter and reads
-every compact event in range. The compiler reads a field name that holds a dot as a search term, so
-`kubernetes.container_name=cart` compiled with a prefilter of the templates that carry `cart`:
-
-| Set | Alert search | Raw s | Compiled alert s | Events read, raw and compiled | Events |
-|---|---|---|---|---|---|
-| Application, 197,430 | `action` | 0.169 | 0.456 | 20 and 160 | 20 |
-| Application, 197,430 | `kubernetes.container_name=cart` | 0.637 | 10.436 | 39,914 and 39,927 | 39,292 |
-| Windows, 8,311 | `account` | 0.170 | 0.561 | 20 and 28 | 20 |
-| Windows, 8,311 | `EventCode=4625` | 0.194 | 3.556 | 50 and 8,311 | 50 |
-| Windows, 199,464 | `anonymous` | 0.173 | 0.560 | 24 and 24 | 24 |
-| Windows, 199,464 | `EventCode=4625` | 0.286 | 72.816 | 1,200 and 199,464 | 1,200 |
-
-`field_narrowing` in `tenx_config.conf` sets whether a field comparison narrows the events `tx`
-selects; it is `false` as shipped. With `splunk`, the compact events must hold the index terms Splunk
-requires of raw events for the comparison; with `true`, the value is read as a word. Medians of runs 2
-and 3, results equal to raw in every cell:
-
-| Search | `false` | `splunk` | `true` |
-|---|---|---|---|
-| Application, `kubernetes.container_name=cart` | 17.785 s, 197,430 read | 5.977 s, 39,927 read | 7.024 s, 39,927 read |
-| Windows 199,464, `EventCode=4663` | 111.508 s, 199,464 read | 106.015 s, 183,576 read | 103.951 s, 183,576 read |
-| Windows 199,464, `tag=authentication action=failure` | 103.495 s, 199,464 read | 103.206 s, 199,464 read | 102.836 s, 199,464 read |
-
-With `splunk`, the tag search showed on every run the warning that Splunk's index terms for the
-comparison could not be read.
-
-Processor time for a mix of searches run back to back, raw and compact, on the same stack. Each
-mix ran its searches in passes for at least 100 seconds an arm, in the order raw, compact, raw,
-compact, with 20 seconds between arms and 60 seconds idle before and after. CPU is read from
-`_introspection` (the splunkd processes and the host, sampled every 10 seconds), net of the idle
-arms' mean; a pass is one run of every search in the mix. Hostwide reports 2 cores on this stack,
-where `server/info` reports 4. All 915 jobs returned the same numbers of events and results as the
-raw side, and each event search returned the same event times:
-
-| Mix | Passes, raw and compact | splunkd CPU-s per pass, raw and compact | Host CPU-s per pass, raw and compact |
-|---|---|---|---|
-| Windows 199,464 with the profile, typed: the first four searches of the profile table and `\| datamodel Authentication Authentication search \| search index=<index> \| stats count by Authentication.action` | 18 and 30 | 1.062 and 0.339 | 4.765 and 2.842 |
-| Application, through `tx`: `action`, `kubernetes.container_name=cart`, `\| stats count by kubernetes.container_name` | 81 and 4 | 0.137 and 35.761 | 1.148 and 26.836 |
-| The six compiled alerts above | 66 and 4 | 0.872 and 68.250 | 1.335 and 36.856 |
-
-The same method in a later run, for the application searches of the second row, on the set without
-a profile through `tx`, and on the set with the profile, typed except the keyword. All 576 jobs
-returned the same numbers of events and results as the raw side:
-
-| Mix | Passes, raw and compact | splunkd CPU-s per pass, raw and compact | Host CPU-s per pass, raw and compact |
-|---|---|---|---|
-| Application, through `tx`: `action`, `kubernetes.container_name=cart`, `\| stats count by kubernetes.container_name` | 76 and 4 | 0.083 and 39.034 | 1.688 and 30.333 |
-| Application with the profile: `` `tx` action ``, and the other two typed | 65 and 47 | 0.098 and 0.445 | 1.722 and 2.035 |
-
-Two limits apply to both tables. Hostwide reports 2 cores on this stack where `server/info` reports
-4, so the host and splunkd columns are not on one scale. The splunkd figures come from samples every
-10 seconds, which miss a search process that ends between two samples, as most raw searches here do
-(0.2 to 1.2 s each).
 
 #### Sizing a Search
 
