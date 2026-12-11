@@ -96,6 +96,10 @@ README = {
 		'`tstats` search by or on the original sourcetype therefore counts no compact events. The original '
 		'sourcetype is in `tenx_sourcetype`, for example '
 		'`where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`.',
+	'original_models': 'Compact events indexed under their original sourcetype [...] carry the attached fields and that '
+		'sourcetype: the data models that [...] lists for their source count them',
+	'original_tstats': 'Over the compact index, `| tstats count where index=<compact index> by sourcetype` counts the '
+		'source\'s compact events under the original sourcetype',
 	'ct_time': 'For AWS CloudTrail, the heavy-forwarder route gives each compact event the time the heavy forwarder '
 		'gave the raw event with its add-ons. Without `tenx_time=sender`, `_time` is the first timestamp in the record, '
 		'which in a CloudTrail record can be `userIdentity.sessionContext.attributes.creationDate`, before `eventTime`.',
@@ -161,12 +165,32 @@ TOKEN = re.compile(r'\$([^$\s|]+)(?:\|[a-z]+)?\$')
 TOKEN_VALUE = 'tenx_token_value'
 
 
-class Move(object):
-	"""What moves to compact events: sourcetypes and indexes (fnmatch patterns)."""
+# The transform that indexes a compact event under its original sourcetype (README, Compact Events Under the
+# Original Sourcetype), and the sourcetype it is set on for every compact event.
+ORIGINAL_TRANSFORM = 'tenx-original-sourcetype'
+COMPACT_SOURCETYPE = 'tenx_encoded'
+# Move.indexed_as: compact events indexed as tenx_encoded (as the app ships), under their original sourcetype (the
+# props line on [tenx_encoded]), or either (the line set for some sources or hosts only).
+AS_COMPACT, AS_ORIGINAL, AS_EITHER = 'tenx_encoded', 'original', 'either'
 
-	def __init__(self, sourcetypes=(), indexes=()):
+
+def indexed_as_of(props):
+	"""Move.indexed_as from props stanzas ({stanza: {key: value}}): None when no stanza sets the original sourcetype."""
+	setting = [name for name, keys in props.items() if any(
+		k.startswith('TRANSFORMS-') and ORIGINAL_TRANSFORM in [t.strip() for t in str(v).split(',')]
+		for k, v in (keys or {}).items())]
+	if not setting:
+		return None
+	return AS_ORIGINAL if COMPACT_SOURCETYPE in setting else AS_EITHER
+
+
+class Move(object):
+	"""What moves to compact events: sourcetypes and indexes (fnmatch patterns), and the sourcetype they are indexed as."""
+
+	def __init__(self, sourcetypes=(), indexes=(), indexed_as=AS_COMPACT):
 		self.sourcetypes = [s for s in sourcetypes if s]
 		self.indexes = [i for i in indexes if i]
+		self.indexed_as = indexed_as
 		if not self.sourcetypes and not self.indexes:
 			raise ValueError('name at least one --sourcetype or --index that moves')
 
@@ -594,10 +618,19 @@ def _generating(name, args, move):
 		return Result(NOT_CLASSIFIED, ['`%s` reads what the moved indexes hold: not measured.' % name])
 	if (name in DATA_MODEL_COMMANDS or (name == 'from' and re.match(r'datamodel\b', args, re.I))
 			or (name == 'tstats' and re.search(r'(?<![A-Za-z0-9_])datamodel\s*=', args, re.I))):
+		if move.indexed_as == AS_ORIGINAL:
+			return Result(NOT_CLASSIFIED, [readme('original_models'), 'Which source and field profile its events come '
+				'from is not in what this tool reads.'])
+		if move.indexed_as == AS_EITHER:
+			return Result(NOT_CLASSIFIED, [EITHER])
 		return Result(LIMIT, [readme('data_models')])
 	if name == 'tstats':
 		return _tstats(args, move)
 	return Result(NOT_CLASSIFIED, ['Its first command, `%s`, is not one this tool reads.' % name])
+
+
+EITHER = ('The props line `%s` is set for some sources or hosts only, so the sourcetype these events are indexed under '
+	'is not in what this tool reads.' % ORIGINAL_TRANSFORM)
 
 
 def _tstats(args, move):
@@ -623,8 +656,13 @@ def _tstats(args, move):
 	fields = {f for f in fields if f.lower() not in ('as', 'span', 'count')}
 	if any(n[0] in ('text', 'unknown') for _, n in leaves):
 		return Result(NOT_CLASSIFIED, ['Its `where` clause holds words: not measured.'])
-	if 'sourcetype' in fields:
+	if 'sourcetype' in fields and move.indexed_as == AS_EITHER:
+		return Result(NOT_CLASSIFIED, [EITHER])
+	if 'sourcetype' in fields and move.indexed_as == AS_COMPACT:
 		return Result(LIMIT, [readme('tstats_sourcetype')])
+	if 'sourcetype' in fields and fields <= SAME_ON_COMPACT | {'sourcetype'}:
+		return Result(UNCHANGED, [readme('original_tstats') + '.'])
+	fields.discard('sourcetype')
 	if fields & {'punct', 'linecount'}:
 		return Result(LIMIT, [readme('punct')])
 	if fields <= SAME_ON_COMPACT:
@@ -1043,10 +1081,13 @@ class DirSource(object):
 			dirnames.sort()
 			paths += [os.path.join(dirpath, f) for f in sorted(filenames)]
 		paths.sort(key=lambda p: (os.sep + 'local' + os.sep in p, p))
-		self.macros, saved, self.dashboards = Macros(), {}, []
+		self.macros, saved, self.dashboards, self.props = Macros(), {}, [], {}
 		for path in paths:
 			if os.path.basename(path) == 'macros.conf':
 				self.macros.add(read_conf_text(_read(path)))
+			elif os.path.basename(path) == 'props.conf':
+				for stanza, settings in read_conf_text(_read(path)).items():
+					self.props.setdefault(stanza, {}).update(settings)
 		for path in paths:
 			base = os.path.basename(path)
 			app, owner = _path_scope(path, root)
@@ -1072,6 +1113,9 @@ class DirSource(object):
 
 	def items(self):
 		return self.saved, self.dashboards
+
+	def indexed_as(self):
+		return indexed_as_of(self.props)
 
 	def expand(self, item, text):
 		text = strip_comments(text)
@@ -1162,6 +1206,17 @@ class RestSource(object):
 				continue
 			dashboards += dashboard_items(e.get('name'), acl.get('app', '-'), acl.get('owner', '-'), c.get('eai:data') or '')
 		return saved, dashboards
+
+	def indexed_as(self):
+		"""indexed_as_of the props this search head holds; None when they cannot be read."""
+		try:
+			entries = self.splunkd.call('GET', '/servicesNS/-/-/configs/conf-props', {'count': 0}).get('entry', [])
+		except (urllib.error.URLError, ValueError):
+			return None
+		props = {}
+		for e in entries:
+			props.setdefault(e.get('name'), {}).update(e.get('content') or {})
+		return indexed_as_of(props)
 
 	def expand(self, item, text):
 		"""The search with Splunk's own expansion of its macros, None when it has none, or '!<reason>'."""
@@ -1345,6 +1400,10 @@ def build_parser():
 		help='an original sourcetype that moves to compact events (repeatable; wildcards allowed)')
 	ap.add_argument('--index', action='append', default=[],
 		help='an index whose events move to compact events (repeatable; wildcards allowed)')
+	ap.add_argument('--indexed-as', choices=(AS_COMPACT, AS_ORIGINAL),
+		help='the sourcetype the moved events are indexed under: tenx_encoded, as the app ships, or original, with the '
+			'props line of the README\'s Compact Events Under the Original Sourcetype. Without it the tool reads the props '
+			'it can see, and takes tenx_encoded when none sets that line')
 	ap.add_argument('--app', action='append', default=[], help='report only the objects of this app (repeatable)')
 	ap.add_argument('--csv', help='also write the report to this CSV file, with each search and its edit')
 	ap.add_argument('--splunkd-auth-env', default='TENX_SPLUNKD_AUTH',
@@ -1370,7 +1429,9 @@ def main(argv=None, out=None):
 		if not os.path.isdir(args.dir):
 			sys.stderr.write('tenx_search_report: --dir %s is not a folder\n' % args.dir)
 			return 2
-		items = run(DirSource(args.dir, args.app), move)
+		source = DirSource(args.dir, args.app)
+		move.indexed_as = args.indexed_as or source.indexed_as() or AS_COMPACT
+		items = run(source, move)
 	else:
 		auth, token = os.environ.get(args.splunkd_auth_env), os.environ.get(args.splunkd_token_env)
 		if not auth and not token:
@@ -1379,7 +1440,9 @@ def main(argv=None, out=None):
 		splunkd = Splunkd(args.splunkd, auth=auth, token=token, tls_verify=args.tls_verify == 'on',
 			ca_file=args.tls_ca_file)
 		try:
-			items = run(RestSource(splunkd, args.app), move)
+			source = RestSource(splunkd, args.app)
+			move.indexed_as = args.indexed_as or source.indexed_as() or AS_COMPACT
+			items = run(source, move)
 		except TlsVerifyError as e:
 			sys.stderr.write('tenx_search_report: %s\n' % e)
 			return 1
@@ -1388,6 +1451,9 @@ def main(argv=None, out=None):
 			return 1
 	print_table(items, out)
 	out.write(summary(items) + '\n')
+	out.write('compact events read as indexed under: %s\n' % (
+		COMPACT_SOURCETYPE if move.indexed_as == AS_COMPACT else 'the original sourcetype' if move.indexed_as == AS_ORIGINAL
+		else 'tenx_encoded or the original sourcetype, by source or host'))
 	if args.csv:
 		write_csv(items, args.csv)
 		out.write('wrote %s\n' % args.csv)

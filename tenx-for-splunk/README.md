@@ -1872,8 +1872,11 @@ time terms before it, every other term after it.
 | not classified | A macro the tool cannot expand, `map`, `savedsearch`, a subsearch that writes search terms, a dashboard token without a default, or a shape not measured |
 | not affected | Reads none of the moved data |
 
-The search report reads a source as moving to compact events indexed as `tenx_encoded`, as the app
-ships, and this paragraph covers those events. Searches of compact events need `tx`, except searches
+The search report reads the sourcetype compact events are indexed under from the props line in the
+configuration it reads, or from `--indexed-as tenx_encoded` or `--indexed-as original`. Without that
+line it reads them as indexed as `tenx_encoded`, as the app ships. Where the line is set for some
+sources or hosts only, the report does not classify the searches that the two cases answer
+differently. The rest of this paragraph covers events indexed as `tenx_encoded`. Searches of compact events need `tx`, except searches
 that count by index, host and source. Data models and their accelerations read the original
 sourcetype's fields. A compact event does not carry them, so data models do not count it. `tstats`
 reads the indexed sourcetype, which on a compact event stays the compact one. A `tstats` search by or
