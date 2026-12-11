@@ -1812,7 +1812,7 @@ Platform 10.7 and 10.8 (results in the
 
 | Source | Add-on | Through `tx` | CIM data models on compact events under the original sourcetype |
 |---|---|---|---|
-| Windows Security, rendered XML (`XmlWinEventLog`) | Splunk Add-on for Microsoft Windows 12.0.0 | Original text, and the add-on's search-time fields | Authentication, Change |
+| Windows Security, rendered XML (`XmlWinEventLog`) | Splunk Add-on for Microsoft Windows 12.0.0 | Original text, and the add-on's search-time fields | Authentication, Change; Endpoint (Processes) field by field through `tstats` on Splunk Cloud Platform 10.8.0.2 (see [Indexing CPU and Index Size](#indexing-cpu-and-index-size)) |
 | Windows Security, classic text (`WinEventLog:Security`) | Splunk Add-on for Microsoft Windows 12.0.0 | Original text, and the add-on's search-time fields | Authentication, Change, Endpoint (Processes) |
 | FortiGate | Fortinet FortiGate Add-on for Splunk 1.6.10 | Original text, and the add-on's search-time fields | Network_Traffic |
 | AWS CloudTrail | Splunk Add-on for AWS 8.3.1 | Original text, and the add-on's search-time fields | Searched through `tx` |

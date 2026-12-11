@@ -26,7 +26,7 @@ For Splunk, [the action for the lines over a budget](https://doc.log10x.com/faq/
 
 ## How It Works
 
-A [compact event](https://doc.log10x.com/run/transform/#compact) carries a template hash and its variable values. The Receiver sends each template once, the app keeps it in its template store, and searches put the constant words back. A word that exists only in a template is not in the index, so a plain keyword search over compact data finds the events where the word is a value and misses the others. To search by what the lines say, write the `tx` macro in front of the search terms, after the index and any metadata or time terms: ``index=app_logs `tx` error "payment failed"``. The words after it are ordinary SPL, applied to the expanded lines. Classic dashboards keep their panel SPL unchanged: `dashboard.js` routes each panel's search through the app's REST endpoint. An alert created on the app's **Alerts** page compiles once into a native saved search.
+A [compact event](https://doc.log10x.com/run/transform/#compact) carries a template hash and its variable values. The Receiver sends each template once, the app keeps it in its template store, and searches put the constant words back. A word that exists only in a template is not in the index, so a plain keyword search over compact data finds the events where the word is a value and misses the others. To search by what the lines say, write the `tx` macro in front of the search terms, after the index and any metadata or time terms: ``index=app_logs `tx` error "payment failed"``. The words after it are ordinary SPL, applied to the expanded lines. A classic dashboard saved in this app keeps its panel SPL unchanged: `dashboard.js` routes each panel's search through the app's REST endpoint. The app's own pages send no panel through it: Overview and Health read the compact form, and the Alerts page runs no panel search. Dashboards in other apps, and Dashboard Studio dashboards, write `tx` in their SPL. An alert created on the app's **Alerts** page compiles once into a native saved search.
 
 ### Ingestion Flow
 
@@ -211,7 +211,8 @@ on the other two arrangements it is the text as the host wrote it, so an attache
 carries the value as written. [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs)
 compares the three. Security sources also take the steps of
 [Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype),
-so that their data models read them.
+so that their data models read them. The data models were checked against raw for Windows Security,
+in XML and as classic text, and FortiGate.
 
 ### Step 2: Install Splunk App
 

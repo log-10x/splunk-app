@@ -46,8 +46,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 
 > **Two ways to search compact events**
 >
-> - Classic dashboards of this app: `dashboard.js` routes each panel's search through the app's
->   REST endpoint, which rewrites it. Panels keep their SPL. Panels in other apps put the `tx`
+> - Classic dashboards saved in this app, other than its Overview and Health, which read the compact
+>   form: `dashboard.js` routes each panel's search through the app's REST endpoint, which rewrites it. Panels keep their SPL. Panels in other apps put the `tx`
 >   macro in their SPL, as Dashboard Studio panels do.
 > - Everywhere else: write the `tx` macro in front of the search terms, after the index and any
 >   time terms, as in ``index=my_index earliest=-4h `tx` "payment failed" NOT retry``. The words
@@ -88,7 +88,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > set the line. On Splunk Cloud Platform the line is set through the REST API as sc_admin. Searches on those models, accelerated
 > or not and through `tstats`, then return what the same events return indexed raw:
 >
-> - Windows Security in XML: Authentication, Change
+> - Windows Security in XML: Authentication, Change; Endpoint Processes field by field through
+>   `tstats` on Splunk Cloud Platform 10.8.0.2
 > - Windows Security as classic text: Authentication, Change, Endpoint Processes
 > - FortiGate: Network_Traffic
 > - AWS CloudTrail: searched through `tx`, with the AWS add-on's search-time fields
