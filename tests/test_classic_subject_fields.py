@@ -30,7 +30,7 @@ def splunk_regex(transform):
 
 class TestTheSettings:
 	def test_src_nt_domain_runs_the_add_ons_first_steps_then_the_attached_value(self):
-		steps = [t.strip() for t in conf('props.conf').get(CLASSIC, 'REPORT-0tenx_src_nt_domain').split(',')]
+		steps = [t.strip() for t in conf('props.conf').get(CLASSIC, 'REPORT-00tenx_src_nt_domain').split(',')]
 		assert steps == ['tenx-caller-domain-as-src-nt-domain', 'tenx-client-domain-as-src-nt-domain',
 			'tenx-account-domain-as-src-nt-domain', SUBJECT[0]]
 
@@ -57,10 +57,10 @@ class TestTheSettings:
 		assert [n for n in named if not transforms.has_section(n[1])] == []
 
 	def test_the_src_nt_domain_class_sorts_before_the_add_ons(self):
-		assert '0tenx_src_nt_domain' < 'src_nt_domain_for_windows_security'
+		assert '00tenx_src_nt_domain' < 'src_nt_domain_for_windows_security'
 
 	def test_src_subject_security_id_comes_from_the_attached_value(self):
-		assert conf('props.conf').get(CLASSIC, 'REPORT-tenx_src_subject_security_id') == SUBJECT[1]
+		assert conf('props.conf').get(CLASSIC, 'REPORT-00tenx_src_subject_security_id') == SUBJECT[1]
 
 	def test_both_transforms_read_subject_security_id(self):
 		transforms = conf('transforms.conf')
