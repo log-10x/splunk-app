@@ -1692,7 +1692,8 @@ words select: the Windows sets average 1,295 bytes of raw text per event, the ap
 #### Events Scanned
 
 The events each measured search read on each side (the job's `scanCount`, median of the measured
-runs). On these sets, a search typed on a set with the field profile read no more events than the raw
+runs). The table counts events; Splunk's activity-based terms weight a search by the GB it scans and do
+not say whether those GB are measured compressed or uncompressed. On these sets, a search typed on a set with the field profile read no more events than the raw
 search, a word through `tx` read the events of the templates that carry it, and a field comparison or
 a tag through `tx` read every compact event in range. A `tx` field search reads every compact event
 in range because the compact text carries the field's value without its name, so Splunk has no index
