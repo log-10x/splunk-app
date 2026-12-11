@@ -55,9 +55,10 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >
 > **Pages**
 >
-> Overview shows, per index and sourcetype, the compact events in the chosen time range and
-> how much event text volume they save; its reduction leaves out the template records, which the
-> licence figures in the summary count. Clicking a row opens a `tx` search of that index and
+> Overview shows the compact events in the chosen time range and how much event text volume
+> they save, with the template records indexed in the range counted against the saving as the
+> licence figures in the summary count them, and per index and sourcetype the reduction of the
+> event text alone. Clicking a row opens a `tx` search of that index and
 > sourcetype. Health checks that compact events and their template records arrive, that the
 > templates are stored as indexed, and that the latest 2,000 compact events in range expand.
 >
@@ -258,6 +259,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 > - A confirmed review carries to recompiles of the same search; a new review reason waits for confirmation.
 > - On a new install, the field replay rebuilds over every index time once and records the rebuild.
 > - Health compares the template store with the template index when check 7 is chosen, reads only the Consume KV record, and says for each record not stored whether its hash has a stored text.
+> - Overview's volume saved and reduction count the template records indexed in the range; its rows give the reduction of the event text.
 > - The search report tells compact events indexed as `tenx_encoded` apart from those indexed under their original sourcetype.
 > - The Alerts page button reads "Confirm and save".
 > - The documentation adds Splunk licence terms, setup by Splunk pricing type, search cost by source setup, index size by field profile, a `collect` search that re-expands history to raw events, index-time rules on compact events, and measurements at 559,673 and 1,120,630 events on Splunk Cloud Platform.

@@ -25,6 +25,16 @@
     <latest>$t.latest$</latest>
     <sampleRatio>$ratio$</sampleRatio>
   </search>
+  <!-- Template records indexed in the range, every one read (no sample): a template record takes
+       its index time as _time (transforms.conf tenx-dml-time). -->
+  <search id="tpl">
+    <query>index=tenx_dml sourcetype=tenx_dml_raw_json | stats sum(eval(len(_raw))) as t | fillnull value=0 t</query>
+    <earliest>$t.earliest$</earliest>
+    <latest>$t.latest$</latest>
+    <done>
+      <set token="tpl_b">$result.t$</set>
+    </done>
+  </search>
   <fieldset submitButton="false">
     <input type="time" token="t" searchWhenChanged="true">
       <label>Time range</label>
@@ -51,23 +61,24 @@
       <single>
         <search base="vol">
           <query>| stats sum(original_b) as o sum(compact_b) as c
+| eval t=$tpl_b$
 | eval div=if(o&gt;=1073741824, 1073741824, 1048576), unit=if(o&gt;=1073741824, "GB", "MB")
-| eval v=round((o-c)/div, 1)." of ".round(o/div, 1)." ".unit
+| eval v=round((o-c-t)/div, 1)." of ".round(o/div, 1)." ".unit
 | table v</query>
         </search>
         <option name="drilldown">none</option>
-        <option name="underLabel">of the original event text</option>
+        <option name="underLabel">of the original event text, template records counted</option>
       </single>
     </panel>
     <panel>
       <title>Reduction</title>
       <single>
         <search base="vol">
-          <query>| stats sum(original_b) as o sum(compact_b) as c | eval pct=round(100*(1-c/o)) | table pct</query>
+          <query>| stats sum(original_b) as o sum(compact_b) as c | eval t=$tpl_b$ | eval pct=round(100*(1-(c+t)/o)) | table pct</query>
         </search>
         <option name="drilldown">none</option>
         <option name="unit">%</option>
-        <option name="underLabel">of the event text; template records not counted</option>
+        <option name="underLabel">of the event text, template records counted</option>
         <option name="colorMode">block</option>
         <option name="useColors">1</option>
         <option name="rangeColors">["0x53a051","0x53a051"]</option>
@@ -117,9 +128,9 @@
       <table>
         <search base="vol">
           <query>| sort - events
-| eval Events=tostring(events, "commas"), "Original MB"=round(original_b/1048576, 1), "Compact MB"=round(compact_b/1048576, 1), "Saved %"=round(100*(1-c/o), 1)
+| eval Events=tostring(events, "commas"), "Original MB"=round(original_b/1048576, 1), "Compact MB"=round(compact_b/1048576, 1), "Text saved %"=round(100*(1-c/o), 1)
 | rename index as Index, sourcetype as Sourcetype
-| table Index Sourcetype Events "Original MB" "Compact MB" "Saved %"</query>
+| table Index Sourcetype Events "Original MB" "Compact MB" "Text saved %"</query>
         </search>
         <option name="count">20</option>
         <option name="drilldown">row</option>
