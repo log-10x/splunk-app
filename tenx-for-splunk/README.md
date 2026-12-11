@@ -1234,19 +1234,42 @@ and gives the add-on's fields that the Receiver does not attach. Its cost is a p
 a part per selected event (see [Sizing a Search](#sizing-a-search)). A word selects its events and the
 events of the templates that carry it.
 
-Keywords through `tx`. On the sets without a profile, indexed as `tenx_encoded`, every row returned
-the same number of events and of results on both sides; on the application set with the profile,
-`action` returned 20 and 20 events and results:
+A keyword search through `tx` costs a fixed part per search and a part per event it reads. On the
+application set with the profile, measured stage by stage (`measure/tx_breakdown.py`, Splunk Cloud
+Platform 10.8.0.2, medians of 5 runs after a warm-up), the fixed part is about 1.6 s and each compact
+event read adds 0.22 ms: `` `tx` action `` returned 20 events in 1.65 s against 0.17 s raw, and
+`` `tx` error `` returned 2,731 events in 2.26 s against 0.21 s raw, each equal to raw text for text.
+The stages of `` `tx` action ``:
 
-| Set | Search | Raw s | `tx` s | `tx` / raw | Events read, raw and `tx` |
-|---|---|---|---|---|---|
-| Application, 197,430 | `info` (56,353 events) | 0.990 | 15.197 | 15.3 | 56,353 and 126,041 |
-| Application, 197,430 | `action` (20 events) | 0.166 | 2.167 | 13.1 | 20 and 160 |
-| Application, 197,430, with the profile | `action` (20 events) | 0.167 | 1.648 | 9.9 | 20 and 181 |
-| Application, 197,430 | `kubernetes.container_name=cart cart`, a field comparison with a word of its value | 0.686 | 6.460 | 9.4 | 39,914 and 39,927 |
-| Windows, 199,464 | `images` (45,456 events) | 1.109 | 24.680 | 22.3 | 45,456 and 46,921 |
-| Windows, 199,464 | `anonymous` (24 events) | 0.228 | 3.638 | 15.9 | 24 and 24 |
-| Windows, 199,464 | `EventCode=4663 4663`, a field comparison with a word of its value | 11.637 | 104.162 | 9.0 | 183,576 and 183,576 |
+| Stage | Seconds | Read from |
+|---|---|---|
+| Prefilter subsearch | 0.30 | The subsearch job's run time, 0.302 and 0.313 |
+| Plan subsearch (`tenxjobfield plan`) | 0.26 to 0.30 | Run time 0.295 and 0.256; `dispatch.evaluate.fillnull` 0.27 |
+| Words subsearch (`tenxjobfield words`) | 0.25 to 0.31 | Run time 0.251 and 0.310 |
+| Field replay setup (281 `foreach`, a macro of 118,702 characters) | 0.22 | `dispatch.evaluate.foreach` |
+| Field replay on 20 events (345 invocations) | 0.21 | `command.foreach` |
+| Base search, expansion, lookup, extract, dispatch | about 0.2 | The remainder |
+
+Of the fixed part, about 0.55 s goes to starting Python: Splunk starts the app's Python commands nine
+times per `tx` search, three times for each of the three subsearches, as `search.log` records.
+
+Keywords through `tx`, from the measurement tables of this section. On the sets without a profile,
+indexed as `tenx_encoded`, every row returned the same number of events and of results on both
+sides; on the application set with the profile, `action` returned 20 and 20 events and results:
+
+| Set | Search | Raw s | `tx` s | Events read, raw and `tx` |
+|---|---|---|---|---|
+| Application, 197,430 | `info` (56,353 events) | 0.990 | 15.197 | 56,353 and 126,041 |
+| Application, 197,430 | `action` (20 events) | 0.166 | 2.167 | 20 and 160 |
+| Application, 197,430, with the profile | `action` (20 events) | 0.167 | 1.648 | 20 and 181 |
+| Application, 197,430 | `kubernetes.container_name=cart cart`, a field comparison with a word of its value | 0.686 | 6.460 | 39,914 and 39,927 |
+| Windows, 199,464 | `images` (45,456 events) | 1.109 | 24.680 | 45,456 and 46,921 |
+| Windows, 199,464 | `anonymous` (24 events) | 0.228 | 3.638 | 24 and 24 |
+| Windows, 199,464 | `EventCode=4663 4663`, a field comparison with a word of its value | 11.637 | 104.162 | 183,576 and 183,576 |
+
+**Full expansion.** A `tx` search with no narrowing word expands every compact event in range: a field
+comparison, a tag or a `stats` with no keyword on a source without a field profile, measured in
+[Field and Tag Searches Through `tx` on a Source Without a Field Profile](#field-and-tag-searches-through-tx-on-a-source-without-a-field-profile).
 
 **Compiled alerts.** An alert saved on the **Alerts** page runs as native SPL: a prefilter of the
 template hashes that carried its words when it was compiled, then `tenx-inflate`, with no Python at
