@@ -110,7 +110,7 @@ alone and then excludes `declined` from the expanded events.
 
 ## Results flagged for review
 
-A NATIVE result is flagged, and saved only on confirmation, when one of these holds. The
+A NATIVE result is flagged, and saved only on confirmation, when one of these applies. The
 compiled search returns the same events; the flag names its cost or dependency:
 
 | Flag | Why |
