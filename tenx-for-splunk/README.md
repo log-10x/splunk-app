@@ -60,9 +60,12 @@ The app provides the infrastructure to:
   or a `stats` expands every compact event in range, and so does a compiled alert with no keyword (see
   [Field and Tag Searches Through `tx` on a Source Without a Field Profile](#field-and-tag-searches-through-tx-on-a-source-without-a-field-profile)).
   The field profile, with the original sourcetype, is the setup under which they run as typed.
-- **Index size of the profile.** The attached fields add no licence bytes and do add index size:
-  8,311 Windows Security events took 2.684 MB on disk raw, 1.781 MB compact and 3.863 MB compact with
-  the profile (see [Indexing CPU and Index Size](#indexing-cpu-and-index-size)).
+- **Index size of the profile.** The attached fields add no licence bytes and do add index size. On
+  Splunk Cloud Platform 10.8.0.2, in the second run of
+  [Indexing CPU and Index Size](#indexing-cpu-and-index-size), the 8,311 Windows Security events took
+  2.508 MB of hot buckets raw, 3.762 MB with the shipped profile and 1.977 MB with the profile without
+  five entries that no Authentication, Change or Endpoint.Processes field read; without those
+  entries, a search by `ObjectName` on 4663 events takes `tx`.
 
 ### Reduction Example
 
@@ -1217,8 +1220,9 @@ typed; the application mix is a hunting mix of one keyword through `tx` and two 
 | Windows 199,464 with the profile, typed: the four searches of the Windows table above and `\| datamodel Authentication Authentication search \| search index=<index> \| stats count by Authentication.action` (first run) | 18 and 30 | 1.062 and 0.339 | 4.765 and 2.842 | 0.212 and 0.068 | 0.953 and 0.568 |
 | Application with the profile: `` `tx` action ``, and `kubernetes.container_name=cart` and `\| stats count by kubernetes.container_name` typed (second run) | 65 and 47 | 0.098 and 0.445 | 1.722 and 2.035 | 0.033 and 0.148 | 0.574 and 0.678 |
 
-The attached fields add index size: with the profile, the 8,311 Windows events took 3.863 MB of
-hot buckets against 2.684 MB raw (see [Indexing CPU and Index Size](#indexing-cpu-and-index-size)).
+The attached fields add index size: with the shipped profile, the 8,311 Windows events took 3.863 MB of
+hot buckets against 2.684 MB raw in the first run of
+[Indexing CPU and Index Size](#indexing-cpu-and-index-size), and 3.762 MB against 2.508 MB in the second.
 
 #### Free-Text Search Through `tx`, on Any Source
 
@@ -2231,6 +2235,35 @@ those events with shifted times and record ids:
 | 8,311 | 2.684 MB | 1.781 MB | 3.863 MB |
 | 49,866, first arm | 7.172 MB | 5.395 MB | 12.879 MB |
 | 49,866, second arm | 6.797 MB | 5.793 MB | 12.723 MB |
+
+Index size by the fields attached, in a second run. The same 8,311 Windows Security XML events, with
+no copies, went into six new indexes on the same stack, each kind once: raw, compact with no attached
+fields, and compact with four sets of `compactFields` from `windows-security-xml.yaml`. Sizes are of
+hot buckets as indexed, from `dbinspect`. The same raw events took 2.684 MB in the first run (the
+table above) and 2.508 MB in this one, and the shipped profile 3.863 and 3.762 MB:
+
+| Attached fields | Fields per event | Size on disk, second run |
+|---|---|---|
+| Raw events | | 2.508 MB |
+| Compact, `tenx_sourcetype` only | 0 | 1.793 MB |
+| `EventCode`, `Computer`, `Keywords`, `Status`, `TargetUserName`, `SubjectUserName` | 4.1 | 1.848 MB |
+| The six above and `Name` | 5.1 | 1.766 MB |
+| The profile without `ObjectName`, `ObjectType`, `event_time`, `process` and `Task` | 11.1 | 1.977 MB |
+| The profile as shipped, 42 fields | 15.9 | 3.762 MB |
+
+On every set with attached fields, `tag=authentication action=failure`, `EventCode=4625 | stats count by user`
+and `tstats` over the Authentication and Change data models, searched without `tx`, returned the raw
+events' results. Field by field, the Authentication (19 fields), Change (16) and Endpoint.Processes (11)
+tables were equal to raw with the shipped profile and with the profile without the five entries. With
+six or seven fields, 11 Authentication fields, 5 Change fields and 8 Endpoint.Processes fields differed
+from raw. The five entries feed the Endpoint Filesystem and Registry fields and event 5154's
+`creation_time`, and `process` repeats `ProcessName`. Without `ObjectName` attached, a search by
+`ObjectName` on 4663 events, such as a file hunt, takes `tx`.
+
+The attached fields are the profile's `compactFields` list. To attach a smaller set, mount an edited
+copy of the profile in a folder under `/etc/tenx/config/pipelines/run/fields/` in the Receiver's
+container and name its path on the Receiver's launch line, such as
+`@run/fields/site/windows-security-xml.yaml`.
 
 ### Template Format
 
