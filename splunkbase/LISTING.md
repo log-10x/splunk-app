@@ -219,7 +219,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.3.5, read from the package |
+| Version | 1.3.6, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8 |
 | Log10x Receiver | 1.1.181 through 1.1.183 |
@@ -239,6 +239,22 @@ Splunk Cloud Platform.
 **Release notes**
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
+
+1.3.6:
+
+> - A template record is stored only when its text gives its hash; the first text stored under a hash stays; refused records are listed. The saved search Template Store Integrity compares the store with the indexed template records, and Template Store Writes lists each write to the store with its user.
+> - Calls to splunkd follow the certificate settings in server.conf.
+> - The app writes no event into any index.
+> - The Windows Security props settings name only transforms the app defines.
+> - The dashboard hook routes the panel searches of this app's classic dashboards, except Overview and Health, and leaves a search that calls `tx` unchanged.
+> - Keep Template Answers keeps the `tx` prefilter's template answers current for every role. The words it reads from `tx` searches are stored where only admin and sc_admin read them.
+> - Recompile Compiled Alerts skips a pass when nothing it reads changed, runs one pass at a time, and starts after a Consume KV run that stores a new template.
+> - A confirmed review carries to recompiles of the same search; a new review reason waits for confirmation.
+> - On a new install, the field replay rebuilds over every index time once and records the rebuild.
+> - Health compares the template store with the template index when check 7 is chosen, reads only the Consume KV record, and says for each record not stored whether its hash has a stored text.
+> - The search report tells compact events indexed as `tenx_encoded` apart from those indexed under their original sourcetype.
+> - The Alerts page button reads "Confirm and save".
+> - The documentation adds Splunk licence terms, setup by Splunk pricing type, search cost by source setup, index size by field profile, a `collect` search that re-expands history to raw events, and measurements at 559,673 events on Splunk Cloud Platform.
 
 1.3.5:
 
@@ -281,8 +297,7 @@ Each row names the release of the app it was run on.
 
 | Check | Result |
 |---|---|
-| 1.3.5 unit tests | [UNIT TEST COUNT, SET AT PACKAGING] passed |
-| 1.3.5 AppInspect, offline: precert, cloud, private_victoria | [APPINSPECT RESULT, SET AT PACKAGING] |
+| 1.3.6 unit tests | 2,971 passed |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
 | 1.3.5 template store on Splunk Cloud Platform 10.8.0.2, the template records of the runs above, written by Receiver 1.1.183 | the template hash Consume KV computes equals the Receiver's on 9,004 of 9,004 indexed template records and 5,244 of 5,244 stored; Template Store Integrity returns no row; Template Store Writes lists each batch write of Consume KV with its user, record and status 200 |
@@ -339,7 +354,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.5.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.6.tar.gz tenx-for-splunk
 ```
 
 ### Submitting
