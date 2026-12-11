@@ -248,6 +248,11 @@ Splunk Cloud Platform.
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
 
+1.3.7:
+
+> - Overview's volume saved and reduction count the template records indexed in the range; its rows give the reduction of the event text.
+> - An Overview row opens a search of the 15 minutes up to the source's newest event in the range, through `tx` for `tenx_encoded`.
+
 1.3.6:
 
 > - A template record is stored only when its text gives its hash; the first text stored under a hash stays; refused records are listed. The saved search Template Store Integrity compares the store with the indexed template records, and Template Store Writes lists each write to the store with its user.
@@ -260,8 +265,6 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 > - A confirmed review carries to recompiles of the same search; a new review reason waits for confirmation.
 > - On a new install, the field replay rebuilds over every index time once and records the rebuild.
 > - Health compares the template store with the template index when check 7 is chosen, reads only the Consume KV record, and says for each record not stored whether its hash has a stored text.
-> - Overview's volume saved and reduction count the template records indexed in the range; its rows give the reduction of the event text.
-> - An Overview row opens a search of the 15 minutes up to the source's newest event in the range, through `tx` for `tenx_encoded`.
 > - The search report tells compact events indexed as `tenx_encoded` apart from those indexed under their original sourcetype.
 > - The Alerts page button reads "Confirm and save".
 > - The documentation adds Splunk licence terms, setup by Splunk pricing type, search cost by source setup, index size by field profile, a `collect` search that re-expands history to raw events, index-time rules on compact events, and measurements at 559,673 and 1,120,630 events on Splunk Cloud Platform.
