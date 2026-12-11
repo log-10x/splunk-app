@@ -13,6 +13,7 @@ In compact mode every event of a source reaches Splunk and is indexed. The Recei
 - [Architecture](#architecture)
 - [Where the Receiver Runs](#where-the-receiver-runs)
 - [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype)
+- [Lines Over a Budget in a Raw Table or a Federated Dataset](#lines-over-a-budget-in-a-raw-table-or-a-federated-dataset)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Usage](#usage)
@@ -665,6 +666,140 @@ These figures are for one node with 4 vCPU by `server/info`, 3,000 lines a secon
 service with a budget, at 10 times its rate for 150 seconds.
 
 The Universal Forwarder relay route was not run.
+
+---
+
+## Lines Over a Budget in a Raw Table or a Federated Dataset
+
+Two budget actions send a service's lines over its budget in full text to storage that Splunk Cloud
+Platform searches from its Catalog, in the forms Splunk documents. The action `tier_down` sends them by
+the HTTP Event Collector to a Machine Data Lake raw table (route A). The action `offload` writes them to
+an S3 bucket the customer owns, laid out for a Federated Search for Amazon S3 dataset (route B).
+
+**When to use each route.** Route A suits a stack enabled for Machine Data Lake, where the lines stay
+in Splunk Cloud Platform and can be promoted from the Catalog into a new index. Route B suits a stack in
+an AWS region with Federated Search for Amazon S3 activated, where the lines stay in the customer's
+bucket and are searched in SPL2. A source that feeds Enterprise Security takes neither route, since
+correlation searches, risk rules and data models read only what Splunk has indexed in an index (see
+[Security Sources](https://github.com/log-10x/splunk-app/blob/main/README.md#security-sources)).
+
+**The Receiver.** Start it with `outputSoftDrop true` added to the arguments of
+[Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver), and key the budgets by sourcetype as
+above. With `outputSoftDrop true`, the lines a `tier_down` or `offload` action takes leave the Receiver
+in full text, marked with the action in `routeState`, and the lines under the budget stay compact. The
+action file names the route of each sourcetype:
+
+```
+container,action
+app_kafka,tier_down
+linux_secure,offload
+```
+
+**Route A in Fluent Bit.** In the second Fluent Bit process, ahead of the compact events output, a
+`rewrite_tag` filter moves the records marked `tier_down` to a tag of their own, which `Match tenx.src.*`
+does not match. A `splunk` output sends them, with a token of their own, to the raw table:
+
+```
+[FILTER]
+    Name                  rewrite_tag
+    Match                 tenx.src.*
+    Rule                  $routeState ^tier_down$ tenx-lake false
+    Emitter_Storage.type  filesystem
+
+[OUTPUT]
+    Name              splunk
+    Match             tenx-lake
+    Host              <HEC host>
+    Port              <HEC port>
+    Splunk_Token      ${HEC_TOKEN_LAKE}
+    event_index       ~.federated.<raw table>
+    event_sourcetype  <sourcetype>
+    event_key         $log
+    TLS               On
+    Retry_Limit       False
+```
+
+**Route B in Fluent Bit.** In the same process, a second `rewrite_tag` filter moves the records marked
+`offload` to the bucket's tag, and an `s3` output writes one JSON object per line, with the text in
+`log` and the record's time as a number in `time`, under a key whose `dt=` day is that time's UTC day:
+
+```
+[FILTER]
+    Name                  rewrite_tag
+    Match                 tenx.src.*
+    Rule                  $routeState ^offload$ tenx-offload false
+    Emitter_Storage.type  filesystem
+
+[FILTER]
+    Name              record_modifier
+    Match             tenx-offload
+    Remove_key        routeState
+
+[OUTPUT]
+    Name              s3
+    Match             tenx-offload
+    bucket            <bucket>
+    region            <bucket region>
+    s3_key_format     /app/dt=%Y-%m-%d/$UUID.jsonl
+    use_put_object    On
+    json_date_key     time
+    json_date_format  double
+    total_file_size   1M
+    upload_timeout    10s
+    store_dir         /state/s3-plain
+```
+
+For gzip objects, add `compression gzip` and end the key with `.jsonl.gz`.
+
+**Other record shapes.** With Kubernetes metadata lifted to top-level keys by a `nest` filter, both
+`rewrite_tag` filters take `Match_Regex ^tenx\.(?!tenx-template|tenx-stdout).*` in place of
+`Match tenx.src.*`. For the heavy forwarder's file destination lines, the Receiver takes
+`fluentbitInputMessageField event`, the raw table output takes `event_key $event` and
+`event_sourcetype_key sourcetype` in place of `event_key $log` and `event_sourcetype`, and the `s3`
+output takes `json_date_key false` in place of its two date lines, since each line carries a numeric
+`time` of its own.
+
+**In Splunk, route A.**
+
+1. Confirm the stack is enabled for Machine Data Lake; Splunk's page says to contact Splunk Support
+   before onboarding otherwise.
+2. With a role such as admin or sc_admin, create the raw table: Catalog > Datasets > Create > Dataset >
+   Machine Data Lake (MDL), then define, permissions, data landing and review.
+3. Under Settings > Add Data > Monitor > HTTP Event Collector, create a token with
+   `~.federated.<raw table>` as its default index and in its allowed indexes. This is the token of the
+   raw table output.
+4. To search, open the raw table in the Catalog and select Search or Open in search.
+
+**In Splunk, route B.**
+
+1. Have the Amazon S3 option of Federated Search activated; Splunk's page says this takes a Splunk
+   sales representative.
+2. Under Catalog > Connections > Create > Connection, copy the custom trust policy into an IAM role
+   tagged `splunk-assumable-role` = `true`, and paste the role's ARN.
+3. Create a dataset on `s3://<bucket>/app/` as JSON, Gzip or uncompressed, with the partition `dt` and
+   the time field `time` in the format `%UT`, and apply the dataset's resource access policy to the role.
+4. To search, write SPL2 on the Search page.
+
+**What was checked.** Receiver 1.1.183 ran between two Fluent Bit 5.1.5 processes with these blocks,
+and each record shape took 4,000 lines of a `tier_down` sourcetype and 1,500 of an `offload` one. All
+36 checks passed, 12 per shape:
+
+| Shape | Raw table events, of 4,000 | `tier_down` lines under the budget | Bucket lines, of 1,500 | `offload` lines under the budget |
+|---|---:|---:|---:|---:|
+| HTTP Event Collector record (`log`) | 3,807 | 193 | 1,409 | 91 |
+| Kubernetes record | 3,614 | 386 | 1,318 | 182 |
+| Heavy forwarder file destination line | 3,931 | 69 | 1,467 | 33 |
+
+Every raw table event went to `/services/collector/event` with the raw table's token and the index
+`~.federated.<raw table>`, and equalled one input line, with equal bytes; no other event carried a
+`~.federated.` index. Every bucket line was one input line with a numeric `time` on its key's `dt=`
+day, and the gzip objects read back equal to the plain ones.
+
+These blocks were checked against a stand-in HTTP Event Collector endpoint and an S3-compatible store,
+with host, port, TLS, tokens, bucket and the store's endpoint pointed at them; they were not run on a
+live Machine Data Lake table or Federated Search dataset. Splunk's pages for these features do not
+state how lines landed in a raw table, promoted from it or searched in a federated dataset are licensed
+or billed, or whether SVC applies.
 
 ---
 
