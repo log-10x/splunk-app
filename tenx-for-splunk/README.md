@@ -1699,10 +1699,10 @@ measure full expansion:
 
 The time grew with the set, at 0.25 to 0.41 milliseconds per event on this node.
 
-A click on an Overview row opens such a search, ``index=<index> sourcetype::<sourcetype> `tx` ``, over
-the page's time range, 7 days by default. On the trial with this app at 1.3.6, the FortiGate traffic
-row over all time read 522,170 events in 178.9 s, through the search and three subsearch jobs; over
-the default 7 days, the largest row had 115 events of the measured sets, read in 3.7 s.
+A click on an Overview row of a source indexed as `tenx_encoded` opens such a search,
+``index=<index> sourcetype::<sourcetype> `tx` ``, over the 15 minutes up to that source's newest event
+in the page's range. A row of a source indexed under its original sourcetype opens the same window as
+typed, without `tx`.
 
 `field_narrowing` in `tenx_config.conf` sets whether a field comparison narrows the events `tx`
 selects; it is `false` as shipped. With `splunk`, the compact events must hold the index terms Splunk
