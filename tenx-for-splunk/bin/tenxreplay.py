@@ -72,7 +72,6 @@ import json
 import logging
 import os
 import re
-import ssl
 import sys
 import time
 import urllib.error
@@ -88,6 +87,7 @@ sys.path.append(os.path.join(apphome, 'lib'))
 
 from splunklib.searchcommands import dispatch, GeneratingCommand, Configuration, Option, validators
 
+import tenx_tls
 import tenx_util
 import tenx_replay_builder as builder
 import tenx_prefilter_parser as prefilter
@@ -125,6 +125,8 @@ NO_CARRIER = 'tenx_no_carrier'
 # out (see _record_state).
 STATE_KEY = 'state'
 OUTCOME_KEY = 'outcome'
+# [tenx:sampled] key: when a rebuild over compact events of every index time last completed (_whole_read).
+WHOLE_READ_KEY = 'whole_read'
 
 
 def json_path(path):
@@ -149,13 +151,23 @@ def listed_entries(reply, names=None):
 	return sorted(out, key=lambda x: json.dumps(x, sort_keys=True, default=str))
 
 
+# The roles that may change a macro tenxreplay writes, as metadata/default.meta gives the shipped ones.
+WRITERS = ('admin', 'sc_admin')
+
+
 def shared_with_everyone(acl):
-	"""Whether a macro listing's acl shares it with every app and lets every role read it."""
+	"""
+	Whether a macro listing's acl shares it with every app, lets every role read it and lets no role
+	outside WRITERS change it.
+	"""
 	acl = acl or {}
-	read = (acl.get('perms') or {}).get('read') or []
-	if isinstance(read, str):
-		read = [r.strip() for r in read.split(',')]
-	return acl.get('sharing') == 'global' and '*' in read
+	perms = acl.get('perms') or {}
+
+	def roles(key):
+		value = perms.get(key) or []
+		return [r.strip() for r in value.split(',')] if isinstance(value, str) else list(value)
+
+	return acl.get('sharing') == 'global' and '*' in roles('read') and set(roles('write')) <= set(WRITERS)
 
 
 @Configuration()
@@ -178,15 +190,12 @@ class TenxReplayCommand(GeneratingCommand):
 
 	def _rest(self, path, data=None, method=None):
 		info = self._metadata.searchinfo
-		context = ssl.create_default_context()
-		context.check_hostname = False
-		context.verify_mode = ssl.CERT_NONE
 		request = urllib.request.Request(
 			info.splunkd_uri + json_path(path),
 			data=urllib.parse.urlencode(data).encode() if data is not None else None,
 			method=method or ('POST' if data is not None else 'GET'),
 			headers={'Authorization': 'Splunk ' + info.session_key})
-		with urllib.request.urlopen(request, context=context, timeout=120) as response:
+		with urllib.request.urlopen(request, context=tenx_tls.context_for(info.splunkd_uri), timeout=120) as response:
 			body = response.read().decode()
 			return json.loads(body) if body.strip() else {}
 
@@ -480,6 +489,7 @@ class TenxReplayCommand(GeneratingCommand):
 			if e.get('name') == builder.SAMPLED_STANZA:
 				content.pop(STATE_KEY, None)
 				content.pop(OUTCOME_KEY, None)
+				content.pop(WHOLE_READ_KEY, None)
 			conf.append([e.get('name'), content])
 		macros = listed_entries(self._rest(self._ns('configs/conf-macros?count=0')),
 								lambda n: n.startswith(MACRO) or n == TX_EXTRACT)
@@ -616,7 +626,8 @@ class TenxReplayCommand(GeneratingCommand):
 				changed.append(name)
 			# Checked on every rebuild, not only after a create: an ACL write that failed once (the
 			# rebuild stops there) left the macro shared with this app only, and the rewrite in any
-			# other app would fail with "macro cannot be found".
+			# other app would fail with "macro cannot be found". A macro whose write list names a role
+			# outside WRITERS gets the same ACL as a new one.
 			if not shared.get(name):
 				self._share(name)
 				changed.append('acl:' + name)
@@ -693,7 +704,7 @@ class TenxReplayCommand(GeneratingCommand):
 
 	def _share(self, name):
 		self._rest(self._macro_path(name) + '/acl', {'sharing': 'global', 'owner': 'nobody', 'perms.read': '*',
-													 'perms.write': 'admin,sc_admin,power'})
+													 'perms.write': ','.join(WRITERS)})
 
 	def _write_plan(self, have, selection):
 		"""
@@ -860,6 +871,26 @@ class TenxReplayCommand(GeneratingCommand):
 		self.logger.info("tenxreplay: the replay record changed (%s); dispatched '%s'", changed[:20], RECOMPILE_SEARCH)
 		return True
 
+	def _whole_read(self):
+		"""True when a rebuild over compact events of every index time completed here ([tenx:sampled] WHOLE_READ_KEY)."""
+		try:
+			return bool(self._sampled_record().get(WHOLE_READ_KEY))
+		except Exception:
+			return False
+
+	def _record_whole_read(self, now):
+		"""Records in [tenx:sampled] that this rebuild read compact events of every index time."""
+		try:
+			names = [e.get('name') for e in self._rest(self._ns('configs/conf-%s?count=0' % CONF)).get('entry', [])]
+			if builder.SAMPLED_STANZA in names:
+				self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.SAMPLED_STANZA, safe=''))),
+						   {WHOLE_READ_KEY: '%d' % int(now)})
+			else:
+				self._rest(self._ns('configs/conf-%s' % CONF), {'name': builder.SAMPLED_STANZA, WHOLE_READ_KEY: '%d' % int(now)})
+		except Exception as e:
+			self.logger.warning("tenxreplay: could not record the rebuild over every index time (%s); the next run reads "
+								"every index time again", e)
+
 	def _covered(self):
 		try:
 			entries = self._rest(self._ns('configs/conf-%s?count=0' % CONF)).get('entry', [])
@@ -880,8 +911,9 @@ class TenxReplayCommand(GeneratingCommand):
 			# The time range selects by index time; every event date is read.
 			self.index_range, (earliest, latest) = (earliest, latest), ALL_TIME
 			# No replay recorded yet (a new install, or one that replaced the app's local files): the rebuild reads
-			# every compact event, whenever it was indexed, so those indexed before the range get fields too.
-			first = not self._covered()
+			# every compact event, whenever it was indexed, so those indexed before the range get fields too. Once
+			# such a rebuild completed with no original sourcetype to record, the next runs read their own range.
+			first = not self._covered() and not self._whole_read()
 			if first and not self.only_new:
 				self.index_range = None
 		if self.only_new:
@@ -1038,6 +1070,8 @@ class TenxReplayCommand(GeneratingCommand):
 				self.error_exit(e, "tenxreplay: could not write the %s macro (%s)." % (MACRO, e))
 				return
 			self._recompile_alerts()
+			if self.by_index_time and self.index_range is None:
+				self._record_whole_read(now)
 			if state is not None:
 				self._record_state(state, digest([sorted(map(list, rejected)), sorted(failed), bool(self.tx_extract_failed)]))
 		self.logger.info("tenxreplay: %d sourcetypes, %d steps, written %s, warnings %s",

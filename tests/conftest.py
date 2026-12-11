@@ -89,6 +89,6 @@ _BIN = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-s
 if _BIN not in sys.path:
 	sys.path.insert(0, _BIN)
 
-# Path to the demo template CSV, used by the compiler tests as a real template store.
+# A template CSV from a Spark log, used by the compiler tests as a real template store.
 DEMO_TEMPLATES_CSV = os.path.abspath(
-	os.path.join(os.path.dirname(__file__), '..', 'demo', 'tenx_templates_demo.csv'))
+	os.path.join(os.path.dirname(__file__), 'support', 'templates_spark.csv'))

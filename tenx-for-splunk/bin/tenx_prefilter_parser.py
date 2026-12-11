@@ -1386,13 +1386,9 @@ def dictionary_search(pieces, formats=False, hours=None):
 	TERM() clause of each template's hash_term.
 
 	It reads the templates from the KV store (tenx-dml-lookup), the store tenx-inflate expands
-	from, so every template that can expand an event is asked about. The searchable copy in the
-	template index (`tenx-templates`) is written later, by the Consume KV alert action, and a
-	template whose copy is not written yet expands its events but is not in that index: read from
-	there, a word in its text selected none of its events (Splunk Enterprise 10.4.3, 175,480
-	templates in the KV store with their copies pending: `tx` jsmith 0 events, raw 905; copies
-	written: 905). The text is the record's pattern_search, the same text the copy holds (or its
-	pattern with the value separators removed, for a record stored before that field).
+	from, so every template that can expand an event is asked about. The text is the record's
+	pattern_search (or its pattern with the value separators removed, for a record stored before
+	that field).
 
 	The term is computed in SPL from the hash as the engine wrote it (pattern_hash; the record
 	key is trimmed): the runs with '*' on both sides are blanked, the text is split at the major
@@ -1462,7 +1458,7 @@ def dictionary_from_rows(rows, pieces=None):
 # readable at S; a record that became readable later was stamped with its hour before it was saved,
 # at most CACHE_LAG_SECONDS before it became readable, so its stored_hour is at least the hour of
 # S - CACHE_LAG_SECONDS, which is the first hour a later search reads again (through_hour). A record
-# written again (refreshed, replaced, marked hash-conflict) gets a new hour and is read again; a
+# written again (refreshed, replaced, marked hash-mismatch) gets a new hour and is read again; a
 # template removed from the store stays in the kept answer, which can only select more events. A
 # record counted twice can only raise n past MAX_TEMPLATES, which narrows less. Every
 # CACHE_FULL_SECONDS, or when a piece has no kept answer, every record is read again, and so it is after
@@ -1604,8 +1600,13 @@ CACHE_FORM = "s"
 
 
 def cache_key(piece):
-	"""The tenx_dict_cache key of a piece (a-z, 0-9 and '*', so '*' -> '-' is one to one)."""
-	return "p" + CACHE_FORM + "_" + piece.replace("*", "-")
+	"""The tenx_dict_cache key of a piece: the SHA-256 of the piece, so a reader of the collection does not read the words."""
+	return "h" + CACHE_FORM + "_" + hashlib.sha256(piece.encode("utf-8")).hexdigest()
+
+
+def piece_named_key(key):
+	"""True for a tenx_dict_cache key that carries the text of a piece (p<form>_<piece>), which cache_key never gives."""
+	return isinstance(key, str) and key.startswith("p")
 
 
 def cache_keys(pieces, formats=False):

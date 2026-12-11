@@ -62,6 +62,7 @@ import urllib.parse
 from splunklib import client
 
 import tenx_consts
+import tenx_tls
 
 
 # ============================================================================
@@ -82,7 +83,9 @@ def get_app_service(server_uri, token):
 		port=host.port,
 		token=token,
 		app='tenx-for-splunk',
-		sharing='app')
+		sharing='app',
+		verify=True,
+		context=tenx_tls.context_for(server_uri) or tenx_tls.context())
 
 
 SPLUNK_SOURCE_PREFIX = 'source::'
@@ -285,7 +288,8 @@ def add_url_params(url, params):
 
 class ServerConnection:
 	"""
-	Utility class for making authenticated rest calls into Splunk.
+	Utility class for making authenticated rest calls into Splunk. Without ctx, an https call
+	takes server.conf's certificate settings (tenx_tls).
 	"""
 	def __init__(self, server_uri, user, auth, ctx=None):
 		self.server_uri = server_uri
@@ -300,6 +304,9 @@ class ServerConnection:
 		elif 'bearer_token' in self.auth:
 			self.headers['Authorization'] = 'Bearer %s' % auth['bearer_token']
 
+	def context(self):
+		return self.ctx if self.ctx is not None else tenx_tls.context_for(self.server_uri)
+
 	def get(self, url, params=None, output_mode="json"):
 		"""
 		Runs a get operation on the given url.
@@ -313,7 +320,7 @@ class ServerConnection:
 		full_url = self.server_uri + add_url_params(url, params)
 
 		req = urllib.request.Request(full_url, method='GET', headers=self.headers)
-		res = urllib.request.urlopen(req, context=self.ctx)
+		res = urllib.request.urlopen(req, context=self.context())
 
 		return json.loads(res.read())
 
@@ -337,12 +344,18 @@ class ServerConnection:
 			encoded_data = urllib.parse.urlencode(data).encode()
 
 		req = urllib.request.Request(full_url, method='POST', headers=self.headers)
-		res = urllib.request.urlopen(req, data=encoded_data, context=self.ctx)
+		res = urllib.request.urlopen(req, data=encoded_data, context=self.context())
 
 		if read_result:
 			return json.loads(res.read())
 
 		return res
+
+	def delete(self, url, params=None):
+		"""Runs a delete operation on the given url; raises urllib.error.HTTPError on an error status."""
+		full_url = self.server_uri + add_url_params(url, dict(params or {}, output_mode="json"))
+		req = urllib.request.Request(full_url, method='DELETE', headers=self.headers)
+		urllib.request.urlopen(req, context=self.context()).read()
 
 
 def get_internal(obj, *args):

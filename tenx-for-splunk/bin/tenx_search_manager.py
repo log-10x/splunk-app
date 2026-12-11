@@ -148,6 +148,15 @@ def lookup_cut(job_details):
 	return None
 
 
+# Why a dictionary answer is incomplete (TenxSearchManager.last_cut): more distinct templates than
+# DML_FETCH_LIMIT, which another read of the same store gives again; the lookup's own message; no
+# finish inside the time given; a count that could not be read.
+CUT_ROWS = 'rows'
+CUT_LOOKUP = 'lookup'
+CUT_TIME = 'time'
+CUT_UNKNOWN = 'unknown'
+
+
 class TenxSearchManager:
 	"""
 	Class for handling common search related operations with the Splunk cluster.
@@ -156,6 +165,8 @@ class TenxSearchManager:
 		self.server_connection = server_connection
 		self.tenx_config = tenx_config
 		self.dml_key = 'dml_hash'
+		# Why the last run_dml_search answer was incomplete: one of the CUT_* values, None when complete.
+		self.last_cut = None
 		# The app the search came from. Another app's namespace cannot see this app's private
 		# macros, lookups or eventtypes, so the search is parsed and run in its own app.
 		self.app = app or 'search'
@@ -327,14 +338,10 @@ class TenxSearchManager:
 		builder writes for it (tenx_search_builder.quoted_term).
 
 		It reads the templates from the KV store (tenx-dml-lookup), the store tenx-inflate expands
-		from, as the `tx` prefilter's dictionary does (tenx_prefilter_parser.dictionary_search). The
-		searchable copy in the template index is written later, by the Consume KV alert action, and a
-		template whose copy was not written yet expands its events but was not in that index: read
-		from there, a word in its text selected none of its events (Splunk Enterprise 10.4.3, 175,480
-		templates in the KV store with their copies pending: `tx` jsmith 0 events, raw 905). The text
-		is the record's pattern_search, the same text the copy holds (or its pattern with the value
-		separators removed, for a record stored before that field); the hash is pattern_hash as the
-		engine wrote it (the record key is trimmed).
+		from, as the `tx` prefilter's dictionary does (tenx_prefilter_parser.dictionary_search). The text
+		is the record's pattern_search (or its pattern with the value separators removed, for a record
+		stored before that field); the hash is pattern_hash as the engine wrote it (the record key is
+		trimmed).
 
 		The job runs over all time, as the lookup ignores the time range anyway, and fetches the
 		dml_hash field for get_dml_results. Returns the search job SID, or None in case of errors.
@@ -399,10 +406,12 @@ class TenxSearchManager:
 
 		try:
 			truncated = int(total_results) > DML_FETCH_LIMIT
+			self.last_cut = CUT_ROWS if truncated else None
 		except (TypeError, ValueError):
 			# Couldn't confirm the true total - fall back to the one signal we do have:
 			# fetching exactly the cap is itself a sign there may be more.
 			truncated = len(raw_rows) >= DML_FETCH_LIMIT
+			self.last_cut = CUT_UNKNOWN if truncated else None
 
 		cut = lookup_cut(job_details)
 
@@ -411,6 +420,7 @@ class TenxSearchManager:
 			# piece is left unrestricted, which selects every compact event it could be in.
 			logger.warning("Template lookup {} reported - {}; the piece places no restriction.".format(sid, cut))
 			truncated = True
+			self.last_cut = CUT_LOOKUP
 
 		return hashes, truncated
 
@@ -470,6 +480,7 @@ class TenxSearchManager:
 		(None, False) in case of any actual errors along the way.
 		"""
 		logger.info("About to dml search - {}".format(dml_search))
+		self.last_cut = None
 
 		dml_sid = self.create_dml_search(dml_search)
 
@@ -486,6 +497,7 @@ class TenxSearchManager:
 			# used to narrow, which is correct and wider. Reported as incomplete, the same as
 			# a truncated result, rather than as an error.
 			logger.warning("Dml probe {} did not finish in {}ms - {}.".format(dml_sid, max_time_ms, dml_search))
+			self.last_cut = CUT_TIME
 
 			return None, True
 

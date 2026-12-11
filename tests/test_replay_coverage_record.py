@@ -136,6 +136,39 @@ def test_a_unit_whose_acl_write_failed_is_shared_by_the_next_rebuild():
 	assert stanza
 
 
+WRITERS_SCENARIO = r'''
+class CountsAcl(FakeSplunk):
+	"""Counts the ACL writes."""
+	acl_writes = 0
+	def rest(self, path, data=None, method=None):
+		if path.endswith('/acl'):
+			self.acl_writes += 1
+		return FakeSplunk.rest(self, path, data, method)
+
+fake = CountsAcl([('app:kv', '/var/app/a.log', 'web-1', 5, 'app', True)])
+run(fake)
+kv = [k for k in fake.macros if k.startswith('tenx-replay-u')][0]
+created = dict(fake.acl[kv])
+fake.acl[kv]['perms.write'] = 'admin,sc_admin,power'
+fake.acl_writes = 0
+run(fake)
+repaired, repairs = dict(fake.acl[kv]), fake.acl_writes
+fake.acl_writes = 0
+run(fake)
+print(json.dumps([created, repaired, repairs, fake.acl_writes]))
+'''
+
+
+def test_a_unit_is_written_by_the_admin_roles_alone():
+	created, repaired, repairs, later = child_run(WRITERS_SCENARIO)
+	assert created['sharing'] == 'global' and created['perms.read'] == '*'
+	assert created['perms.write'] == 'admin,sc_admin'
+	# a unit whose ACL lets another role write it gets the admin roles back on the next rebuild ...
+	assert repairs == 1 and repaired['perms.write'] == 'admin,sc_admin' and repaired['sharing'] == 'global'
+	# ... and once it has them, a rebuild leaves its ACL alone
+	assert later == 0
+
+
 class TestNeverLessThanTheFullReplay:
 	COVERED = {'XmlWinEventLog': {'indexes': 'wineventlog', 'unit': b.unit_macro('XmlWinEventLog'), 'commands': '10'},
 			   'app:kv': {'indexes': 'app', 'unit': b.unit_macro('app:kv'), 'commands': '10'}}
@@ -371,7 +404,7 @@ def test_the_recompile_search_named_exists():
 	text = open(os.path.join(APP, 'bin', 'tenxreplay.py'), encoding='utf-8').read()
 	assert "RECOMPILE_SEARCH = 'Recompile Compiled Alerts'" in text
 	assert conf.has_section('Recompile Compiled Alerts')
-	assert conf.get('Recompile Compiled Alerts', 'search').strip() == '| tenxrecompile'
+	assert conf.get('Recompile Compiled Alerts', 'search').strip() == '| tenxrecompile skip_unchanged=true'
 
 
 # ---------------------------------------------------------------------------
@@ -428,6 +461,7 @@ def test_the_record_holds_the_masking_rules_of_each_sourcetype():
 
 def test_the_health_page_lists_them():
 	text = open(os.path.join(APP, 'default', 'data', 'ui', 'views', 'tenx_health.xml'), encoding='utf-8').read()
-	assert 'index-time masking does not apply to compact events' in text and 'masked_at_index_time' in text
+	assert "index-time masks in this search head's props" in text and 'masked_at_index_time' in text
+	assert 'Masks set only on indexers or heavy forwarders are not read.' in text
 	spec = open(os.path.join(APP, 'README', 'tenx_replay.conf.spec'), encoding='utf-8').read()
 	assert 'masked_at_index_time = ' in spec

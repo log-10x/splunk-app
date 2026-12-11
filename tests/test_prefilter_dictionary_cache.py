@@ -21,7 +21,6 @@ import os
 
 import tenx_dml_to_kv
 import tenx_dml_builder
-import tenx_dml_intf
 import tenx_prefilter_parser as p
 from test_prefilter_dictionary_from_kv import run_dictionary
 from test_tenx_dml_to_kv import StoreKV
@@ -94,10 +93,15 @@ class TestWhenToReadEverything:
 		assert p.cache_hours(bad, {"jsmith"}, False, NOW, 0) is None
 
 	def test_keys(self):
-		assert p.cache_key("valkey*") == "ps_valkey-" and p.cache_key("*key") == "ps_-key"
-		assert p.cache_keys({"b", "a"}, True) == ["ps_a", "ps_b", "formats"]
-		# an answer kept under the key of the clauses before hash_selector() is never read back
-		assert "p_a" not in p.cache_keys({"a"}, True)
+		import hashlib
+		assert p.cache_key("valkey*") == "hs_" + hashlib.sha256(b"valkey*").hexdigest()
+		assert p.cache_key("valkey*") != p.cache_key("valkey-") and p.cache_key("*key") != p.cache_key("-key")
+		assert p.cache_keys({"b", "a"}, True) == sorted([p.cache_key("a"), p.cache_key("b")]) + ["formats"]
+		# no key carries the text of its piece, and none is a key read as one that does
+		for piece in ("jsmith", "4111111111111111", "conn*"):
+			assert piece not in p.cache_key(piece) and not p.piece_named_key(p.cache_key(piece))
+		assert p.piece_named_key("ps_jsmith") and p.piece_named_key("p_a")
+		assert not any(p.piece_named_key(k) for k in (p.FORMATS_KEY, "c_0a", "warm"))
 
 
 class TestNeverNarrowerThanEveryRecord:
@@ -150,7 +154,7 @@ class TestNeverNarrowerThanEveryRecord:
 	def test_past_the_template_limit_only_the_count_is_kept(self):
 		d = {"error": (p.MAX_TEMPLATES + 1, ["TERM(~a)"]), "door": (2, ["TERM(~b)", "TERM(~c)"])}
 		rec = entries_of(p.cache_records(d, set(), {"error", "door"}, False, NOW))
-		assert rec["ps_error"]["hs"] == [] and rec["ps_error"]["n"] == p.MAX_TEMPLATES + 1
+		assert rec[p.cache_key("error")]["hs"] == [] and rec[p.cache_key("error")]["n"] == p.MAX_TEMPLATES + 1
 		merged, _ = p.cache_merge(rec, {}, set(), {"error", "door"}, False)
 		assert merged["error"][0] > p.MAX_TEMPLATES and merged["door"] == (2, ["TERM(~b)", "TERM(~c)"])
 		assert p.prefilter(("text", "error"), merged) is None
@@ -182,18 +186,22 @@ class TestConsumeKvStampsTheHour:
 
 	def test_every_record_it_writes_carries_its_hour(self, monkeypatch):
 		kv = StoreKV()
-		store = tenx_dml_to_kv.TemplateStore(kv, tenx_dml_builder.TenxDMLBuilder('__TENX_TS__', '$'))
+		store = tenx_dml_to_kv.TemplateStore(kv, tenx_dml_builder.TenxDMLBuilder('__TENX_TS__', '$'), verify=False)
 		monkeypatch.setattr(tenx_dml_to_kv.time, 'time', lambda: NOW + 5)
 		store.store([('h1', 'a $ b'), ('h2', 'c $ d')])
-		assert {r[tenx_dml_intf.STORED_HOUR] for r in kv.records.values()} == {str(p.hour_of(NOW + 5))}
+		assert {r[tenx_dml_builder.RECORD_STORED_HOUR] for r in kv.records.values()} == {str(p.hour_of(NOW + 5))}
 		# the same text again changes nothing, so the hour stays
 		monkeypatch.setattr(tenx_dml_to_kv.time, 'time', lambda: NOW + 3 * H)
 		store.store([('h1', 'a $ b')], refresh=False)
-		assert kv.records['h1'][tenx_dml_intf.STORED_HOUR] == str(p.hour_of(NOW + 5))
-		# a hash conflict rewrites the record, with the new hour
+		assert kv.records['h1'][tenx_dml_builder.RECORD_STORED_HOUR] == str(p.hour_of(NOW + 5))
+		# a second text under the hash writes nothing, so the hour stays
 		store.store([('h1', 'other $ text')])
-		assert kv.records['h1'][tenx_dml_intf.STORED_HOUR] == str(p.hour_of(NOW + 3 * H))
-		assert p.STORED_HOUR == tenx_dml_intf.STORED_HOUR
+		assert kv.records['h1'][tenx_dml_builder.RECORD_STORED_HOUR] == str(p.hour_of(NOW + 5))
+		# a refresh that changes a derived field rewrites the record, with the new hour
+		kv.records['h1']['timestamp_format'] = 'stale'
+		store.store([('h1', 'a $ b')])
+		assert kv.records['h1'][tenx_dml_builder.RECORD_STORED_HOUR] == str(p.hour_of(NOW + 3 * H))
+		assert p.STORED_HOUR == tenx_dml_builder.RECORD_STORED_HOUR
 
 	def test_a_load_from_the_start_of_the_index_marks_the_kept_answers_old(self, monkeypatch, tmp_path):
 		# the step after the store was emptied or restored: records restored come back with the hours they had,

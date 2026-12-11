@@ -5,35 +5,64 @@ compiles the alert's search once, when it is saved, into native SPL, and stores 
 scheduler then runs an ordinary saved search with no Python between it and the data.
 
 Only alerts created on the **Alerts** page or the `/tenx-alert` endpoint are
-compiled. An alert saved the usual way from the search page is not: on compact data its
-search starts with `| tx`, and every run then proxies a nested job and writes each event out
+compiled. An alert saved the usual way from the search page runs its search as written on
+every run: with the `tx` macro, its subsearches start the app's Python commands,
+`tenxprefilter` to find the templates that carry its words and `tenxjobfield` twice; with the
+`| tx` or `| tenxsearch` command, every run proxies a nested job and writes each event out
 through Python. Compiling avoids that cost.
 
 ## Compiling an alert
 
-Open **Alerts** in the app's navigation, enter the search and the alert settings,
+Open **Alerts** in the app's navigation, enter the search and a name for the saved search,
 and select **Compile**. The view shows the compiled search, its strategy, and any reason
 to review it. A clean result is saved at once. A result flagged for review is saved only
-after **Confirm and schedule**.
+after **Confirm and save**, which also stores on the alert, as `tenx_confirmed_review`, a
+digest of the search it confirmed and the reasons it was flagged for.
+
+The page sends the search and the name alone. The schedule, time range, trigger condition and
+actions are set on the saved search under **Settings > Searches, reports, and alerts**, or sent
+with the search to the `/tenx-alert` endpoint below, which passes them to the saved search.
+Saving to the name of an existing saved search changes its search and leaves its other settings
+as they are.
 
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
 the alert when the alert is compiled again. The **Recompile Compiled Alerts** saved search
-does that every 15 minutes for every user's alerts, through the `| tenxrecompile` command,
-so a new template reaches an alert within about 15 minutes of reaching the KV Store.
+runs `| tenxrecompile skip_unchanged=true` at minutes 2, 17, 32 and 47 of every hour, at the end of a **Consume KV**
+run that stores a new template, and when the field replay changes what the search rewrite
+chooses for an index; each run compiles again, from the
+search as written, every alert in this app that the **Alerts** page or `/tenx-alert` compiled,
+whoever owns it. A run stops after listing the alerts when no template was written since the
+last run that compiled them all started, and nothing else a compile reads changed: the alerts,
+the app's settings and field replay units, the app version, and the macros, event types and tags
+the alerts' searches can name. An alert with a subsearch, or a last full run a day old, makes
+it compile every alert, and `| tenxrecompile` run by hand always does. One run writes at a
+time: a run that starts while the record `recompile_lock` of the `tenx_kv_state` collection names
+another run ends without compiling, and a record left by a run that was stopped expires 10 minutes
+after that run last renewed it. A run with an alert
+to retry, a failed write or a template read that ran out of time leaves no record, so the next
+run compiles every alert. An alert whose search does not compile keeps its last compiled
+form and is compiled again when one of these inputs changes. A run reads the templates once for each distinct word of the alerts,
+or takes the answer the `tx` prefilter keeps for the word where that answer is complete and
+gives what the read gives, and every alert compiles to the text a read of its own gives. For each such alert, a run writes only the saved search's `search` text and
+its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace, and only
+while that text still equals the compiled form the app last wrote: it applies a new compile
+that differs from that form when the compile is clean, or when each reason it is flagged for
+was confirmed for the same search, and it removes a `search` command stored ahead of the
+alert's terms. A compile flagged for a reason that was not confirmed is not applied, and the
+alert keeps its last compiled form until it is compiled and confirmed again on the **Alerts**
+page. An alert edited by hand, a `| tx` or `| tenxsearch` saved search, and every other setting
+of an alert, its schedule, time range and actions included, stay as they are.
 **Recompile all managed alerts** in the view runs the same pass at once for the current
-user. Both recompile from the search as originally written, rewrite an alert only when its
-compiled form changed, leave an alert a person edited by hand alone, and never apply a
-result that needs review. The button also converts an existing `| tx ...` or
-`| tenxsearch searchstring="..."` alert into a compiled one, with the rest of its pipeline;
-the scheduled pass leaves those as they are.
+user, and also converts an existing `| tx ...` or `| tenxsearch searchstring="..."` alert
+into a compiled one, with the rest of its pipeline.
 
 The same actions are available at the `/tenx-alert` REST endpoint:
 
 | Request | Result |
 |---|---|
 | `POST search=... name=... <alert attributes>` | Compiles and saves the alert |
-| the same with `confirm=true` | Saves a result flagged for review |
+| the same with `confirm=true` | Saves a result flagged for review, and stores the reasons confirmed |
 | `POST action=recompile` | Recompiles every managed alert |
 
 The search as written is stored on the saved search as `tenx_original_search`.
@@ -52,21 +81,28 @@ The search as written is stored on the saved search as `tenx_original_search`.
 `index=main sourcetype=tenx_encoded payment declined` compiles to:
 
 ```spl
-search index=main sourcetype=tenx_encoded ("payment" OR ("~h_pay" OR "~h_pay2")) AND ("declined" OR ("~h_pay2"))
-| `tenx-inflate` | extract | spath | fields - tenx_hash, tenx_var_0, tenx_vars
+index=main sourcetype=tenx_encoded ("payment" OR ("~h_pay" OR "~h_pay2")) AND ("declined" OR ("~h_pay2"))
+| eval tenx_passed=if(match(_raw, "^~"), null(), 1) | `tenx-inflate`
+| `tenx-whole-hide` | fields - _kv | extract | `tenx-whole-restore`
+| eval tenx_xml=if(match(_raw, "^\s*<"), _raw, null()) | spath input=tenx_xml
+| fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars
 | search payment declined
 ```
 
 Each word matches either as a variable value in the compact event or through the hashes of
-the templates whose text carries it. After expansion, the original terms run again, so the
-alert returns exactly the events the search returns on the original lines. The rules are
-the same as for interactive search; see `tenx_search_builder.py`.
+the templates whose text carries it. After expansion, `extract` extracts the fields of the
+expanded text with the event's own extraction rules, `spath` reads an XML event's paths, and
+the original terms run again, so the alert returns exactly the events the search
+returns on the original lines. The rules are the same as for interactive search; see
+`tenx_search_builder.py`. This is the form on an install where no compact event carries
+`tenx_sourcetype`; where compact events carry it, the field replay of their original
+sourcetypes runs between `tenx-inflate` and `extract`.
 
-A field condition is applied after expansion, with a key=value extraction on the expanded
-text:
+A field condition is applied after expansion, on the fields those steps give the expanded
+event:
 
 ```spl
-... | `tenx-inflate` | extract | spath | fields - ... | extract kvdelim="=" pairdelim=" " | search level=error | search payment
+... | fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars | search level=error | search payment
 ```
 
 `NOT` is applied after expansion as well: `payment NOT declined` prefilters on `payment`
@@ -84,17 +120,24 @@ compiled search returns the same events; the flag names its cost or dependency:
 | Every keyword is negated or its lookup was cut short | The same full scan |
 | A keyword's lookup ran out of time or matched more templates than can be fetched | That keyword is left out of the prefilter |
 | No template matches a keyword | The alert fires only when the word appears as a variable value |
-| A field condition | It depends on the expanded text carrying space-separated `key=value` pairs |
+| A field condition | It depends on the expanded event carrying the field, from its own extraction rules, an XML path or the field replay |
 
 A PASSTHROUGH result is flagged when the search still names a configured compact
 sourcetype or source, by name or by a matching wildcard such as `sourcetype=tenx_*`.
-Detection reads the sourcetype and source named in the search. A search that selects
-compact data by eventtype, index alone or macro compiles as PASSTHROUGH without a flag.
+Detection reads the sourcetype and source named in the search. A search that names no
+compact sourcetype or source, such as one that selects compact data by eventtype, index alone
+or macro, is checked with a `tstats` count of the configured compact sourcetypes and sources
+in the indexes it names, in the user's default indexes when it names none, or in every index
+when its indexes cannot be read. A search that names an original sourcetype is checked with a
+`tstats` count of compact events whose `tenx_sourcetype` is that sourcetype. When the count
+finds compact events, the PASSTHROUGH result is flagged; when it finds none, the search
+compiles as PASSTHROUGH without a flag.
 
 ## Time
 
-The alert's time range selects on `_time`, which for a compact event is the time Splunk
-indexed it. See [Event time on compact events](README.md#event-time-on-compact-events).
+The alert's time range selects on `_time`, which for a compact event is the time in its
+original line wherever the template has a timestamp, and the time Splunk indexed it
+otherwise; an event marked `tenx_time=sender` keeps the time its sender gave it. See [Event time on compact events](README.md#event-time-on-compact-events).
 
 ## Permissions
 
