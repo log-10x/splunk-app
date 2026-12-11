@@ -374,7 +374,7 @@ that measurement: the number of runs, the median and the longest.
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds only for an original sourcetype, or a sourcetype with a source, host or index, the replay does not cover yet. The rebuild reads the compact events indexed in the last 7 days, and runs the same `walklex` and two `tstats dc()` over all time as the hourly rebuild. On a new install, until one rebuild over compact events of every index time completes, each run runs that rebuild; once it has completed, a run with nothing new to cover reads only the ten minutes | Compact events of the last ten minutes; a rebuild, as the hourly one | 201 runs: 0.69 s, longest 1.84 s |
 | Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, reads and writes of the `tenx_dict_cache` collection, and of the list of words searched in the last 7 days in `tenx_dict_warm`, which only admin and sc_admin read. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Jobs per run below |
 
-Jobs per run, on Splunk Cloud Platform 10.8.0.2 with this app at 1.3.6: each saved search dispatched
+Jobs per run, on Splunk Cloud Platform 10.8.0.2: each saved search dispatched
 once, the jobs it started read from `_audit`, and its runs counted from the scheduler over 7.73 hours:
 
 | Saved search | Jobs one run started | Events scanned by those jobs | Runs per 24 hours at the measured rate |
@@ -625,13 +625,13 @@ events per 60-second window for the application sourcetype:
 
 - In the window of a burst at 10 times its rate, the application sourcetype passed 1,500 of 8,401
   lines. The other 6,901 took the action set for it, compact or offload, and each offloaded line was
-  byte-identical to its original line. In the next window every line passed.
+  equal to its original line. In the next window every line passed.
 - With no row for `XmlWinEventLog`, all 4,200 lines of its own burst at 10 times its rate reached the
   Splunk side, with `receiverOptimize true` and without it.
 - With a `*` row and a `*` total of 900 events, 900 lines of that burst passed and 3,300 were
   offloaded. With the row `XmlWinEventLog,0` added, all 4,200 passed.
 - With `receiverOptimize true` and `outputSoftDrop true`, 14,695 of 14,695 passed records reached the
-  Splunk side compact, and 6,900 of 6,900 offloaded lines reached the bucket byte-identical.
+  Splunk side compact, and 6,900 of 6,900 offloaded lines reached the bucket equal to their originals.
 
 **Against Splunk Cloud Platform.** On a one-node Splunk Cloud Platform 10.8.0.2 trial, the
 OpenTelemetry demo's application logs from 36 services, 3,000 lines a second with the `kafka` service
@@ -646,7 +646,7 @@ so the lines under the budget reached Splunk in full text. What Splunk counted:
 | Licence bytes in `license_usage.log` | 431,704,456 | 302,477,083 |
 
 With the budget, the 1,987,368 lines fed came to 1,361,863 indexed, 625,323 `kafka` lines over the
-budget written to a local folder standing in for the bucket, each byte-identical to its original, and
+budget written to a local folder standing in for the bucket, each equal to its original, and
 182 empty lines, which neither arm indexed. Every line of the other 35 services was indexed. Of the
 89,539 `kafka` lines after the burst, 853 were offloaded, all in the 60-second window in which the
 burst ended. Each arm ran twice, with the same counts.
@@ -730,12 +730,11 @@ The first run of Consume KV after an upgrade reads every template record in the 
 checks each stored text against its hash (see [Template Store Integrity](#template-store-integrity)).
 
 Where the `tenx-events` macro was never set, the pages and `tx` read the indexes each role
-searches by default; set it to the compact index. A `tenx-events` macro set on an earlier version
-keeps its value. Add `tenx_sourcetype::*` to its sourcetype clause, as the default now has it, so
+searches by default; set it to the compact index. A `tenx-events` macro set before the upgrade
+keeps its value. Add `tenx_sourcetype::*` to its sourcetype clause, as in the default, so
 `tx` also reads compact events that carry `tenx_sourcetype` under another sourcetype.
 
-The field map tool and its saved searches, Field Map Events Without Fields and Field Map Dropped
-Events, are no longer part of the app. Where a field map is installed, move its source off the map
+The app carries no field map tool. Where a field map is installed, move its source off the map
 before upgrading the app:
 
 1. Start its Receiver with `receiverOptimize true`, without `compactReceiverLookupFile` and the
@@ -1508,8 +1507,8 @@ day of data at larger volumes.
 
 #### Measured Over Eight Hours on Splunk Cloud Platform
 
-One fixed mix of 22 searches ran for eight hours on the same Splunk Cloud Platform 10.8.0.2 node, with
-this app at 1.3.6. Each search ran on the raw index and on the compact index of its set, with the
+One fixed mix of 22 searches ran for eight hours on the same Splunk Cloud Platform 10.8.0.2 node.
+Each search ran on the raw index and on the compact index of its set, with the
 compact events indexed under their original sourcetype with the set's field profile, as in the
 sections above. The mix, in each pass:
 
@@ -1858,7 +1857,7 @@ only the events whose index terms match.
 | Windows 199,464 with the profile | `\| tstats summariesonly=false count from datamodel=Authentication by Authentication.action` | `tstats` | 4,272 | 4,272 |
 | Windows 199,464 with the profile | `\| tstats summariesonly=false count from datamodel=Change by All_Changes.object_category All_Changes.action` | `tstats` | 199,464 | 199,464 |
 
-Bytes read per search, in one run on the same stack with this app at 1.3.6, on the two sets indexed
+Bytes read per search, in one run on the same stack, on the two sets indexed
 under their original sourcetype with their field profile: the job's `scanCount`, Splunk's job property
 `searchTelemetry.perf.bytes_read` and the run time. On a search over every event, `bytes_read`
 equalled the index's `rawSize` in `dbinspect`, the events' text before compression. The tag search
@@ -2671,7 +2670,7 @@ how long to keep them.
 Checked line by line against the same events indexed raw: through `tx`, every Windows Security XML
 and FortiGate event of the [Splunk Cloud Platform](#splunk-cloud-platform) run returns its original
 text, time, host and source, and 5,000 of 5,000
-application log lines return byte-identical through the HTTP Event Collector event and raw
+application log lines return equal to their originals through the HTTP Event Collector event and raw
 endpoints and a file input.
 
 ### What Splunk Counts
@@ -2748,8 +2747,8 @@ from raw. The five entries feed the Endpoint Filesystem and Registry fields and 
 `creation_time`, and `process` repeats `ProcessName`. Without `ObjectName` attached, a search by
 `ObjectName` on 4663 events, such as a file hunt, takes `tx`.
 
-Index size of four sets with their profiles, from `dbinspect` on the same stack with this app at
-1.3.6, hot buckets as indexed, buckets with their index files. No data model acceleration summary
+Index size of four sets with their profiles, from `dbinspect` on the same stack,
+hot buckets as indexed, buckets with their index files. No data model acceleration summary
 existed on the stack:
 
 | Set | Events | Raw | Compact | Compact with the profile |
