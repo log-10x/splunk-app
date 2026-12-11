@@ -1,8 +1,8 @@
 """
 The "Keep Template Answers" saved search (bin/tenx_dict_warm.py).
 
-Only admin and sc_admin write tenx_dict_cache, so the prefilter of a search by another role keeps no
-answer. The scheduled command reads the `tx` searches from _audit and keeps the answers of their words
+Only admin and sc_admin read or write tenx_dict_cache, so the prefilter of a search by another role neither
+keeps nor reads an answer. The scheduled command reads the `tx` searches from _audit and keeps the answers of their words
 with the prefilter's own read. What must hold: it looks up exactly the pieces the prefilter looks up for
 the same search; it reads in part only what the prefilter would read in part; a piece without a kept
 answer never makes kept ones read every record; and what it writes is what the prefilter writes.
@@ -246,12 +246,20 @@ class TestTheSchedule:
 		assert self.conf('commands.conf').get('tenxdictwarm', 'filename') == 'tenx_dict_warm.py'
 		assert self.conf('searchbnf.conf').get('tenxdictwarm-command', 'usage') == 'private'
 
-	def test_only_admin_roles_read_the_searched_words(self):
+	@pytest.mark.parametrize('path', [w.WARM_PATH, p.CACHE_PATH])
+	def test_only_admin_roles_read_the_searched_words_and_their_answers(self, path):
+		# The collections this command and the prefilter keep words or their answers in: each has its own
+		# stanza, read and written by admin and sc_admin alone, not exported, not replicated.
+		assert path.startswith('/servicesNS/nobody/tenx-for-splunk/storage/collections/data/')
+		name = path.rsplit('/', 1)[1]
 		meta = open(os.path.join(APP, 'metadata', 'default.meta')).read()
-		block = meta.split('[collections/tenx_dict_warm]\n', 1)[1].split('\n[', 1)[0]
-		assert re.search(r'^access = read : \[ admin, sc_admin \], write : \[ admin, sc_admin \]$', block, re.M)
-		assert self.conf('collections.conf').get('tenx_dict_warm', 'replicate') == 'false'
-		assert w.WARM_PATH.endswith('/storage/collections/data/tenx_dict_warm')
+		assert '[collections/%s]\n' % name in meta, name
+		block = meta.split('[collections/%s]\n' % name, 1)[1].split('\n[', 1)[0]
+		access = re.findall(r'^access = read : \[([^\]]*)\], write : \[([^\]]*)\]$', block, re.M)
+		assert len(access) == 1, block
+		assert [[r.strip() for r in roles.split(',')] for roles in access[0]] == [['admin', 'sc_admin']] * 2
+		assert 'export' not in block
+		assert self.conf('collections.conf').get(name, 'replicate') == 'false'
 
 	def test_the_audit_search_holds_no_macro(self):
 		assert '`' not in w.AUDIT_SEARCH
