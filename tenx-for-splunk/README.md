@@ -224,8 +224,13 @@ These are measured public and lab sets, and none of them comes from a production
 
 ## Splunk Licence Terms
 
-Splunk has not reviewed this approach. Splunk indexes compact events and template records as it
-indexes any other event, and its `license_usage.log` records both. On Splunk Enterprise 10.4.3, the
+Splunk's ingest-based subscription is sized by the daily volume of uncompressed data indexed, and the
+ingest counter of activity-based pricing draws down for "each GB of uncompressed data indexed". In
+`license_usage.log`, a compact event counted as its compact text, a template record as its whole
+text, and the fields the Receiver attaches through the HTTP Event Collector as no bytes
+([What Splunk Counts](#what-splunk-counts)). Splunk has not reviewed this approach. Splunk indexes
+compact events and template records as it indexes any other event, and its `license_usage.log`
+records both. On Splunk Enterprise 10.4.3, the
 OpenTelemetry demo's 197,430 lines through a Universal Forwarder were counted as 74,338,244 bytes of
 compact events, their exact text, and 3,194,224 bytes of 2,988 template records, against 214,841,731
 bytes for the same lines raw ([What Splunk Counts](#what-splunk-counts) lists each kind of event).
@@ -1057,8 +1062,9 @@ app's `tenx-event-time` transform sets `_time` from the time the Receiver wrote 
 [Event Time by Source](#event-time-by-source)).
 
 The attached fields are indexed fields, and Splunk counts the event text against the licence: on
-Splunk Enterprise 10.4.3, 8,311 compact Windows Security XML events sent this way were metered at
-3,067,024 bytes, the same as the same compact events sent without their attached fields.
+Splunk Cloud Platform 10.8.0.2, `license_usage.log` counted 112,621,574 bytes for 559,673 compact
+classic Windows Security events with 40 attached fields, and 260,454,097 bytes for 1,120,630 FortiGate
+events with 51, each the byte count of the event text sent.
 
 The last filter drops every other key of the record. The HEC refuses a request whose record holds a key
 it does not read, such as those a `kubernetes` filter adds. Fluent Bit does not send that request again.
@@ -2335,8 +2341,9 @@ tenx.app.logs: [1794013200.448351000, {"event":"~...","meta":"user::\"bob\""}]
 On the files under `/opt/tenx/compact/events/`, the instance that parses the events runs
 `[tenx-relay-line]` and then `[tenx-record-unwrap]`. That instance is an indexer, or the heavy
 forwarder the Universal Forwarder sends to. The event gets the line's time, marked `tenx_time=sender`,
-and the record's `meta` text as indexed fields. The compact text becomes `_raw`, so only it is counted
-against the licence. Files in another folder take the stanza shown above.
+and the record's `meta` text as indexed fields. The compact text becomes `_raw`. On the routes whose
+licence bytes were measured, the HTTP Event Collector and a Universal Forwarder reading compact files,
+Splunk counted the compact text (see [What Splunk Counts](#what-splunk-counts)). Files in another folder take the stanza shown above.
 
 The record holds the compact text under `event`: Fluent Bit's tail input takes `Key event`, and the
 Receiver `fluentbitInputMessageField event`. The Receiver writes the fields with `compactFieldsForm
@@ -2470,7 +2477,7 @@ Every event the Receiver puts in an index, and what Splunk's `license_usage.log`
 | Event | Written by | Index and sourcetype | Counted | Measured |
 |---|---|---|---|---|
 | Compact event, `~<hash>,<values>` | The Receiver, through the forwarder | The target index, `tenx_encoded` or the original sourcetype | Its compact text | 74,338,244 bytes, the size of the compact text, on Splunk Enterprise 10.4.3 (the Universal Forwarder row of [Measured Licence Reduction by Source](#measured-licence-reduction-by-source)) |
-| Fields the Receiver attaches, as HTTP Event Collector indexed fields | The forwarder, with the compact event | The compact event's | No bytes | 8,311 compact Windows events counted 3,067,024 bytes with their fields and without them, on Splunk Enterprise 10.4.3 |
+| Fields the Receiver attaches, as HTTP Event Collector indexed fields | The forwarder, with the compact event | The compact event's | No bytes, in `license_usage.log` | On Splunk Cloud Platform 10.8.0.2, 112,621,574 bytes for 559,673 compact classic Windows events with 40 attached fields and 260,454,097 bytes for 1,120,630 FortiGate events with 51, each the byte count of the event text sent |
 | Template record, `{"templateHash":...,"template":...}` | The Receiver, once per template after each start | `tenx_dml`, `tenx_dml_raw_json` | Its whole text | 3,194,224 bytes for 2,988 records, on Splunk Enterprise 10.4.3 (the same row) |
 | Event sent as text | The Receiver, for an event of 65,535 characters or more, or under `templateCreateAfter` | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
 
