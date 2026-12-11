@@ -183,9 +183,11 @@ On the FortiGate traffic set the count of templates levels off: 389 templates fr
 to the last of its 1,120,630. On the classic Windows set new templates keep arriving through the
 26.5 hours, more slowly than events, and their share of the raw bytes falls from 2.0% at 10,000
 events to 0.23% at 559,673. On the attack_data XML set the count does not level off. The Receiver
-keeps the object path that each 4663 event names, a file or a registry key, as template text, so
-each new path makes a new template, and template records reach 9.0% of the raw bytes of its
-249,867 events. On the FortiGate UTM set the count stays at 89 templates for the first 30,000
+splits the object path that each 4663 event names, a file or a registry key, at each backslash, and
+every segment that is a word of its symbol library becomes template text, so each new path of known
+words makes a new template; a source whose events carry file or registry paths keeps producing
+templates. Such a source should expect what this set shows: template records at 9.0% of the raw bytes
+of its 249,867 events, the count still rising at the end, and each Receiver start sending them again. On the FortiGate UTM set the count stays at 89 templates for the first 30,000
 events; 3,004 of its 3,202 templates belong to web filter events, most of them from a web scan in
 the data whose requested URLs are template text.
 
