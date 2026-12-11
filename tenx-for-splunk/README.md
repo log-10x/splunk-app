@@ -9,6 +9,7 @@ In compact mode every event of a source reaches Splunk and is indexed. The Recei
 ## Table of Contents
 
 - [Overview](#overview)
+- [Splunk Licence Terms](#splunk-licence-terms)
 - [Architecture](#architecture)
 - [Where the Receiver Runs](#where-the-receiver-runs)
 - [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype)
@@ -196,6 +197,20 @@ template records arrive, in `license_usage.log`; and the count of template recor
 to that day's template record bytes again.
 
 These are measured public and lab sets, and none of them comes from a production estate.
+
+---
+
+## Splunk Licence Terms
+
+Splunk has not reviewed this approach. Splunk indexes compact events and template records as it
+indexes any other event, and its `license_usage.log` records both. On Splunk Enterprise 10.4.3, the
+OpenTelemetry demo's 197,430 lines through a Universal Forwarder were counted as 74,338,244 bytes of
+compact events, their exact text, and 3,194,224 bytes of 2,988 template records, against 214,841,731
+bytes for the same lines raw ([What Splunk Counts](#what-splunk-counts) lists each kind of event).
+The app writes no event into any index: its template store, word cache and load state are KV store
+collections, and its replay macros and compiled alerts are configuration. This README states what
+Splunk indexes and counts, and gives no opinion on Splunk's licence terms; a question about a Splunk
+contract goes to Splunk.
 
 ---
 
