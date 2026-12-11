@@ -111,8 +111,9 @@ published benchmark run: the 10x engine 1.1.139 wrote the compact events to file
 one event grouped, and a Universal Forwarder read them. In the last four rows, Receiver 1.1.183
 compacts public data sets with the source's field profile (see
 [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)). The
-classic Windows set was indexed raw and compact on the Splunk Cloud Platform stack, and its bytes are
-those Splunk's `license_usage.log` counted. The other three sets were not indexed on a stack, and
+classic Windows set and the FortiGate traffic set were indexed raw and compact on the Splunk Cloud
+Platform stack, and their bytes are those Splunk's `license_usage.log` counted. The other two sets
+were not indexed on a stack, and
 their bytes are counted on the event text sent to the HTTP Event Collector, the text Splunk indexes
 as `_raw`. Each row gives the reduction
 against the raw events of the compact events plus one send of every template record. What each
@@ -125,7 +126,7 @@ further Receiver start adds is in [Template Records at Each Receiver Start](#tem
 | OpenTelemetry demo application logs, through a Universal Forwarder | 197,430 lines in 157,228 events | 214,841,731 | 74,338,244 | 2,988 records, 3,194,224 bytes | 63.9% | Engine 1.1.139, app 1.1.5, Splunk Enterprise 10.4.3 | Splunk's `license_usage.log`, `type=Usage` lines by index ([log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), `results-2026-10-10`) |
 | Windows Security as classic text (`WinEventLog:Security`), Boss of the SOC v1: 26.5 hours of 1,757 hosts | 559,673 | 599,999,157 | 112,621,574 | 1,096 records, 1,383,969 bytes | 81.0% | Receiver 1.1.183 with the `windows-security-classic` profile, Splunk Cloud Platform 10.8.0.2 | Splunk's `license_usage.log`, by index; raw and compact indexed under `WinEventLog`, 559,673 of 559,673 events on each side, every compact event expanded through `tx` with none refused; the bytes counted from the event text sent are the same ([Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform)) |
 | Windows Security in XML (`XmlWinEventLog:Security`), Splunk attack_data `redline-local-state-security-xml.log`: 30 minutes of one host, 97% of them event 4663 | 249,867 | 308,403,618 | 55,103,188 | 22,320 records, 27,797,954 bytes | 73.1% | Receiver 1.1.183 with the `windows-security-xml` profile; not indexed | The event text sent to the HTTP Event Collector, counted on the payload; every compact event expanded offline with the app's template parsing and equal to its raw event |
-| FortiGate traffic (`fortigate_traffic`), Boss of the SOC v1: 53.8 hours of one firewall | 1,120,630 | 599,999,785 | 260,454,097 | 389 records, 183,743 bytes | 56.6% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the attack_data row |
+| FortiGate traffic (`fortigate_traffic`), Boss of the SOC v1: 53.8 hours of one firewall | 1,120,630 | 599,999,785 | 260,454,097 | 389 records, 183,743 bytes | 56.6% | Receiver 1.1.183 with the `fortigate` profile, Splunk Cloud Platform 10.8.0.2 | Splunk's `license_usage.log`, by index; raw and compact indexed under `fortigate_traffic`, 1,120,630 of 1,120,630 events on each side, every compact event expanded through `tx` with none refused; the bytes counted from the event text sent are the same ([Measured at 1,120,630 FortiGate Events](#measured-at-1120630-fortigate-events-on-splunk-cloud-platform)) |
 | FortiGate UTM (`fortigate_utm`), Boss of the SOC v1: the whole export, 28 days of one firewall | 257,477 | 148,252,772 | 49,877,767 | 3,202 records, 1,859,956 bytes | 65.1% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the attack_data row; 34 events sent as text, counted at their full size |
 
 The figures are those of the release named in each row; Receiver 1.1.183 loads a security
@@ -1170,6 +1171,8 @@ The sets, each indexed raw and compact:
   3,364 templates).
 - Windows Security as classic text: 559,673 events of Boss of the SOC v1, measured in
   [Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform).
+- FortiGate traffic: 1,120,630 events of Boss of the SOC v1, measured in
+  [Measured at 1,120,630 FortiGate Events](#measured-at-1120630-fortigate-events-on-splunk-cloud-platform).
 
 Processor time is measured for a mix of searches run back to back, raw and compact, on the same
 stack. Each mix ran its searches in passes for at least 100 seconds an arm, in the order raw, compact,
@@ -1249,7 +1252,7 @@ hot buckets against 2.684 MB raw in the first run of
 
 #### Measured at 559,673 Events on Splunk Cloud Platform
 
-The largest set measured: the newest 559,673 events of the Boss of the SOC v1 `WinEventLog:Security`
+The newest 559,673 events of the Boss of the SOC v1 `WinEventLog:Security`
 export, 26.5 hours from 1,757 hosts (599,999,157 bytes raw), on the same Splunk Cloud Platform
 10.8.0.2 node. Receiver 1.1.183 made the events compact with the Windows Security classic field profile
 (40 attached fields), and they were indexed under `WinEventLog` with the props line of
@@ -1289,8 +1292,64 @@ narrowing word, in
   the same time on each set size, so their time per event fell as the set grew.
 - A `tx` search with no narrowing word expands every event in range. Its time grew with the set, at
   0.25 to 0.41 milliseconds per event on this node.
-- These are figures for one node and sets of up to 559,673 events (600 MB of raw text). They do not
+- These are figures for one node and the sets of these tables, up to 559,673 events (600 MB of raw
+  text). They do not
   measure an indexer cluster, concurrent searches or a full day of data at larger volumes.
+
+#### Measured at 1,120,630 FortiGate Events on Splunk Cloud Platform
+
+The newest 1,120,630 events of the Boss of the SOC v1 `fgt_traffic` export are 53.8 hours from one
+firewall (599,999,785 bytes raw). They were measured on the same Splunk Cloud Platform 10.8.0.2 node.
+Receiver 1.1.183 made the events compact with the `fortigate` field profile, which attaches 51 fields.
+They were indexed under `fortigate_traffic` with the props line of
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype), and
+the same events were indexed raw in a second index.
+
+The lines start with a syslog header, which carries no year, so the compact events were sent with
+`tenx_time=sender`. Each then kept the time it was sent with, the raw event's time (see
+[Event Time by Source](#event-time-by-source)).
+
+The FortiGate add-on was not installed on this node. The raw events' fields are therefore those
+Splunk extracts from the key=value pairs, and the compact events' fields are those the profile attaches.
+
+Splunk's `license_usage.log` counted:
+- 599,999,785 bytes raw;
+- 260,454,097 bytes of compact events;
+- 183,743 bytes of 389 template records, sent once.
+
+The compact events and templates came to 43.44% of the raw bytes, a reduction of 56.56%. Each
+figure equals the byte count of the event text sent. Splunk counted no bytes for the 51 attached
+fields or for `tenx_time`. The FortiGate traffic row of
+[Measured Licence Reduction by Source](#measured-licence-reduction-by-source) gives the same bytes.
+
+Every search below returned the same result on the compact index as on the raw index, compared row
+by row. One of them is `action=close`, whose value exists only in the template text. Typed without
+`tx`, it returned the same 17,221 events, from the indexed field the profile attaches. Times are
+median seconds on this node over 5 runs after a warm-up. "s / 100k" is seconds per 100,000 events
+in the set.
+
+| Search | How the compact events were searched | Raw s | Compact s | Raw s / 100k | Compact s / 100k |
+|---|---|---:|---:|---:|---:|
+| `\| stats count by action` | Typed | 5.424 | 3.872 | 0.484 | 0.346 |
+| `dstport=123` (11,707 events) | Typed | 0.674 | 0.619 | 0.060 | 0.055 |
+| `action=close` (17,221 events) | Typed | 0.664 | 0.601 | 0.059 | 0.054 |
+| `\| tstats count by sourcetype host` | As typed | 0.202 | 0.191 | 0.018 | 0.017 |
+| `bahamas` (21 events) | `` `tx` bahamas `` | 0.169 | 2.286 | 0.015 | 0.204 |
+| `\| stats count` over every event | `` `tx` \| stats count `` | 1.494 | 291.915 | 0.133 | 26.049 |
+
+The three typed searches took the same time as raw or less on the compact index, and `tstats` took
+the same time. Through `tx` the compact index took longer than raw in both modes:
+- A rare word took 2.286 s against 0.169 s.
+- A search with no narrowing word expanded all 1,120,630 events in 291.915 s against 1.494 s raw,
+  0.26 milliseconds per event.
+
+Across the four set sizes, 8,311 to 1,120,630 events:
+- `tstats` took 0.124 to 0.208 s.
+- A rare word through `tx` took 2.286 to 3.638 s.
+- Full expansion through `tx` took 0.25 to 0.41 milliseconds per event.
+
+These are figures for one node. They do not measure an indexer cluster, concurrent searches or a full
+day of data at larger volumes.
 
 #### Free-Text Search Through `tx`, on Any Source
 
@@ -1340,13 +1399,15 @@ sides; on the application set with the profile, `action` returned 20 and 20 even
 
 
 A rare word through `tx` by set size, from the runs of
-[Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform):
+[Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform) and
+[Measured at 1,120,630 FortiGate Events](#measured-at-1120630-fortigate-events-on-splunk-cloud-platform):
 
 | Search | Set | Events | Raw s | `tx` s | Raw s / 100k | `tx` s / 100k |
 |---|---|---:|---:|---:|---:|---:|
 | `` `tx` account `` (20 events) | Windows XML, `tenx_encoded` | 8,311 | 0.167 | 2.516 | 2.009 | 30.273 |
 | `` `tx` anonymous `` (24 events) | Windows XML copied, `tenx_encoded` | 199,464 | 0.228 | 3.638 | 0.114 | 1.824 |
 | `` `tx` barney `` (20 events) | Windows classic with the profile | 559,673 | 0.176 | 2.550 | 0.031 | 0.456 |
+| `` `tx` bahamas `` (21 events) | FortiGate traffic with the profile | 1,120,630 | 0.169 | 2.286 | 0.015 | 0.204 |
 
 **Full expansion.** A `tx` search with no narrowing word expands every compact event in range: a field
 comparison, a tag or a `stats` with no keyword on a source without a field profile, measured in
@@ -1407,14 +1468,17 @@ same events as the raw search:
 | Windows, 199,464 | `EventCode=4625` | 0.286 | 72.816 | 1,200 and 199,464 | 1,200 |
 
 Every event through `tx`, no narrowing word, by set size, from the runs of
-[Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform). The 559,673-event
-set carries the profile and was searched through `tx` here to measure full expansion:
+[Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform) and
+[Measured at 1,120,630 FortiGate Events](#measured-at-1120630-fortigate-events-on-splunk-cloud-platform).
+The 559,673-event and 1,120,630-event sets carry a profile and were searched through `tx` here to
+measure full expansion:
 
 | Search | Set | Events | Raw s | `tx` s | Raw s / 100k | `tx` s / 100k |
 |---|---|---:|---:|---:|---:|---:|
 | `` `tx` \| stats count by EventCode `` | Windows XML, `tenx_encoded` | 8,311 | 0.435 | 3.350 | 5.234 | 40.308 |
 | `` `tx` \| stats count by EventCode `` | Windows XML copied, `tenx_encoded` | 199,464 | 6.574 | 50.673 | 3.296 | 25.405 |
 | `` `tx` \| stats count `` | Windows classic with the profile | 559,673 | 2.048 | 227.116 | 0.366 | 40.580 |
+| `` `tx` \| stats count `` | FortiGate traffic with the profile | 1,120,630 | 1.494 | 291.915 | 0.133 | 26.049 |
 
 The time grew with the set, at 0.25 to 0.41 milliseconds per event on this node.
 
