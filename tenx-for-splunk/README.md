@@ -4,7 +4,7 @@ Search-time expansion of 10x compact log events, for Splunk Enterprise 9.4 throu
 
 Compact events and their template records come from the Receiver, the Log10x engine running beside a log forwarder such as Fluent Bit or Fluentd; [deploying the Receiver](https://doc.log10x.com/apps/receiver/deploy/) is described in the Log10x documentation.
 
-In compact mode every event of a source reaches Splunk and is indexed. The Receiver's rate regulator ships with no budget, so a burst reaches Splunk whole unless an operator sets one; security sources get none (see [Security Sources](https://github.com/log-10x/splunk-app/blob/main/README.md#security-sources) in the repository README). Outside Kubernetes, [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype) keys the budgets by sourcetype. Security sources with a field profile are indexed under their original sourcetype, as [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) describes, and [Sources and Routes](#sources-and-routes) lists those whose add-on fields and data models were checked against the same events indexed raw. [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks, filters or index routing.
+In compact mode every event of a source reaches Splunk and is indexed. The Receiver's rate regulator ships with no budget, so a burst reaches Splunk whole unless an operator sets one; security sources get none (see [Security Sources](https://github.com/log-10x/splunk-app/blob/main/README.md#security-sources) in the repository README). Outside Kubernetes, [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype) keys the budgets by sourcetype. As shipped, compact events are indexed under the sourcetype they arrive with, `tenx_encoded`. A security source with a field profile on its Receiver is indexed under its original sourcetype once an operator adds the props line `TRANSFORMS-tenx_type = tenx-original-sourcetype` where its events are parsed; the app ships the transform and does not set the line (step 3 of [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)). [Sources and Routes](#sources-and-routes) lists those whose add-on fields and data models were checked against the same events indexed raw. [Where the Receiver Runs](#where-the-receiver-runs) covers sources with index-time masks, filters or index routing.
 
 ## Table of Contents
 
@@ -96,20 +96,19 @@ one event grouped, and a Universal Forwarder read them. In the last four rows, R
 compacts public data sets with the source's field profile (see
 [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype)),
 and the bytes are counted on the event text sent to the HTTP Event Collector, the text Splunk
-indexes as `_raw`; these four sets were not indexed on a stack. Each row gives two reductions
-against the raw events: the compact events plus one send of every template record, and the
-compact events plus two sends of every template record, as after one Receiver restart. The second
-figure adds the row's template record bytes once more to the bytes counted.
+indexes as `_raw`; these four sets were not indexed on a stack. Each row gives the reduction
+against the raw events of the compact events plus one send of every template record. What each
+further Receiver start adds is in [Template Records at Each Receiver Start](#template-records-at-each-receiver-start).
 
-| Source | Events | Raw bytes | Compact event bytes | Template records | Reduction, template records sent once | Reduction, template records sent twice | Receiver, app, Splunk | How the bytes were counted |
-|---|---:|---:|---:|---:|---:|---:|---|---|
-| Windows Security in XML (`XmlWinEventLog`), five hosts | 8,311 | 10,744,067 | 1,983,272 | 1,880 records, 2,404,772 bytes | 59.2% | 36.8% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | The event text sent to the HTTP Event Collector, which Splunk indexes as `_raw`; 8,311 of 8,311 events indexed on each side, every compact event expanded through `tx` |
-| OpenTelemetry demo application logs (Kubernetes JSON) | 197,430 | 214,841,731 | 74,802,265 | 3,364 records, 2,889,931 bytes | 63.8% | 62.5% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | As above; 197,430 of 197,430 events indexed on each side, every compact event expanded through `tx` |
-| OpenTelemetry demo application logs, through a Universal Forwarder | 197,430 lines in 157,228 events | 214,841,731 | 74,338,244 | 2,988 records, 3,194,224 bytes | 63.9% | 62.4% | Engine 1.1.139, app 1.1.5, Splunk Enterprise 10.4.3 | Splunk's `license_usage.log`, `type=Usage` lines by index ([log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), `results-2026-10-10`) |
-| Windows Security as classic text (`WinEventLog:Security`), Boss of the SOC v1: 26.5 hours of 1,757 hosts | 559,673 | 599,999,157 | 112,621,574 | 1,096 records, 1,383,969 bytes | 81.0% | 80.8% | Receiver 1.1.183 with the `windows-security-classic` profile; not indexed | The event text sent to the HTTP Event Collector, counted on the payload; every compact event expanded offline with the app's template parsing and equal to its raw event |
-| Windows Security in XML (`XmlWinEventLog:Security`), Splunk attack_data `redline-local-state-security-xml.log`: 30 minutes of one host, 97% of them event 4663 | 249,867 | 308,403,618 | 55,103,188 | 22,320 records, 27,797,954 bytes | 73.1% | 64.1% | Receiver 1.1.183 with the `windows-security-xml` profile; not indexed | As in the row above |
-| FortiGate traffic (`fortigate_traffic`), Boss of the SOC v1: 53.8 hours of one firewall | 1,120,630 | 599,999,785 | 260,454,097 | 389 records, 183,743 bytes | 56.6% | 56.5% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row |
-| FortiGate UTM (`fortigate_utm`), Boss of the SOC v1: the whole export, 28 days of one firewall | 257,477 | 148,252,772 | 49,877,767 | 3,202 records, 1,859,956 bytes | 65.1% | 63.8% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row; 34 events sent as text, counted at their full size |
+| Source | Events | Raw bytes | Compact event bytes | Template records | Reduction, template records counted | Receiver, app, Splunk | How the bytes were counted |
+|---|---:|---:|---:|---:|---:|---|---|
+| Windows Security in XML (`XmlWinEventLog`), five hosts | 8,311 | 10,744,067 | 1,983,272 | 1,880 records, 2,404,772 bytes | 59.2% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | The event text sent to the HTTP Event Collector, which Splunk indexes as `_raw`; 8,311 of 8,311 events indexed on each side, every compact event expanded through `tx` |
+| OpenTelemetry demo application logs (Kubernetes JSON) | 197,430 | 214,841,731 | 74,802,265 | 3,364 records, 2,889,931 bytes | 63.8% | Receiver 1.1.183, app 1.3.5, Splunk Cloud Platform 10.8.0.2 | As above; 197,430 of 197,430 events indexed on each side, every compact event expanded through `tx` |
+| OpenTelemetry demo application logs, through a Universal Forwarder | 197,430 lines in 157,228 events | 214,841,731 | 74,338,244 | 2,988 records, 3,194,224 bytes | 63.9% | Engine 1.1.139, app 1.1.5, Splunk Enterprise 10.4.3 | Splunk's `license_usage.log`, `type=Usage` lines by index ([log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), `results-2026-10-10`) |
+| Windows Security as classic text (`WinEventLog:Security`), Boss of the SOC v1: 26.5 hours of 1,757 hosts | 559,673 | 599,999,157 | 112,621,574 | 1,096 records, 1,383,969 bytes | 81.0% | Receiver 1.1.183 with the `windows-security-classic` profile; not indexed | The event text sent to the HTTP Event Collector, counted on the payload; every compact event expanded offline with the app's template parsing and equal to its raw event |
+| Windows Security in XML (`XmlWinEventLog:Security`), Splunk attack_data `redline-local-state-security-xml.log`: 30 minutes of one host, 97% of them event 4663 | 249,867 | 308,403,618 | 55,103,188 | 22,320 records, 27,797,954 bytes | 73.1% | Receiver 1.1.183 with the `windows-security-xml` profile; not indexed | As in the row above |
+| FortiGate traffic (`fortigate_traffic`), Boss of the SOC v1: 53.8 hours of one firewall | 1,120,630 | 599,999,785 | 260,454,097 | 389 records, 183,743 bytes | 56.6% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row |
+| FortiGate UTM (`fortigate_utm`), Boss of the SOC v1: the whole export, 28 days of one firewall | 257,477 | 148,252,772 | 49,877,767 | 3,202 records, 1,859,956 bytes | 65.1% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the classic Windows row; 34 events sent as text, counted at their full size |
 
 The figures are those of the release named in each row; Receiver 1.1.183 loads a security
 symbol library beside its default one. On the raw side, the text sent to the HTTP Event Collector
@@ -120,42 +119,68 @@ Windows set copied 24 times, the Receiver gave the same compact text, 48,089,024
 Windows XML field profile and without it; the fields a profile attaches are indexed fields and add
 no licence bytes (see [What Splunk Counts](#what-splunk-counts)).
 
-Template records are a cost per Receiver start, counted in bytes of template records. A Receiver
-sends each template once, the first time it sees it after it starts, so each start adds the template
-records of the templates its events use, once. The cost grows with the number of templates, as new
-ones appear, and how fast they appear depends on the source. Measured with Receiver 1.1.183, each
-template counted from the first event that uses it, in the order the source wrote its events:
+#### Template Records at Each Receiver Start
 
-| Source | Events | Template records | Template record bytes as a share of raw bytes | Reduction, template records sent once | Reduction, template records sent twice |
-|---|---:|---:|---:|---:|---:|
-| Windows Security in XML, five hosts | 8,311 | 1,880 | 22.4% | 59.2% | 36.8% |
-| OpenTelemetry demo application logs | 197,430 | 3,364 | 1.3% | 63.8% | 62.5% |
-| Windows Security as classic text, Boss of the SOC v1 | 10,000 | 154 | 2.0% | 79.3% | 77.3% |
-| | 100,000 | 453 | 0.56% | 80.7% | 80.2% |
-| | 300,000 | 811 | 0.33% | 80.9% | 80.6% |
-| | 559,673 | 1,096 | 0.23% | 81.0% | 80.8% |
-| Windows Security in XML, attack_data | 10,000 | 362 | 3.6% | 78.9% | 75.3% |
-| | 30,000 | 1,959 | 6.4% | 76.1% | 69.7% |
-| | 100,000 | 7,850 | 7.8% | 74.8% | 67.0% |
-| | 249,867 | 22,320 | 9.0% | 73.1% | 64.1% |
-| FortiGate traffic, Boss of the SOC v1 | 10,000 | 266 | 2.3% | 54.3% | 51.9% |
-| | 100,000 | 383 | 0.34% | 56.2% | 55.9% |
-| | 300,000 | 389 | 0.11% | 56.5% | 56.4% |
-| | 1,120,630 | 389 | 0.03% | 56.6% | 56.5% |
-| FortiGate UTM, Boss of the SOC v1 | 30,000 | 89 | 0.29% | 66.4% | 66.1% |
-| | 100,000 | 3,174 | 3.2% | 63.2% | 60.0% |
-| | 257,477 | 3,202 | 1.25% | 65.1% | 63.8% |
+A Receiver sends each template once, the first time it sees it after it starts, so each start adds
+the template records of the templates its events use, once. That cost is counted in bytes per
+Receiver start per source, and grows with the number of distinct templates the events after the
+start use, not with the number of events. As a share of a day of the source through one Receiver,
+each start costs:
+
+points of reduction per start = 100 × T / V, with T the template record bytes a start sends and V
+the raw bytes of that source through that Receiver in a day (GB here is 10^9 bytes).
+
+The day columns take T as the template record bytes each set produced. The "On the set" column is
+the same formula with V the raw bytes of the set itself, so it reads that set's size, not a day:
+
+| Source | Set | T: template records each start sends | On the set: points per start, and the reduction with one more start | Points per start at 1 GB a day | At 10 GB a day | At 100 GB a day |
+|---|---|---:|---|---:|---:|---:|
+| Windows Security in XML, five hosts | 8,311 events, 10,744,067 raw bytes | 1,880 records, 2,404,772 bytes | 22.4 points: 59.2% to 36.8% | 0.24 | 0.024 | 0.0024 |
+| OpenTelemetry demo application logs | 197,430 events, 214,841,731 raw bytes | 3,364 records, 2,889,931 bytes | 1.3 points: 63.8% to 62.5% | 0.29 | 0.029 | 0.0029 |
+| Windows Security as classic text, Boss of the SOC v1 | 559,673 events, 599,999,157 raw bytes | 1,096 records, 1,383,969 bytes | 0.23 points: 81.0% to 80.8% | 0.14 | 0.014 | 0.0014 |
+| FortiGate traffic, Boss of the SOC v1 | 1,120,630 events, 599,999,785 raw bytes | 389 records, 183,743 bytes | 0.03 points: 56.6% to 56.5% | 0.018 | 0.0018 | 0.0002 |
+| FortiGate UTM, Boss of the SOC v1 | 257,477 events, 148,252,772 raw bytes | 3,202 records, 1,859,956 bytes | 1.25 points: 65.1% to 63.8% | 0.19 | 0.019 | 0.0019 |
+| Windows Security in XML, attack_data: 30 minutes of one host | 249,867 events, 308,403,618 raw bytes | 22,320 records, 27,797,954 bytes in 30 minutes, still rising | 9.0 points: 73.1% to 64.1% | No day figure: T grows through the set | | |
+
+A day column is exact where the count of a source's templates levels off, so that each start sends
+the same T; where templates keep arriving, a start sends the templates of what the source writes
+after it, and T over a day is larger than the set's. The counts by events below show how four of the
+sets behaved. The five-host Windows XML set has one template in every 4.4 events, and growth was
+not measured on it or on the application log set. On the attack_data set the count rises through its
+30 minutes, so the table gives no day figure for it: T over a day of that host is at least
+27,797,954 bytes, and how much more was not measured.
+
+The count of templates by events, measured with Receiver 1.1.183, each template counted from the
+first event that uses it, in the order the source wrote its events. The share column is the cost of
+one more start on that many events:
+
+| Source | Events | Template records | Template record bytes as a share of raw bytes | Reduction, template records counted |
+|---|---:|---:|---:|---:|
+| Windows Security as classic text, Boss of the SOC v1 | 10,000 | 154 | 2.0% | 79.3% |
+| | 100,000 | 453 | 0.56% | 80.7% |
+| | 300,000 | 811 | 0.33% | 80.9% |
+| | 559,673 | 1,096 | 0.23% | 81.0% |
+| Windows Security in XML, attack_data | 10,000 | 362 | 3.6% | 78.9% |
+| | 30,000 | 1,959 | 6.4% | 76.1% |
+| | 100,000 | 7,850 | 7.8% | 74.8% |
+| | 249,867 | 22,320 | 9.0% | 73.1% |
+| FortiGate traffic, Boss of the SOC v1 | 10,000 | 266 | 2.3% | 54.3% |
+| | 100,000 | 383 | 0.34% | 56.2% |
+| | 300,000 | 389 | 0.11% | 56.5% |
+| | 1,120,630 | 389 | 0.03% | 56.6% |
+| FortiGate UTM, Boss of the SOC v1 | 30,000 | 89 | 0.29% | 66.4% |
+| | 100,000 | 3,174 | 3.2% | 63.2% |
+| | 257,477 | 3,202 | 1.25% | 65.1% |
 
 On the FortiGate traffic set the count of templates levels off: 389 templates from 300,000 events
-to the last of its 1,120,630, and a second send of every template costs 0.03 points. On the classic
-Windows set new templates keep arriving through the 26.5 hours, more slowly than events, and their
-share of the raw bytes falls from 2.0% at 10,000 events to 0.23% at 559,673. On the attack_data XML
-set the count does not level off. The Receiver keeps the object path that each 4663 event names, a
-file or a registry key, as template text, so each new path makes a new template. Template records
-reach 9.0% of the raw bytes there, and a second send takes the reduction from 73.1% to 64.1%. On
-the FortiGate UTM set the count stays at 89 templates for the first 30,000 events; 3,004 of its
-3,202 templates belong to web filter events, most of them from a web scan in the data whose
-requested URLs are template text.
+to the last of its 1,120,630. On the classic Windows set new templates keep arriving through the
+26.5 hours, more slowly than events, and their share of the raw bytes falls from 2.0% at 10,000
+events to 0.23% at 559,673. On the attack_data XML set the count does not level off. The Receiver
+keeps the object path that each 4663 event names, a file or a registry key, as template text, so
+each new path makes a new template, and template records reach 9.0% of the raw bytes of its
+249,867 events. On the FortiGate UTM set the count stays at 89 templates for the first 30,000
+events; 3,004 of its 3,202 templates belong to web filter events, most of them from a web scan in
+the data whose requested URLs are template text.
 
 By this measure a poor fit is a source whose events name many distinct paths, URLs or other
 open-ended values that become template text: its templates keep arriving, and each Receiver start
@@ -288,9 +313,9 @@ that measurement: the number of runs, the median and the longest.
 |--------------|----------|------------------------|------------|----------|
 | Consume KV | every 5 minutes | `\| makeresults` starts the alert action `tenx_dml_to_kv`, which reads the template records indexed since the last one it stored and stores each in the KV store when its text gives its template hash. A longer interval delays new templates and skips none | New template records since the last run | 202 runs: the search 0.01 s; the alert action 0.73 s, longest 3.92 s |
 | Recompile Compiled Alerts | every 15 minutes, after a Consume KV run that stores a new template, and after a field replay that changes what the search rewrite chooses for an index | Runs `tenxrecompile skip_unchanged=true`. A check first: the list of compiled alerts, three records of the KV store collection `tenx_kv_state` (the last full pass, the Consume KV checkpoint, and when Consume KV last wrote a template), and the macros, event types or tags when an alert's search can name them. When no template was written since the last full pass started, and the alerts, the app's settings and field replay units, those definitions and the app version give the digest that pass recorded, it stops there. Otherwise, and when an alert has a subsearch or the last full pass is a day old, it compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of the alerts, read once in the pass, except a word whose `tx` kept answer is complete, which takes that answer and the records stored in the last day, read once in the pass. Rewrites an alert only when its compiled form changed | The check: compiled alerts. A full pass: compiled alerts, their words, and stored templates | 68 full passes: 3.82 s, longest 5.07 s |
-| Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the compact indexes, all time; and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, a test of every rule on made-up events, and the writes of the replay macros | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
-| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds the replay over the last 7 days only for an original sourcetype, or a sourcetype with a source, host or index, it does not cover yet | Compact events of the last ten minutes | 201 runs: 0.69 s, longest 1.84 s |
-| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`, which reads from `_audit` the `tx` searches of the last 20 minutes and, for their words and those searched in the last 7 days (at most 1,000, listed in `tenx_dict_warm`, which only admin and sc_admin read), completes the `tx` prefilter's kept answers with the template records stored since, or reads every template record for a word without one and once a day | Distinct searched words, and stored templates for the daily read | Not measured |
+| Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first, on every run: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the buckets of the compact indexes, all time (Splunk reads the lexicon of a bucket with a merged lexicon or a single tsidx file); and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, one `tstats` over all time of the events of an original sourcetype the replay does not cover yet, a test of every rule on made-up events, and the writes of the replay macros. While the replay records no original sourcetype, as on a new install, the check and the rebuild read compact events of every index time, not the last 7 days | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: compact events and buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
+| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds only for an original sourcetype, or a sourcetype with a source, host or index, the replay does not cover yet. The rebuild reads the compact events indexed in the last 7 days, and runs the same `walklex` and two `tstats dc()` over all time as the hourly rebuild. While the replay records no original sourcetype, as on a new install, every run rebuilds over compact events of every index time | Compact events of the last ten minutes; a rebuild, as the hourly one | 201 runs: 0.69 s, longest 1.84 s |
+| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, reads and writes of the `tenx_dict_cache` collection, and of the list of words searched in the last 7 days in `tenx_dict_warm`, which only admin and sc_admin read. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Not run on the measured stack |
 
 Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity).
 
@@ -1576,6 +1601,8 @@ How the Receiver, Fluent Bit and the app behave when one part stops or slows:
 
 - **The Receiver restarts.** Fluent Bit keeps the records it reads on disk
   (`storage.type filesystem`) and, with `Retry_Limit False`, sends them when the Receiver is back.
+  Each start sends again the template records of the templates its events use, counted by Splunk
+  like other data (see [Template Records at Each Receiver Start](#template-records-at-each-receiver-start)).
   The Receiver and the second Fluent Bit process run in the first process's network, so restart
   them after each restart of the first.
 - **The destination takes events slower than they come.** The Receiver logs the WARN line
@@ -1845,19 +1872,23 @@ time terms before it, every other term after it.
 | not classified | A macro the tool cannot expand, `map`, `savedsearch`, a subsearch that writes search terms, a dashboard token without a default, or a shape not measured |
 | not affected | Reads none of the moved data |
 
-Searches of compact events need `tx`, except searches that count by index, host and
-source. Data models and their accelerations read the original sourcetype's fields. A compact event
-does not carry them, so data models do not count it. `tstats` reads the indexed sourcetype, which
-on a compact event stays the compact one. A `tstats` search by or on the original sourcetype
-therefore counts no compact events. The original sourcetype is in `tenx_sourcetype`, for example
-`where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`. For compact events indexed
-under their original sourcetype, [Search Cost on Compact Events](#search-cost-on-compact-events)
+The search report reads a source as moving to compact events indexed as `tenx_encoded`, as the app
+ships, and this paragraph covers those events. Searches of compact events need `tx`, except searches
+that count by index, host and source. Data models and their accelerations read the original
+sourcetype's fields. A compact event does not carry them, so data models do not count it. `tstats`
+reads the indexed sourcetype, which on a compact event stays the compact one. A `tstats` search by or
+on the original sourcetype therefore counts no compact events. The original sourcetype is in
+`tenx_sourcetype`, for example `where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`.
+Compact events indexed under their original sourcetype, with the props line of
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype), carry
+the attached fields and that sourcetype: the data models that [Sources and Routes](#sources-and-routes)
+lists for their source count them, and [Search Cost on Compact Events](#search-cost-on-compact-events)
 lists the searches that read them without `tx`.
 
-Checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0, the AWS add-on 8.3.1, the
-FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them ESCU detections, and two
-dashboards over Windows Security, CloudTrail and FortiGate events, each run on the same events raw
-and compact; the results are in the
+The report of release 1.2.2 was checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0,
+the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them
+ESCU detections, and two dashboards over Windows Security, CloudTrail and FortiGate events, each run
+on the same events raw and compact as `tenx_encoded`; the results are in the
 [listing's checks](https://github.com/log-10x/splunk-app/blob/main/splunkbase/LISTING.md#checks-run-on-this-package).
 
 ## What to Install on Each Tier

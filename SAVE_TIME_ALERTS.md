@@ -11,11 +11,17 @@ through Python. Compiling avoids that cost.
 
 ## Compiling an alert
 
-Open **Alerts** in the app's navigation, enter the search and the alert settings,
+Open **Alerts** in the app's navigation, enter the search and a name for the saved search,
 and select **Compile**. The view shows the compiled search, its strategy, and any reason
 to review it. A clean result is saved at once. A result flagged for review is saved only
 after **Confirm and schedule**, which also stores on the alert, as `tenx_confirmed_review`, a
 digest of the search it confirmed and the reasons it was flagged for.
+
+The page sends the search and the name alone. The schedule, time range, trigger condition and
+actions are set on the saved search under **Settings > Searches, reports, and alerts**, or sent
+with the search to the `/tenx-alert` endpoint below, which passes them to the saved search.
+Saving to the name of an existing saved search changes its search and leaves its other settings
+as they are.
 
 A compiled alert selects events by the templates that matched its words when it was
 compiled. A template that appears later, such as a new log statement after a deploy, joins
@@ -73,21 +79,28 @@ The search as written is stored on the saved search as `tenx_original_search`.
 `index=main sourcetype=tenx_encoded payment declined` compiles to:
 
 ```spl
-search index=main sourcetype=tenx_encoded ("payment" OR ("~h_pay" OR "~h_pay2")) AND ("declined" OR ("~h_pay2"))
-| `tenx-inflate` | extract | spath | fields - tenx_hash, tenx_var_0, tenx_vars
+index=main sourcetype=tenx_encoded ("payment" OR ("~h_pay" OR "~h_pay2")) AND ("declined" OR ("~h_pay2"))
+| eval tenx_passed=if(match(_raw, "^~"), null(), 1) | `tenx-inflate`
+| `tenx-whole-hide` | fields - _kv | extract | `tenx-whole-restore`
+| eval tenx_xml=if(match(_raw, "^\s*<"), _raw, null()) | spath input=tenx_xml
+| fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars
 | search payment declined
 ```
 
 Each word matches either as a variable value in the compact event or through the hashes of
-the templates whose text carries it. After expansion, the original terms run again, so the
-alert returns exactly the events the search returns on the original lines. The rules are
-the same as for interactive search; see `tenx_search_builder.py`.
+the templates whose text carries it. After expansion, `extract` extracts the fields of the
+expanded text with the event's own extraction rules, `spath` reads an XML event's paths, and
+the original terms run again, so the alert returns exactly the events the search
+returns on the original lines. The rules are the same as for interactive search; see
+`tenx_search_builder.py`. This is the form on an install where no compact event carries
+`tenx_sourcetype`; where compact events carry it, the field replay of their original
+sourcetypes runs between `tenx-inflate` and `extract`.
 
-A field condition is applied after expansion, with a key=value extraction on the expanded
-text:
+A field condition is applied after expansion, on the fields those steps give the expanded
+event:
 
 ```spl
-... | `tenx-inflate` | extract | spath | fields - ... | extract kvdelim="=" pairdelim=" " | search level=error | search payment
+... | fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars | search level=error | search payment
 ```
 
 `NOT` is applied after expansion as well: `payment NOT declined` prefilters on `payment`
@@ -105,7 +118,7 @@ compiled search returns the same events; the flag names its cost or dependency:
 | Every keyword is negated or its lookup was cut short | The same full scan |
 | A keyword's lookup ran out of time or matched more templates than can be fetched | That keyword is left out of the prefilter |
 | No template matches a keyword | The alert fires only when the word appears as a variable value |
-| A field condition | It depends on the expanded text carrying space-separated `key=value` pairs |
+| A field condition | It depends on the expanded event carrying the field, from its own extraction rules, an XML path or the field replay |
 
 A PASSTHROUGH result is flagged when the search still names a configured compact
 sourcetype or source, by name or by a matching wildcard such as `sourcetype=tenx_*`.
