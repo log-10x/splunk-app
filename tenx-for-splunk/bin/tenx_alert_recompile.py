@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.error
 
 import tenx_alert_persist
+import tenx_recompile_pass
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +45,11 @@ def conf_savedsearches_url(owner, name):
 		'/configs/conf-savedsearches/' + urllib.parse.quote(name, safe=''))
 
 
-def write_tenx_metadata(server_connection, owner, name, original_search, compiled_search):
-	"""Stores the search as written and the compiled fingerprint on an existing stanza."""
+def write_tenx_metadata(server_connection, owner, name, original_search, compiled_search, confirmed=None):
+	"""Stores the search as written, the compiled fingerprint and, when given, the confirmed review on an existing stanza."""
 	server_connection.post(
 		conf_savedsearches_url(owner, name),
-		tenx_alert_persist.build_tenx_metadata(original_search, compiled_search))
+		tenx_alert_persist.build_tenx_metadata(original_search, compiled_search, confirmed))
 
 
 def write_saved_search(server_connection, owner, name, data):
@@ -95,17 +96,20 @@ def list_managed_savedsearches(server_connection, owner):
 			'search': content.get('search', ''),
 			tenx_alert_persist.ORIGINAL_SEARCH_KEY: content.get(tenx_alert_persist.ORIGINAL_SEARCH_KEY, ''),
 			tenx_alert_persist.COMPILED_SEARCH_KEY: content.get(tenx_alert_persist.COMPILED_SEARCH_KEY, ''),
+			tenx_alert_persist.CONFIRMED_REVIEW_KEY: content.get(tenx_alert_persist.CONFIRMED_REVIEW_KEY, ''),
 		})
 
 	return stanzas
 
 
-def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
+def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_pass=None, share=True, kept=None,
+		lock=None):
 	"""
 	Recompiles every managed saved search visible to `owner` from its search as written,
-	applying only clean results whose compiled form changed. Never auto-applies a result that
-	needs review, never touches one that failed or was rejected, and never overwrites an alert
-	a person has edited by hand (counted as `drifted`).
+	applying only results whose compiled form changed and that are clean, or need only the review
+	its owner confirmed for the same search (tenx_alert_persist.CONFIRMED_REVIEW_KEY). A result with
+	a review reason not confirmed is counted `needs_review` and not applied; one to retry (`skipped`) or
+	rejected (`rejected`) is not touched, nor an alert a person has edited by hand (counted as `drifted`).
 
 	migrate_legacy=False leaves `| tenxsearch` saved searches alone: the scheduled pass only
 	refreshes alerts already compiled through the app, and converting a saved search is left
@@ -115,11 +119,68 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
 	command that kept it from finding anything is rewritten without it (counted as `repaired`,
 	see tenx_alert_persist.repaired_search), whether or not its compile needs review: the scheduled
 	pass, every 15 minutes, repairs those alerts after an upgrade with nobody pressing a button.
+
+	last_pass (tenx_recompile_pass.LastPass, the scheduled pass only): the pass ends after listing the
+	alerts when nothing it reads changed since the last pass that completed (`pass` = 'skipped'), and a
+	pass that completes with every alert settled is recorded there.
+
+	share: each lookup term and the timestamp formats are read once in the pass, or answered from
+	`kept` (tenx_recompile_pass.KeptAnswers), and the answer serves every alert that asks again
+	(tenx_recompile_pass.PassProbes); the summary counts them.
+
+	lock (tenx_recompile_pass.PassLock): the pass runs only when it takes the lock, before it lists the
+	alerts (`pass` = 'busy' otherwise), and stops before a write once the lock is lost (`pass` = 'stopped').
 	"""
 	summary = {'examined': 0, 'repaired': 0, 'recompiled': 0, 'migrated': 0, 'unchanged': 0,
-		'needs_review': 0, 'skipped': 0, 'drifted': 0, 'errors': 0, 'updated': []}
+		'needs_review': 0, 'skipped': 0, 'rejected': 0, 'drifted': 0, 'errors': 0, 'updated': [], 'pass': 'full',
+		'template_reads': 0, 'answers_shared': 0, 'answers_kept': 0}
+	if lock is not None and not lock.take():
+		logger.info("Recompile pass not run: {}.".format(lock.why))
+		summary['pass'], summary['note'] = 'busy', lock.why
+		return summary
+	try:
+		return _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary)
+	finally:
+		if lock is not None:
+			lock.release()
 
-	for stanza in list_managed_savedsearches(server_connection, owner):
+
+def _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary):
+	"""recompile_all once it has taken the lock."""
+	stanzas = list_managed_savedsearches(server_connection, owner)
+
+	if last_pass is not None:
+		skip = last_pass.unchanged(stanzas)
+		logger.info("Recompile pass {}: {}.".format('skipped' if skip else 'runs', last_pass.why))
+		if skip:
+			summary['pass'] = 'skipped'
+			return summary
+
+	builder = getattr(compiler, 'builder', None)
+	manager = getattr(builder, 'search_manager', None)
+	probes = tenx_recompile_pass.PassProbes(manager, share, kept) if manager is not None else None
+	if probes is not None:
+		builder.search_manager = probes
+	try:
+		_recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock)
+	except tenx_recompile_pass.LockLost as e:
+		logger.warning("Recompile pass stopped: {}.".format(e))
+		summary['pass'] = 'stopped'
+		return summary
+	finally:
+		if probes is not None:
+			builder.search_manager = manager
+			summary.update(probes.counts)
+
+	if last_pass is not None and not (summary['errors'] or summary['skipped'] or (probes and probes.unfinished)):
+		last_pass.record(list_managed_savedsearches(server_connection, owner) if summary['updated'] else stanzas)
+
+	return summary
+
+
+def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock=None):
+	"""recompile_all's loop over the listed stanzas; counts into summary. Raises LockLost from lock.renew()."""
+	for stanza in stanzas:
 		source = tenx_alert_persist.recompile_source(stanza)
 
 		if source is None:
@@ -141,6 +202,8 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
 		repaired = tenx_alert_persist.repaired_search(stanza)
 
 		if repaired is not None:
+			if lock is not None:
+				lock.renew()
 			try:
 				write_tenx_metadata(server_connection, stanza_owner, name, source, repaired)
 				write_saved_search(server_connection, stanza_owner, name, {'search': repaired})
@@ -155,10 +218,13 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
 
 		try:
 			result = compiler.compile(source)
-			decision = tenx_alert_persist.decide(result, confirm=False)
+			confirmed = tenx_alert_persist.confirmed_codes(
+				stanza.get(tenx_alert_persist.CONFIRMED_REVIEW_KEY), source)
+			decision = tenx_alert_persist.decide(result, confirmed=confirmed)
 
 			if decision.action != tenx_alert_persist.APPLY:
-				summary['needs_review' if decision.action == tenx_alert_persist.REVIEW else 'skipped'] += 1
+				summary[{tenx_alert_persist.REVIEW: 'needs_review', tenx_alert_persist.REJECT: 'rejected'}.get(
+					decision.action, 'skipped')] += 1
 				continue
 
 			# Hashes are sorted, so an unchanged template set gives the identical string.
@@ -166,6 +232,8 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
 				summary['unchanged'] += 1
 				continue
 
+			if lock is not None:
+				lock.renew()
 			# The metadata first: for a legacy alert the search as written lives only in the
 			# body about to be replaced, so a failed search write must not lose it.
 			write_tenx_metadata(server_connection, stanza_owner, name, result.original_search, result.compiled_search)
@@ -174,8 +242,8 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True):
 			summary['migrated' if is_legacy else 'recompiled'] += 1
 			if name not in summary['updated']:
 				summary['updated'].append(name)
+		except tenx_recompile_pass.LockLost:
+			raise
 		except Exception as e:
 			logger.warning("Recompile failed for {} ({}) - {}".format(name, stanza_owner, e))
 			summary['errors'] += 1
-
-	return summary

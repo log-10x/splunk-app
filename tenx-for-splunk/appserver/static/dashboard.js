@@ -2,17 +2,19 @@
 10x Search Hook for Dashboards
 ==============================
 
-Copying this dashboard.js file to an app will apply the 10x search hook into all dashboards
-in that app, as a 'dashboard.js' file placed in the root 'appserver/static' folder gets loaded
-for every dashboard in the app.
+Splunk loads a 'dashboard.js' file in an app's appserver/static folder on every classic (Simple
+XML) dashboard of that app; Dashboard Studio dashboards do not load it. On each such dashboard of
+this app, except Overview and Health, it runs the search hook (javascript/search/tenx_search_hook.js):
 
-How it works:
-- Intercepts all POST requests to /search/jobs
-- Redirects them to /tenx-search endpoint
-- The tenx_search_handler.py transforms the search to include `tenx-inflate` macro
-- This allows encoded log data to be searched and displayed transparently
+- a jQuery POST whose address ends in /search/jobs or /search/v2/jobs goes to the app's
+  /tenx-search endpoint, unless its search calls the `tx` macro;
+- /tenx-search (bin/tenx_search_handler.py) creates the job as the user, with the search rewritten
+  for compact events where it names a compact sourcetype or source, and refuses a search it cannot
+  read with certainty (README, Classic dashboards);
+- the page's search managers start again, so a search started before the hook goes the same way.
 
-Alternatively, the code can be added independently to any dashboard it's required in.
+Panels in other apps write the `tx` macro in their SPL. A copy of this file in another app routes
+every classic panel search of that app through /tenx-search, panels over raw events included.
 
 The app's own Overview and Health pages are left out on purpose: their panels read the
 compact form, counting events and templates and measuring compact bytes, and expand

@@ -13,7 +13,10 @@ says for each one what moving the named sourcetypes or indexes to compact events
 * not classified   the tool cannot tell: a macro it cannot expand, `map`, a subsearch whose
                    results become search terms, a dashboard token without a value, a shape not
                    measured;
-* not affected     it reads none of the moved data.
+* not affected     it reads none of the moved data;
+* runs as typed    with events indexed under their original sourcetype and --attached-field given:
+                   it reads only fields listed as attached for each sourcetype it reads, and no word;
+* check by hand    the same, except for a part the rule does not read; the reason names it.
 
 Every verdict rests on a measured result or on a sentence of the README, and the reason says
 which. A search over compact events finds an event only where its words are values, and not by its
@@ -30,6 +33,7 @@ Usage
         [--index wineventlog] [--app <app>] [--csv report.csv]
     tenx_search_report.py --dir <folder of savedsearches.conf, macros.conf and dashboard files> \\
         --sourcetype XmlWinEventLog [--csv report.csv]
+    ... --indexed-as original --attached-field XmlWinEventLog:EventCode [--attached-fields-file fields.txt]
 
 Over REST the tool reads saved searches and views, and expands each search's macros with Splunk's
 search parser (search/parser with parse_only, which runs nothing); it starts no search job.
@@ -62,10 +66,12 @@ NEEDS_TX = 'needs tx'
 LIMIT = 'limit'
 NOT_CLASSIFIED = 'not classified'
 NOT_AFFECTED = 'not affected'
+RUNS_AS_TYPED = 'runs as typed'
+CHECK_BY_HAND = 'check by hand'
 # Worst first: the verdict of a search is the first of these that one of its findings gives.
-VERDICTS = (NOT_CLASSIFIED, LIMIT, NEEDS_TX, UNCHANGED, NOT_AFFECTED)
+VERDICTS = (NOT_CLASSIFIED, CHECK_BY_HAND, LIMIT, NEEDS_TX, RUNS_AS_TYPED, UNCHANGED, NOT_AFFECTED)
 # The order of the summary line.
-SUMMARY_ORDER = (UNCHANGED, NEEDS_TX, LIMIT, NOT_CLASSIFIED, NOT_AFFECTED)
+SUMMARY_ORDER = (UNCHANGED, RUNS_AS_TYPED, NEEDS_TX, CHECK_BY_HAND, LIMIT, NOT_CLASSIFIED, NOT_AFFECTED)
 
 # Sentences of tenx-for-splunk/README.md as written there (line breaks aside; " [...] " stands for words left out);
 # tests/test_tenx_search_report.py checks that each one is in the README.
@@ -76,13 +82,14 @@ README = {
 		'value, and a search with no keywords returns compact `~hash,...` rows.',
 	'sourcetype': 'The sourcetype before `tx` is the compact sourcetype (`sourcetype=tenx_encoded`); each event\'s '
 		'original sourcetype is in the field `tenx_sourcetype`, and `tx` gives it to each event as `sourcetype`.',
-	'not_words': 'Under `NOT` through the `tx` macro, two kinds of word can return fewer events than on '
-		'the original lines: a wildcard inside a word (`Se*Privilege`), and `TERM()` of part of a longer term [...] '
-		'Outside `NOT`, both match as on the original lines.',
+	'not_words': 'Outside `NOT`, a wildcard inside a word (`Se*Privilege`) and `TERM()` of part of a longer term '
+		'(`TERM(10.2.236.94)` inside `client_ip=10.2.236.94`) match as on the original lines. Under `NOT` through '
+		'the `tx` macro, these two kinds of word can return fewer events than on the original lines.',
 	'pipe_not': 'Under `NOT` in `| tx`, the same words give the exact opposite of the word, which can be more events '
 		'than Splunk\'s own `NOT` returns on the original lines.',
-	'major_term': '`TERM()` of text that holds a major breaker, outside `NOT`, and `NOT CASE()` can return more events '
-		'than on the original lines, never fewer. Under `NOT` through the macro, such a `TERM()` can return fewer.',
+	'major_term': '`TERM()` of text that contains a major breaker, outside `NOT`, and `NOT CASE()` return every event '
+		'they return on the original lines and can return more. Under `NOT` through the macro, such a `TERM()` can '
+		'return fewer.',
 	'comma': 'A search word after `tx` with a comma outside quotes, such as `4625,` in `4625, 4624`, is matched '
 		'literally by Splunk, so the search stops with a message. Remove the comma, or put the text in quotes.',
 	'punct': '`linecount` and `punct` are computed by Splunk from the compact text it indexes, so on expanded '
@@ -95,8 +102,14 @@ README = {
 		'`tstats` search by or on the original sourcetype therefore counts no compact events. The original '
 		'sourcetype is in `tenx_sourcetype`, for example '
 		'`where (sourcetype=XmlWinEventLog OR tenx_sourcetype=XmlWinEventLog)`.',
-	'ct_time': 'A compact event\'s `_time` is the first timestamp the Receiver found in the line. In a CloudTrail record '
-		'that can be `userIdentity.sessionContext.attributes.creationDate`, which comes before `eventTime`.',
+	'original_models': 'Compact events indexed under their original sourcetype [...] carry the attached fields and that '
+		'sourcetype: the data models that [...] lists for their source count them',
+	'original_tstats': 'Over the compact index, `| tstats count where index=<compact index> by sourcetype` counts the '
+		'source\'s compact events under the original sourcetype',
+	'original_fields': 'A search on the attached fields and a data-model search return what raw returns.',
+	'ct_time': 'For AWS CloudTrail, the heavy-forwarder route gives each compact event the time the heavy forwarder '
+		'gave the raw event with its add-ons. Without `tenx_time=sender`, `_time` is the first timestamp in the record, '
+		'which in a CloudTrail record can be `userIdentity.sessionContext.attributes.creationDate`, before `eventTime`.',
 }
 
 TIME_FIELDS = pp.TIME_FIELDS | frozenset(('_index_earliest', '_index_latest'))
@@ -105,7 +118,7 @@ BEFORE_MACRO = frozenset(('index', 'host', 'source', 'splunk_server')) | TIME_FI
 # Fields compact events carry as the raw events do (measured: stats and tstats by host and source equal).
 SAME_ON_COMPACT = frozenset(('index', 'host', 'source', 'splunk_server', '_time', '_indextime')) | TIME_FIELDS
 METADATA = SAME_ON_COMPACT | frozenset(('sourcetype', 'eventtype', 'tag'))
-MACROS_OF_THE_APP = re.compile(r'`(?:tx|tenx-inflate|tenx-inflate-debug|tenx-events|tenx-templates)`')
+MACROS_OF_THE_APP = re.compile(r'`(?:tx|tenx-inflate|tenx-inflate-debug|tenx-events)`')
 APP_COMMANDS = frozenset(('tx', 'tenxsearch'))
 DATA_MODEL_COMMANDS = frozenset(('datamodel', 'pivot'))
 # Generating commands that read no indexed event.
@@ -159,14 +172,43 @@ TOKEN = re.compile(r'\$([^$\s|]+)(?:\|[a-z]+)?\$')
 TOKEN_VALUE = 'tenx_token_value'
 
 
-class Move(object):
-	"""What moves to compact events: sourcetypes and indexes (fnmatch patterns)."""
+# The transform that indexes a compact event under its original sourcetype (README, Compact Events Under the
+# Original Sourcetype), and the sourcetype it is set on for every compact event.
+ORIGINAL_TRANSFORM = 'tenx-original-sourcetype'
+COMPACT_SOURCETYPE = 'tenx_encoded'
+# Move.indexed_as: compact events indexed as tenx_encoded (as the app ships), under their original sourcetype (the
+# props line on [tenx_encoded]), or either (the line set for some sources or hosts only).
+AS_COMPACT, AS_ORIGINAL, AS_EITHER = 'tenx_encoded', 'original', 'either'
 
-	def __init__(self, sourcetypes=(), indexes=()):
+
+def indexed_as_of(props):
+	"""Move.indexed_as from props stanzas ({stanza: {key: value}}): None when no stanza sets the original sourcetype."""
+	setting = [name for name, keys in props.items() if any(
+		k.startswith('TRANSFORMS-') and ORIGINAL_TRANSFORM in [t.strip() for t in str(v).split(',')]
+		for k, v in (keys or {}).items())]
+	if not setting:
+		return None
+	return AS_ORIGINAL if COMPACT_SOURCETYPE in setting else AS_EITHER
+
+
+class Move(object):
+	"""What moves to compact events: sourcetypes and indexes (fnmatch patterns), and the sourcetype they are indexed as."""
+
+	def __init__(self, sourcetypes=(), indexes=(), indexed_as=AS_COMPACT, attached=None, props=None):
 		self.sourcetypes = [s for s in sourcetypes if s]
 		self.indexes = [i for i in indexes if i]
+		self.indexed_as = indexed_as
+		# {sourcetype in lower case: fields the operator lists as attached to every compact event of it}; None when
+		# none are listed, and then no search is read as on attached fields.
+		self.attached = None if attached is None else dict((st.lower(), set(f)) for st, f in attached.items())
+		# [(stanza, {key: value})] of every props.conf read, for the fields computed at search time; None when unread.
+		self.props = props
 		if not self.sourcetypes and not self.indexes:
 			raise ValueError('name at least one --sourcetype or --index that moves')
+
+	@property
+	def reads_attached(self):
+		return self.indexed_as == AS_ORIGINAL and self.attached is not None
 
 	@staticmethod
 	def match(value, patterns):
@@ -592,10 +634,19 @@ def _generating(name, args, move):
 		return Result(NOT_CLASSIFIED, ['`%s` reads what the moved indexes hold: not measured.' % name])
 	if (name in DATA_MODEL_COMMANDS or (name == 'from' and re.match(r'datamodel\b', args, re.I))
 			or (name == 'tstats' and re.search(r'(?<![A-Za-z0-9_])datamodel\s*=', args, re.I))):
+		if move.indexed_as == AS_ORIGINAL:
+			return Result(NOT_CLASSIFIED, [readme('original_models'), 'Which source and field profile its events come '
+				'from is not in what this tool reads.'])
+		if move.indexed_as == AS_EITHER:
+			return Result(NOT_CLASSIFIED, [EITHER])
 		return Result(LIMIT, [readme('data_models')])
 	if name == 'tstats':
 		return _tstats(args, move)
 	return Result(NOT_CLASSIFIED, ['Its first command, `%s`, is not one this tool reads.' % name])
+
+
+EITHER = ('The props line `%s` is set for some sources or hosts only, so the sourcetype these events are indexed under '
+	'is not in what this tool reads.' % ORIGINAL_TRANSFORM)
 
 
 def _tstats(args, move):
@@ -621,8 +672,13 @@ def _tstats(args, move):
 	fields = {f for f in fields if f.lower() not in ('as', 'span', 'count')}
 	if any(n[0] in ('text', 'unknown') for _, n in leaves):
 		return Result(NOT_CLASSIFIED, ['Its `where` clause holds words: not measured.'])
-	if 'sourcetype' in fields:
+	if 'sourcetype' in fields and move.indexed_as == AS_EITHER:
+		return Result(NOT_CLASSIFIED, [EITHER])
+	if 'sourcetype' in fields and move.indexed_as == AS_COMPACT:
 		return Result(LIMIT, [readme('tstats_sourcetype')])
+	if 'sourcetype' in fields and fields <= SAME_ON_COMPACT | {'sourcetype'}:
+		return Result(UNCHANGED, [readme('original_tstats') + '.'])
+	fields.discard('sourcetype')
 	if fields & {'punct', 'linecount'}:
 		return Result(LIMIT, [readme('punct')])
 	if fields <= SAME_ON_COMPACT:
@@ -738,8 +794,13 @@ def _search(base, rest, move, written, expanded):
 		findings.append(Result(LIMIT, [readme('xml_profile')]))
 	if 'date' in keys:
 		findings.append(Result(NOT_CLASSIFIED, ['It reads `date_*` fields: through `tx`, not measured.']))
+	if (move.reads_attached and len(findings) == 1 and findings[0].verdict == NEEDS_TX and not words
+			and not pipeline['reads_text'] and not pipeline['returns_events']):
+		findings[0] = _as_typed(leaves, rest, move, findings[0])
+	elif move.reads_attached and pipeline['returns_events'] and findings[0].verdict == NEEDS_TX:
+		findings[0].reasons.append(readme('no_keywords'))
 	result = worst(findings)
-	if any(f.verdict == NEEDS_TX for f in findings):
+	if any(f.verdict in (NEEDS_TX, CHECK_BY_HAND) for f in findings):
 		source = written
 		if expanded and _time_in_macro(written, base):
 			source = 'search ' + base.strip() + ''.join(' | ' + p for p in rest)
@@ -755,6 +816,219 @@ def _time_in_macro(written, base):
 		if re.search(pattern, base) and not re.search(pattern, first):
 			return True
 	return False
+
+
+# -------------------------------------------------------------------------------------------
+# Searches on attached fields, with events indexed under their original sourcetype
+
+# Commands whose field reads the rule reads; any other gives check by hand.
+AS_TYPED_COMMANDS = frozenset(('stats', 'chart', 'eventstats', 'top', 'rare', 'table', 'fields', 'sort', 'where', 'eval',
+	'rename', 'search', 'head', 'tail', 'reverse', 'dedup'))
+# Of those, the commands whose results are rows, not events: the time and order commands after them read rows.
+AS_TYPED_TRANSFORMING = frozenset(('stats', 'chart', 'top', 'rare'))
+# Fields a compact event takes from its route or its time rather than from the attached list.
+ROUTE_FIELDS = frozenset(('host', 'source', 'splunk_server', '_time', '_indextime'))
+# Names Splunk sets or computes from the event, refused in the attached list.
+SET_BY_SPLUNK = re.compile(r'^(?:_.*|host|source|sourcetype|index|splunk_server|eventtype|tag|tag::.*|punct|linecount|'
+	r'date_\w+|timestartpos|timeendpos)$', re.I)
+ATTACHED_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_.-]*$')
+# A value of one word or number, or `*` alone: the shape of the values field searches as typed were measured with.
+SINGLE_TERM = re.compile(r'^(?:[A-Za-z0-9_]+|\*)$')
+# Options whose value is not a field name.
+VALUE_OPTIONS = re.compile(r'(?<![A-Za-z0-9_.(])(?:limit|showcount|showperc|countfield|percentfield|useother|usenull|'
+	r'otherstr|nullstr|allnum|delim|partial|sep|format|cont|span|bins|dedup_splitvals)\s*=\s*\S+', re.I)
+# Keywords of those commands; every other name in their arguments is read as a field.
+AS_TYPED_WORDS = frozenset(('by', 'as', 'over', 'and', 'or', 'not', 'xor', 'in', 'like', 'true', 'false', 'null', 'count',
+	'asc', 'desc'))
+AS_TYPED_TX = 'The edit column shows it with `tx`.'
+ROUTE_REASON = 'It reads `%s`, which is not on the attached-field list; the report does not read the route the events take.'
+
+
+def _sourcetypes_read(leaves, move):
+	"""(the moved sourcetypes a search reads, None) or (None, why they are not known)."""
+	named_st = named(leaves, 'sourcetype')
+	if named_st:
+		read = [s for s in named_st if not move.sourcetypes or Move.match(s, move.sourcetypes)]
+	else:
+		read = list(move.sourcetypes)
+	if not read:
+		return None, 'It names no moved sourcetype, and attached fields are listed by sourcetype.'
+	wild = [s for s in read if any(c in s for c in '*?[')]
+	if wild:
+		return None, 'It reads sourcetypes by a wildcard (%s), and attached fields are listed by sourcetype.' % ', '.join(wild)
+	return read, None
+
+
+def _as_typed(leaves, rest, move, needs):
+	"""
+	The verdict of a search with no word and no event returned, over events indexed under their original sourcetype:
+	runs as typed when every field it reads is listed as attached for each moved sourcetype it reads and every part of
+	it is one this rule reads; needs tx when a field it reads is not listed; check by hand otherwise.
+	"""
+	hand, reads = [], []
+
+	def term_fields(term_leaves, in_index):
+		for _, n in term_leaves:
+			if n[0] not in ('field', 'in'):
+				continue
+			name, lname = n[1], n[1].lower()
+			if lname in ('index', 'sourcetype') or lname in TIME_FIELDS:
+				continue
+			if lname in ROUTE_FIELDS:
+				hand.append(ROUTE_REASON % name)
+				continue
+			if not ATTACHED_NAME.match(name):
+				hand.append('It reads the field `%s`, a name this rule does not read.' % name)
+				continue
+			reads.append(name)
+			if not in_index:
+				continue
+			if n[0] == 'field' and n[2] == '::':
+				hand.append('`%s::%s` matches an indexed field; whether the raw events index it is not in what the '
+					'report reads.' % (name, n[3]))
+			values = [n[3]] if n[0] == 'field' else n[2]
+			odd = [v for v in values if v is None or not SINGLE_TERM.match(v)]
+			if odd:
+				hand.append('The value `%s` of `%s` is not one word or number, the shape searches on attached fields '
+					'were measured with.' % (odd[0], name))
+
+	term_fields(leaves, True)
+	produced, transformed = set(), False
+	for seg in rest:
+		name, args = command_name(seg), command_args(seg)
+		if not name:
+			hand.append('`%s` is not a command this rule reads.' % (seg[:60] or '|'))
+			continue
+		if subsearches(seg):
+			hand.append('It has a subsearch: [%s]' % subsearches(seg)[0][:120])
+			continue
+		if (name in TIME_COMMANDS and not transformed) or TIME_FUNCTIONS.search(without_quotes(args)):
+			hand.append('`%s` reads the events\' time or order, which on compact events depends on the route (README, '
+				'Event Time by Source).' % name)
+			continue
+		if name not in AS_TYPED_COMMANDS:
+			hand.append('`%s` is not a command this rule reads.' % name)
+			continue
+		transformed = transformed or name in AS_TYPED_TRANSFORMING
+		if name == 'search':
+			try:
+				term_fields(parse_terms(args)[0], False)
+			except pp.Unparsed as e:
+				hand.append('Its `search` command could not be read (%s).' % e)
+			continue
+		expression = name in ('eval', 'where')
+		if re.search(r'[{}]' if expression else r'[{}*?"\']', without_quotes(args) if expression else args):
+			hand.append('`%s` names fields by a wildcard, quotes or braces.' % name)
+			continue
+		if name == 'fields' and args.startswith('-'):
+			continue
+		text = args if expression else _without_options(args)
+		outputs = set(re.findall(r'(?i)\bas\s+([A-Za-z_][A-Za-z0-9_.]*)', without_quotes(text)))
+		if name == 'eval':
+			outputs |= _eval_targets(without_quotes(text))
+		for n in _names(text):
+			if n.lower() in AS_TYPED_WORDS or n in outputs or n in produced:
+				continue
+			if n.lower() in ROUTE_FIELDS:
+				hand.append(ROUTE_REASON % n)
+				continue
+			reads.append(n)
+		produced |= outputs
+
+	reads = list(dict.fromkeys(reads))
+	sourcetypes, why = _sourcetypes_read(leaves, move)
+	if why:
+		return Result(CHECK_BY_HAND, hand + [why, AS_TYPED_TX])
+	missing = [f for f in reads if any(f not in move.attached.get(s.lower(), ()) for s in sourcetypes)]
+	unlisted = [s for s in sourcetypes if s.lower() not in move.attached]
+	if missing or unlisted:
+		said = ('It reads %s, which the attached-field list does not give for %s.' % (
+			', '.join('`%s`' % f for f in missing), ', '.join(sourcetypes)) if missing else
+			'The attached-field list names no field for %s.' % ', '.join(unlisted))
+		return Result(NEEDS_TX, [said] + needs.reasons)
+	hand += _computed(reads, sourcetypes, move)
+	if hand:
+		return Result(CHECK_BY_HAND, hand + [AS_TYPED_TX])
+	return Result(RUNS_AS_TYPED, [readme('original_fields'), 'Every field it reads (%s) is listed as attached for %s, '
+		'and it has no word.' % (', '.join(reads) or 'none past index and sourcetype', ', '.join(sourcetypes))])
+
+
+# A name in a command's arguments: any run of these characters that starts with a letter or underscore.
+NAME_RUN = re.compile(r'(?<![A-Za-z0-9_.:@])[A-Za-z_][A-Za-z0-9_.:@]*')
+
+
+def _names(text):
+	"""The names a command's arguments read, outside quotes and not called as functions; an operator between two names
+	splits them."""
+	plain = without_quotes(text)
+	return [m.group(0) for m in NAME_RUN.finditer(plain) if plain[m.end():m.end() + 1] != '(']
+
+
+def _without_options(args):
+	"""A command's arguments without the options of VALUE_OPTIONS written outside parentheses."""
+	depth, out, last = 0, [], 0
+	marks = []
+	for i, c in enumerate(args):
+		depth += 1 if c == '(' else -1 if c == ')' else 0
+		marks.append(depth)
+	for m in VALUE_OPTIONS.finditer(args):
+		if m.start() == 0 or marks[m.start() - 1] == 0:
+			out.append(args[last:m.start()] + ' ')
+			last = m.end()
+	return ''.join(out) + args[last:]
+
+
+def _eval_targets(args):
+	"""The names an eval assigns: the name before the `=` of each assignment, cut at commas outside parentheses."""
+	pieces, depth, start = [], 0, 0
+	for i, c in enumerate(args + ','):
+		depth += 1 if c == '(' else -1 if c == ')' else 0
+		if c == ',' and depth == 0:
+			pieces.append(args[start:i])
+			start = i + 1
+	return set(m.group(1) for m in (re.match(r'\s*([A-Za-z_][A-Za-z0-9_.]*)\s*=(?!=)', p) for p in pieces) if m)
+
+
+def _props_outputs(key, value):
+	"""The fields a props key computes at search time: a set, empty for a key that computes none, or None for a lookup
+	whose outputs it does not name."""
+	k = key.upper()
+	if k.startswith('EVAL-'):
+		return {key[5:].strip()}
+	if k.startswith('FIELDALIAS-'):
+		return set(re.findall(r'(?i)\bAS(?:NEW)?\s+"?([^\s",]+)', str(value)))
+	if k.startswith('LOOKUP-'):
+		m = re.search(r'(?i)\bOUTPUT(?:NEW)?\b(.*)$', str(value), re.S)
+		if not m:
+			return None
+		return set(t.strip('"') for t in re.findall(r'"[^"]*"|[^\s,]+', m.group(1)) if t.lower() != 'as')
+	return set()
+
+
+def _computed(reads, sourcetypes, move):
+	"""Reasons a field read is computed or aliased at search time by the props read, or cannot be known to be not."""
+	if not reads:
+		return []
+	if move.props is None:
+		return ['The props of the search head were not read, so the fields it computes at search time are not known.']
+	found, own = [], set(s.lower() for s in sourcetypes)
+	seen = set()
+	for stanza, keys in move.props:
+		s = stanza.lower()
+		if s in own:
+			seen.add(s)
+		elif not (s == 'default' or s.startswith('source::') or s.startswith('host::')):
+			continue
+		for key, value in (keys or {}).items():
+			outputs = _props_outputs(key, value)
+			if outputs is None:
+				found.append('props [%s] %s writes fields it does not name.' % (stanza, key))
+			else:
+				found += ['`%s` is computed or aliased at search time by props [%s] %s.' % (f, stanza, key)
+					for f in reads if f in outputs]
+	found += ['No props stanza for sourcetype %s was read, so the fields its add-on computes at search time are not '
+		'known.' % s for s in sourcetypes if s.lower() not in seen]
+	return found
 
 
 # -------------------------------------------------------------------------------------------
@@ -886,9 +1160,11 @@ def saved_search_kind(settings):
 class Item(object):
 	"""One object of the report: a saved search, or one search of a dashboard."""
 
-	def __init__(self, name, app, owner, kind, search, ref=None, base_id=None, sid=None, window=''):
+	def __init__(self, name, app, owner, kind, search, ref=None, base_id=None, sid=None, window='', tokens=False):
 		self.name, self.app, self.owner, self.kind, self.search = name, app, owner, kind, search
 		self.ref, self.base_id, self.sid, self.window = ref, base_id, sid, window
+		# Whether the dashboard search as written takes tokens, whose values a viewer can change.
+		self.tokens = tokens
 		self.base, self.post, self.result = None, [], None
 
 
@@ -940,7 +1216,7 @@ def dashboard_items(name, app, owner, xml_text):
 			p = parents.get(p)
 		label = '%s / %s' % (name, title or ('search %s' % sid if sid else 'search %d' % number))
 		items.append(Item(label, app, owner, kind, substitute(query, defaults), ref=ref, base_id=base_id, sid=sid,
-			window=window))
+			window=window, tokens=bool(query and TOKEN.search(query))))
 	return _link_bases(items)
 
 
@@ -966,10 +1242,11 @@ def studio_items(name, app, owner, definition):
 		window = (opts.get('queryParameters') or {}).get('earliest')
 		window = substitute(str(window), defaults) if window is not None else None
 		if ds.get('type') == 'ds.search':
-			items.append(Item(label, app, owner, kind, substitute(opts.get('query'), defaults), sid=ds_id, window=window))
+			items.append(Item(label, app, owner, kind, substitute(opts.get('query'), defaults), sid=ds_id, window=window,
+				tokens=bool(TOKEN.search(str(opts.get('query') or '')))))
 		elif ds.get('type') == 'ds.chain':
 			items.append(Item(label, app, owner, kind, substitute(opts.get('query'), defaults), base_id=opts.get('extend'),
-				sid=ds_id, window=window))
+				sid=ds_id, window=window, tokens=bool(TOKEN.search(str(opts.get('query') or '')))))
 		elif ds.get('type') == 'ds.savedSearch':
 			items.append(Item(label, app, owner, kind, None, ref=opts.get('ref'), sid=ds_id))
 	return _link_bases(items)
@@ -1041,10 +1318,14 @@ class DirSource(object):
 			dirnames.sort()
 			paths += [os.path.join(dirpath, f) for f in sorted(filenames)]
 		paths.sort(key=lambda p: (os.sep + 'local' + os.sep in p, p))
-		self.macros, saved, self.dashboards = Macros(), {}, []
+		self.macros, saved, self.dashboards, self.props, self.props_entries = Macros(), {}, [], {}, []
 		for path in paths:
 			if os.path.basename(path) == 'macros.conf':
 				self.macros.add(read_conf_text(_read(path)))
+			elif os.path.basename(path) == 'props.conf':
+				for stanza, settings in read_conf_text(_read(path)).items():
+					self.props.setdefault(stanza, {}).update(settings)
+					self.props_entries.append((stanza, settings))
 		for path in paths:
 			base = os.path.basename(path)
 			app, owner = _path_scope(path, root)
@@ -1070,6 +1351,13 @@ class DirSource(object):
 
 	def items(self):
 		return self.saved, self.dashboards
+
+	def indexed_as(self):
+		return indexed_as_of(self.props)
+
+	def props_read(self):
+		"""[(stanza, {key: value})] of every props.conf read, one entry per file."""
+		return self.props_entries
 
 	def expand(self, item, text):
 		text = strip_comments(text)
@@ -1161,6 +1449,26 @@ class RestSource(object):
 			dashboards += dashboard_items(e.get('name'), acl.get('app', '-'), acl.get('owner', '-'), c.get('eai:data') or '')
 		return saved, dashboards
 
+	def props_read(self):
+		"""[(stanza, {key: value})] of the props on this search head, one entry per app; None when unreadable."""
+		if not hasattr(self, '_props'):
+			try:
+				entries = self.splunkd.call('GET', '/servicesNS/-/-/configs/conf-props', {'count': 0}).get('entry', [])
+				self._props = [(e.get('name'), e.get('content') or {}) for e in entries]
+			except (urllib.error.URLError, ValueError):
+				self._props = None
+		return self._props
+
+	def indexed_as(self):
+		"""indexed_as_of the props this search head holds; None when they cannot be read."""
+		entries = self.props_read()
+		if entries is None:
+			return None
+		props = {}
+		for name, content in entries:
+			props.setdefault(name, {}).update(content)
+		return indexed_as_of(props)
+
 	def expand(self, item, text):
 		"""The search with Splunk's own expansion of its macros, None when it has none, or '!<reason>'."""
 		text = strip_comments(text)
@@ -1234,6 +1542,16 @@ POST_PROCESS = 'It post-processes base search %s'
 APP = 'tenx-for-splunk'
 
 
+def _takes_tokens(item):
+	seen = set()
+	while item is not None and id(item) not in seen:
+		seen.add(id(item))
+		if item.tokens:
+			return True
+		item = item.base
+	return False
+
+
 def classify_item(source, item, move):
 	if item.app == APP:
 		return Result(UNCHANGED, ['It is a search of this app, written for compact events.'])
@@ -1243,6 +1561,9 @@ def classify_item(source, item, move):
 	if text.startswith('!'):
 		return Result(NOT_CLASSIFIED, [text[1:]])
 	result = classify(text, move, item.kind, source.expand(item, text), _window(item))
+	if result.verdict == RUNS_AS_TYPED and _takes_tokens(item):
+		result = Result(CHECK_BY_HAND, ['Its search takes dashboard tokens, whose values a viewer can change to any text.',
+			AS_TYPED_TX], edit_with_macro(text) or '')
 	if item.base is not None:
 		where = ('; the edit goes in the base search, and the edit column shows the two together' if result.edit else '')
 		result.reasons.insert(0, '%s%s.' % (POST_PROCESS % (item.base.sid or item.base.name), where))
@@ -1286,7 +1607,7 @@ def _base_result(source, item, move):
 	result.reasons.insert(0, 'It is the base search of %d post-process search%s; the verdict is the worst of theirs.' % (
 		len(item.post), '' if len(item.post) == 1 else 'es'))
 	needs = [p.result.verdict for p in item.post]
-	if item.base is None and any(v in (NEEDS_TX, LIMIT) for v in needs):
+	if item.base is None and any(v in (NEEDS_TX, LIMIT, CHECK_BY_HAND) for v in needs):
 		result.edit = edit_with_macro(item.search) or ''
 	elif item.base is not None:
 		result.edit = ''
@@ -1343,6 +1664,17 @@ def build_parser():
 		help='an original sourcetype that moves to compact events (repeatable; wildcards allowed)')
 	ap.add_argument('--index', action='append', default=[],
 		help='an index whose events move to compact events (repeatable; wildcards allowed)')
+	ap.add_argument('--indexed-as', choices=(AS_COMPACT, AS_ORIGINAL),
+		help='the sourcetype the moved events are indexed under: tenx_encoded, as the app ships, or original, with the '
+			'props line of the README\'s Compact Events Under the Original Sourcetype. Without it the tool reads the props '
+			'it can see, and takes tenx_encoded when none sets that line')
+	ap.add_argument('--attached-field', action='append', default=[], metavar='SOURCETYPE:FIELD',
+		help='with events indexed under their original sourcetype: a field the Receiver attaches to every compact event '
+			'of that sourcetype (repeatable; the sourcetype ends at the last colon). A search that reads only such fields '
+			'and no word is given runs as typed')
+	ap.add_argument('--attached-fields-file', metavar='FILE',
+		help='a file of SOURCETYPE:FIELD lines, read as --attached-field; blank lines and lines starting with # are '
+			'skipped')
 	ap.add_argument('--app', action='append', default=[], help='report only the objects of this app (repeatable)')
 	ap.add_argument('--csv', help='also write the report to this CSV file, with each search and its edit')
 	ap.add_argument('--splunkd-auth-env', default='TENX_SPLUNKD_AUTH',
@@ -1356,11 +1688,39 @@ def build_parser():
 	return ap
 
 
+def attached_fields(values, sourcetypes, path=None):
+	"""{sourcetype: fields} of SOURCETYPE:FIELD values and of the lines of the file at `path`; ValueError names the
+	first that is not one, or that names a sourcetype --sourcetype does not."""
+	entries = [('--attached-field %s' % v, v) for v in values]
+	if path:
+		try:
+			lines = _read(path).splitlines()
+		except OSError as e:
+			raise ValueError('--attached-fields-file %s: %s' % (path, e.strerror or e))
+		entries += [('%s line %d' % (path, k + 1), line) for k, line in enumerate(lines)
+			if line.strip() and not line.strip().startswith('#')]
+	found = {}
+	for where, value in entries:
+		st, sep, field = value.strip().rpartition(':')
+		st, field = st.strip(), field.strip()
+		if sep and SET_BY_SPLUNK.match(field):
+			raise ValueError('%s: %s is a field Splunk sets, not one the Receiver attaches' % (where, field))
+		if not sep or not st or any(c in st for c in '*?[') or not ATTACHED_NAME.match(field):
+			raise ValueError('%s: write it as SOURCETYPE:FIELD, with no wildcard' % where)
+		if sourcetypes and not Move.match(st, sourcetypes):
+			raise ValueError('%s: %s is not a sourcetype given to --sourcetype' % (where, st))
+		found.setdefault(st, set()).add(field)
+	return found
+
+
 def main(argv=None, out=None):
 	out = out or sys.stdout
 	args = build_parser().parse_args(argv)
 	try:
-		move = Move(args.sourcetype, args.index)
+		attached = None
+		if args.attached_field or args.attached_fields_file:
+			attached = attached_fields(args.attached_field, args.sourcetype, args.attached_fields_file)
+		move = Move(args.sourcetype, args.index, attached=attached)
 	except ValueError as e:
 		sys.stderr.write('tenx_search_report: %s\n' % e)
 		return 2
@@ -1368,7 +1728,10 @@ def main(argv=None, out=None):
 		if not os.path.isdir(args.dir):
 			sys.stderr.write('tenx_search_report: --dir %s is not a folder\n' % args.dir)
 			return 2
-		items = run(DirSource(args.dir, args.app), move)
+		source = DirSource(args.dir, args.app)
+		move.indexed_as = args.indexed_as or source.indexed_as() or AS_COMPACT
+		move.props = source.props_read()
+		items = run(source, move)
 	else:
 		auth, token = os.environ.get(args.splunkd_auth_env), os.environ.get(args.splunkd_token_env)
 		if not auth and not token:
@@ -1377,7 +1740,10 @@ def main(argv=None, out=None):
 		splunkd = Splunkd(args.splunkd, auth=auth, token=token, tls_verify=args.tls_verify == 'on',
 			ca_file=args.tls_ca_file)
 		try:
-			items = run(RestSource(splunkd, args.app), move)
+			source = RestSource(splunkd, args.app)
+			move.indexed_as = args.indexed_as or source.indexed_as() or AS_COMPACT
+			move.props = source.props_read()
+			items = run(source, move)
 		except TlsVerifyError as e:
 			sys.stderr.write('tenx_search_report: %s\n' % e)
 			return 1
@@ -1386,6 +1752,11 @@ def main(argv=None, out=None):
 			return 1
 	print_table(items, out)
 	out.write(summary(items) + '\n')
+	out.write('compact events read as indexed under: %s\n' % (
+		COMPACT_SOURCETYPE if move.indexed_as == AS_COMPACT else 'the original sourcetype' if move.indexed_as == AS_ORIGINAL
+		else 'tenx_encoded or the original sourcetype, by source or host'))
+	if move.attached is not None and not move.reads_attached:
+		out.write('attached fields not used: they apply to compact events indexed under the original sourcetype\n')
 	if args.csv:
 		write_csv(items, args.csv)
 		out.write('wrote %s\n' % args.csv)

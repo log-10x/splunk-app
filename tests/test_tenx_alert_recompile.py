@@ -21,7 +21,8 @@ class Conn:
 		return {'entry': [{'name': s['name'], 'acl': {'owner': s['owner'], 'app': s.get('app', 'tenx-for-splunk')},
 			'content': {'search': s['search'],
 				tenx_alert_persist.ORIGINAL_SEARCH_KEY: s.get('original', ''),
-				tenx_alert_persist.COMPILED_SEARCH_KEY: s.get('compiled', s['search'] if s.get('original') else '')}}
+				tenx_alert_persist.COMPILED_SEARCH_KEY: s.get('compiled', s['search'] if s.get('original') else ''),
+				tenx_alert_persist.CONFIRMED_REVIEW_KEY: s.get('confirmed', '')}}
 			for s in self.stanzas]}
 
 	def post(self, url, data):
@@ -210,3 +211,73 @@ def test_only_a_leading_search_command_with_terms_is_repaired():
 	for text in ('| tx index=a x', 'searchtxn x', 'search | stats count', 'search', 'index=a x'):
 		assert r({'search': text, k: text}) is None, text
 	assert r({'search': 'search index=a x'}) is None
+
+
+# An alert confirmed at review: a recompile of the same search takes new templates while its review
+# reasons are among those confirmed, and waits for a new confirmation when a reason is new.
+REVIEWED = 'sourcetype=tenx_encoded cartstore NOT ignored'
+NEWER = TEMPLATES + [('h_cart2', 'cartstore quota exceeded for $')]
+
+
+def reviewed_alert(confirmed):
+	result = compiler_for(TEMPLATES).compile(REVIEWED)
+	assert result.needs_review and result.review_codes == ('not',)
+	return Conn([{'name': 'Cart', 'owner': 'alice', 'search': result.compiled_search, 'original': REVIEWED,
+				  'confirmed': confirmed(result)}])
+
+
+def test_a_confirmed_review_carries_to_the_recompile_of_the_same_search():
+	conn = reviewed_alert(tenx_alert_persist.confirmation)
+
+	summary = tenx_alert_recompile.recompile_all(conn, tenx_alert_recompile.ALL_OWNERS, compiler_for(NEWER))
+
+	assert summary['recompiled'] == 1 and summary['needs_review'] == 0
+	assert '"~h_cart2"' in conn.stanzas[0]['search']
+	# the confirmation stays as the owner gave it
+	assert all(tenx_alert_persist.CONFIRMED_REVIEW_KEY not in data for _, data in conn.posts)
+
+
+def test_an_alert_never_confirmed_is_not_applied():
+	conn = reviewed_alert(lambda result: '')
+
+	summary = tenx_alert_recompile.recompile_all(conn, tenx_alert_recompile.ALL_OWNERS, compiler_for(NEWER))
+
+	assert summary['needs_review'] == 1 and conn.posts == []
+
+
+def test_a_confirmation_of_another_search_does_not_carry():
+	other = compiler_for(TEMPLATES).compile('sourcetype=tenx_encoded cartstore NOT skipped')
+	conn = reviewed_alert(lambda result: tenx_alert_persist.confirmation(other))
+
+	summary = tenx_alert_recompile.recompile_all(conn, tenx_alert_recompile.ALL_OWNERS, compiler_for(NEWER))
+
+	assert summary['needs_review'] == 1 and conn.posts == []
+
+
+def test_a_new_review_reason_asks_again():
+	# confirmed for a field condition only; the compile needs review for NOT
+	conn = reviewed_alert(lambda result: tenx_alert_persist.confirmation(type(result)(
+		result.strategy, result.compiled_search, result.original_search, needs_review=True,
+		review_codes=('field_condition',))))
+
+	summary = tenx_alert_recompile.recompile_all(conn, tenx_alert_recompile.ALL_OWNERS, compiler_for(NEWER))
+
+	assert summary['needs_review'] == 1 and conn.posts == []
+
+
+def test_fewer_review_reasons_than_confirmed_are_applied():
+	conn = reviewed_alert(lambda result: tenx_alert_persist.confirmation(type(result)(
+		result.strategy, result.compiled_search, result.original_search, needs_review=True,
+		review_codes=('not', 'lookup_cut'))))
+
+	summary = tenx_alert_recompile.recompile_all(conn, tenx_alert_recompile.ALL_OWNERS, compiler_for(NEWER))
+
+	assert summary['recompiled'] == 1
+
+
+def test_review_codes_name_each_reason():
+	codes = lambda search, templates=TEMPLATES: compiler_for(templates).compile(search).review_codes
+	assert codes('sourcetype=tenx_encoded cartstore') == ()
+	assert codes('sourcetype=tenx_encoded NOT cartstore') == ('no_prefilter', 'not')
+	assert codes('sourcetype=tenx_encoded status=500') == ('field_condition', 'no_keywords')
+	assert codes('sourcetype=tenx_encoded zebra') == ('no_template',)

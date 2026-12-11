@@ -61,8 +61,7 @@ def test_resolution_search_reads_the_kv_store(manager, monkeypatch):
 
 
 def test_resolution_search_reads_no_index(manager, monkeypatch):
-	# The KV store is the same wherever the template index is kept, and holds templates whose
-	# searchable copy is not written yet.
+	# The template search reads the KV store and names no index, whatever index a setting names.
 	manager.tenx_config['dest_dml_index'] = 'somewhere_else'
 	captured = {}
 	monkeypatch.setattr(manager, 'create_search_job', lambda data: captured.update(data))
@@ -216,3 +215,27 @@ def test_transformed_output_is_read_from_results():
 	manager.get_search_results('s2', {'offset': 0}, transformed=True)
 	assert connection.posted[0][0].endswith('/s1/events')
 	assert connection.posted[1][0].endswith('/s2/results')
+
+
+def test_an_incomplete_answer_says_why():
+	import tenx_search_manager as sm
+
+	class Job(ResultsConnection):
+		def __init__(self, result_count, messages=()):
+			ResultsConnection.__init__(self, [{'dml_hash': 'h_a'}], result_count)
+			self.messages = list(messages)
+
+		def get(self, url, params=None, **kwargs):
+			if url.endswith('/results'):
+				return {'results': self.rows}
+			return {'entry': [{'content': {'resultCount': self.result_count, 'messages': self.messages}}]}
+
+	for connection, cut in ((Job(1), None), (Job(sm.DML_FETCH_LIMIT + 1), sm.CUT_ROWS), (Job(None), None),
+							(Job(1, [{'type': 'ERROR', 'text': 'KV Store is not available'}]), sm.CUT_LOOKUP)):
+		manager = TenxSearchManager(connection, dict(CONFIG))
+		manager.get_dml_results('sid')
+		assert manager.last_cut == cut
+
+	manager = TenxSearchManager(RecordingConnection(), dict(CONFIG))
+	manager.poll_for_job_end = lambda sid, *a: sm.JobState.TIMEOUT
+	assert manager.run_dml_search('"error"') == (None, True) and manager.last_cut == sm.CUT_TIME

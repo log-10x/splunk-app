@@ -4,13 +4,6 @@
 # See tenx_config.conf for more info.
 #
 [config]
-dest_dml_index = <string>
-* Name of the index for indexing processed (pure) 10x pattern data
-
-dml_source_type = <string>
-* Name of the searchable copy of 10x pattern data: the source of copies written with
-  collect as sourcetype stash, and the sourcetype of copies an install already holds
-
 collection_name = <string>
 * Name of the KV collection for storing 10x pattern structure
 
@@ -19,6 +12,12 @@ timestamp_placeholder = <string>
 
 variable_separator = <string>
 * Variable separator in the raw 10x pattern
+
+verify_template_hash = <boolean>
+* Whether Consume KV stores a template record only when its text gives its template hash, the
+  hash the Receiver computes from the text. A record that does not is written to the
+  tenx_dml_refused collection, which the Health page lists, and its events stay compact.
+* Default: true
 
 tenx_extraction_name = <string>
 * props.conf key of the search-time extraction that splits a compact event into its hash and values

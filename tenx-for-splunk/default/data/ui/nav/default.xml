@@ -2,7 +2,7 @@
   <view name="tenx_overview" default="true" />
   <view name="tenx_health" />
   <!-- Splunk's own search view. Its search bar loads no app JavaScript, so compact data is
-       searched there with the tx command; see the README. -->
+       searched there with the `tx` macro; see the README. -->
   <view name="search" />
   <view name="tenx_alert_compile" label="Alerts" />
 </nav>

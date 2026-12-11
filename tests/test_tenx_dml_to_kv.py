@@ -21,7 +21,6 @@ def test_refuses_to_store_when_the_configuration_cannot_be_read(monkeypatch):
 			calls.append((args, kwargs))
 
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', unreadable_config)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', Recorder)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface', Recorder)
 
 	result = tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k'})
@@ -34,7 +33,7 @@ def test_the_fallback_defaults_match_the_shipped_configuration():
 	import configparser, os
 	conf = configparser.ConfigParser(interpolation=None)
 	conf.read(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk', 'default', 'tenx_config.conf'))
-	for key in ('dest_dml_index', 'dml_source_type', 'collection_name'):
+	for key in ('collection_name',):
 		assert tenx_consts.DEFAULT_CONFIG[key] == conf.get('config', key), key
 
 
@@ -84,25 +83,27 @@ class StoreKV:
 		return self.save_many(records)
 
 
-class PureCopies:
-	def __init__(self, *args, **kwargs):
-		self.writes = 0
-		PureCopies.last = self
+class Dispatches:
+	"""The connection of a run whose records come in its results: records what it posts."""
+	last = None
 
-	def write_pending(self, known=None, deadline=None):
-		self.writes += 1
-		return 0
+	def __init__(self):
+		self.posts = []
+		Dispatches.last = self
 
-	def any_pending(self):
-		return False
-
-
-def fill(monkeypatch, tmp_path, records, kv=None):
-	return fill_rows(monkeypatch, tmp_path, [{'_raw': '', 'templateHash': h, 'template': t} for h, t in records], kv)
+	def post(self, url, data):
+		self.posts.append(url)
+		return {}
 
 
-def fill_rows(monkeypatch, tmp_path, rows, kv=None):
+def fill(monkeypatch, tmp_path, records, kv=None, verify=False, refused=None):
+	return fill_rows(monkeypatch, tmp_path, [{'_raw': '', 'templateHash': h, 'template': t} for h, t in records], kv, verify, refused)
+
+
+def fill_rows(monkeypatch, tmp_path, rows, kv=None, verify=False, refused=None):
+	"""Pipes rows to the action. verify: the hash check on (the hashes of most rows here are made up)."""
 	import csv, gzip
+	Dispatches()
 	path = tmp_path / 'results.csv.gz'
 	with gzip.open(path, 'wt', newline='') as f:
 		writer = csv.DictWriter(f, fieldnames=['_raw', 'templateHash', 'template'])
@@ -112,10 +113,16 @@ def fill_rows(monkeypatch, tmp_path, rows, kv=None):
 
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'true' if verify else 'false'
+	state = StoreKV()
+	refused = refused if refused is not None else StoreKV()
+	kv = kv or StoreKV()
+	fill_rows.refused, fill_rows.state = refused, state
+	stores = {'tenx_dml_refused': refused, 'tenx_kv_state': state}
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
-	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: None)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface', (lambda *a, **k: kv) if kv else StoreKV)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
+	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: Dispatches.last)
+	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
+		lambda collection_name=None, **k: stores.get(collection_name, kv))
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h'}
 	return tenx_dml_to_kv.update_kv_store(settings)
@@ -125,14 +132,18 @@ TEMPLATE_A = '$(yyyy-MM-dd HH:mm:ss) INFO payment $ declined'
 TEMPLATE_B = '$(yyyy-MM-dd HH:mm:ss) INFO refund $ approved'
 
 
-def test_a_second_template_under_one_hash_marks_the_key_and_keeps_its_events_compact(monkeypatch, tmp_path, caplog):
+def listed():
+	return sorted((r['template_key'], r['reason'], r['pattern']) for r in fill_rows.refused.records.values())
+
+
+def test_a_second_text_under_a_stored_hash_leaves_the_first_and_is_listed(monkeypatch, tmp_path, caplog):
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A), ('-Abc123xyz', TEMPLATE_B)])
 	record = StoreKV.last.records['-Abc123xyz']
 
-	assert record['expand_unsafe'] == 'hash-conflict'
 	assert record['pattern'] == TEMPLATE_A
-	assert record['search_copy'] == 'pending'
-	assert PureCopies.last.writes == 1
+	assert record['expand_unsafe'] == ''
+	assert StoreKV.last.writes == ['-Abc123xyz']
+	assert listed() == [('-Abc123xyz', 'hash-conflict', TEMPLATE_B)]
 	assert any('hash conflict' in r.getMessage() for r in caplog.records if r.levelname == 'WARNING')
 
 
@@ -142,54 +153,42 @@ def test_the_same_template_sent_again_changes_nothing(monkeypatch, tmp_path):
 	assert StoreKV.last.records['-Abc123xyz']['expand_unsafe'] == ''
 	assert StoreKV.last.updates == []
 	assert StoreKV.last.writes == ['-Abc123xyz']
+	assert listed() == []
 
 
-def test_two_hashes_that_trim_to_one_key_are_a_conflict(monkeypatch, tmp_path):
+def test_two_hashes_that_trim_to_one_key_keep_the_first_text(monkeypatch, tmp_path):
 	fill(monkeypatch, tmp_path, [('Abc123xyz ', TEMPLATE_A), ('Abc123xyz', TEMPLATE_B)])
 
-	assert StoreKV.last.records['Abc123xyz']['expand_unsafe'] == 'hash-conflict'
+	assert StoreKV.last.records['Abc123xyz']['pattern'] == TEMPLATE_A
+	assert listed() == [('Abc123xyz', 'hash-conflict', TEMPLATE_B)]
 
 
-def test_a_conflict_is_marked_once(monkeypatch, tmp_path):
+def test_a_conflict_sent_again_is_listed_once(monkeypatch, tmp_path):
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A), ('-Abc123xyz', TEMPLATE_B), ('-Abc123xyz', TEMPLATE_B)])
 
 	assert StoreKV.last.writes == ['-Abc123xyz']
-	assert StoreKV.last.records['-Abc123xyz']['expand_unsafe'] == 'hash-conflict'
+	assert len(listed()) == 1
 
 
-def test_a_conflict_with_a_stored_template_is_marked_once(monkeypatch, tmp_path):
+def test_a_conflict_with_a_template_stored_on_an_earlier_run_writes_nothing(monkeypatch, tmp_path):
 	kv = StoreKV()
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_B), ('-Abc123xyz', TEMPLATE_B)], kv=kv)
 
-	assert kv.updates == ['-Abc123xyz']
+	assert kv.updates == []
+	assert kv.records['-Abc123xyz']['pattern'] == TEMPLATE_A
+	assert listed() == [('-Abc123xyz', 'hash-conflict', TEMPLATE_B)]
 
 
-def test_a_stored_template_cut_short_is_replaced_by_the_whole_one(monkeypatch, tmp_path):
-	whole = TEMPLATE_A + ' for order $ after $ retries'
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A[:30]), ('-Abc123xyz', whole)])
-	record = StoreKV.last.records['-Abc123xyz']
-
-	assert record['pattern'] == whole
-	assert record['expand_unsafe'] == ''
-
-
-def test_a_conflict_on_an_earlier_run_is_found_on_a_later_one(monkeypatch, tmp_path):
+def test_a_longer_text_starting_with_the_stored_one_does_not_replace_it(monkeypatch, tmp_path):
+	extended = TEMPLATE_A + ' for order $ after $ retries'
 	kv = StoreKV()
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_B)], kv=kv)
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', extended)], kv=kv)
 
-	assert kv.records['-Abc123xyz']['expand_unsafe'] == 'hash-conflict'
-
-
-def test_a_whole_template_replacing_a_cut_one_gets_a_new_searchable_copy(monkeypatch, tmp_path):
-	whole = TEMPLATE_A + ' for order $ after $ retries'
-	kv = StoreKV()
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A[:30])], kv=kv)
-	kv.records['-Abc123xyz']['search_copy'] = 'written'
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', whole)], kv=kv)
-
-	assert kv.records['-Abc123xyz']['search_copy'] == 'pending'
+	assert kv.updates == []
+	assert kv.records['-Abc123xyz']['pattern'] == TEMPLATE_A
+	assert listed() == [('-Abc123xyz', 'hash-conflict', extended)]
 
 
 def test_a_cut_re_send_of_a_stored_whole_template_is_not_a_conflict(monkeypatch, tmp_path):
@@ -200,37 +199,86 @@ def test_a_cut_re_send_of_a_stored_whole_template_is_not_a_conflict(monkeypatch,
 	assert record['pattern'] == whole
 	assert record['expand_unsafe'] == ''
 	assert StoreKV.last.updates == []
+	assert listed() == []
+
+
+def builder():
+	import tenx_dml_builder
+	return tenx_dml_builder.TenxDMLBuilder(timestamp_placeholder='__TENX_TS__', variable_separator='$')
+
+
+def real_template():
+	from test_template_hash import VECTORS
+	return next(v for v in VECTORS if 'GetCartAsync' in v[1])
+
+
+def test_a_stored_text_that_does_not_give_its_hash_is_replaced_by_one_that_does(monkeypatch, tmp_path):
+	# A record stored without the check: a cut copy of the template.
+	record_hash, text = real_template()
+	kv = StoreKV()
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, text[:30]), _key=record_hash)
+
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
+
+	assert kv.records[record_hash]['pattern'] == text
+	assert listed() == []
+
+
+def test_a_stored_text_that_gives_its_hash_is_never_replaced(monkeypatch, tmp_path):
+	record_hash, text = real_template()
+	kv = StoreKV()
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
+	fill(monkeypatch, tmp_path, [(record_hash, text + ' extended'), (record_hash, 'other')], kv=kv, verify=True)
+
+	assert kv.updates == []
+	assert kv.records[record_hash]['pattern'] == text
+	assert [r[1] for r in listed()] == ['hash-mismatch', 'hash-mismatch']
+
 
 def test_an_upgrade_refreshes_a_record_whose_derived_fields_changed(monkeypatch, tmp_path):
 	# A record stored by an older build: the unpadded day was zero-padded (%d for d).
 	template = '$(MMM  d HH:mm:ss) web01 sshd[$]: Failed password for $'
 	kv = StoreKV()
-	import tenx_dml_builder
-	record = tenx_dml_builder.TenxDMLBuilder(timestamp_placeholder='__TENX_TS__', variable_separator='$').build_kv_record_data('-Sys1', template)
+	record = builder().build_kv_record_data('-Sys1', template)
 	record['timestamp_format'] = '%b  %d %H:%M:%S'
-	record['search_copy'] = 'written'
+	record['search_copy'] = 'written'  # a field the app does not write
 	kv.records['-Sys1'] = dict(record, _key='-Sys1')
 
 	fill(monkeypatch, tmp_path, [('-Sys1', template)], kv=kv)
 	stored = kv.records['-Sys1']
 
 	assert stored['timestamp_format'] == '%b  %-d %H:%M:%S'
-	assert stored['search_copy'] == 'written'
+	assert 'search_copy' not in stored
 	assert kv.updates == ['-Sys1']
 
 
-def test_a_refresh_keeps_a_hash_conflict_mark(monkeypatch, tmp_path):
+def test_a_refresh_marks_a_stored_text_that_does_not_give_its_hash(monkeypatch, tmp_path):
+	record_hash, text = real_template()
+	forged = text + ' rewritten'
 	kv = StoreKV()
-	import tenx_dml_builder
-	record = tenx_dml_builder.TenxDMLBuilder(timestamp_placeholder='__TENX_TS__', variable_separator='$').build_kv_record_data('-Abc123xyz', TEMPLATE_A)
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, forged), _key=record_hash)
+
+	fill(monkeypatch, tmp_path, [(record_hash, forged)], kv=kv, verify=True)
+
+	assert kv.records[record_hash]['expand_unsafe'] == 'hash-mismatch'
+	assert kv.records[record_hash]['pattern'] == forged
+
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
+
+	assert kv.records[record_hash]['pattern'] == text
+	assert kv.records[record_hash]['expand_unsafe'] == ''
+
+
+def test_a_refresh_clears_a_mark_on_a_text_that_gives_its_hash(monkeypatch, tmp_path):
+	record_hash, text = real_template()
+	kv = StoreKV()
+	record = builder().build_kv_record_data(record_hash, text)
 	record['expand_unsafe'] = 'hash-conflict'
-	record['timestamp_format'] = 'stale'
-	kv.records['-Abc123xyz'] = dict(record, _key='-Abc123xyz')
+	kv.records[record_hash] = dict(record, _key=record_hash)
 
-	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
 
-	assert kv.records['-Abc123xyz']['expand_unsafe'] == 'hash-conflict'
-	assert kv.records['-Abc123xyz']['timestamp_format'] == '%Y-%m-%d %H:%M:%S'
+	assert kv.records[record_hash]['expand_unsafe'] == ''
 
 
 
@@ -251,11 +299,18 @@ import pytest
 class FakeSplunk:
 	"""search/jobs/export over template records held as (index time, hash, template)."""
 
-	def __init__(self, records):
+	def __init__(self, records, refuse_dispatch=False):
 		self.records = list(records)
 		self.searches = []
+		self.dispatched = []
+		self.refuse_dispatch = refuse_dispatch
 
 	def post(self, url, data, params=None, output_mode='json', read_result=True):
+		if url.endswith('/dispatch'):
+			if self.refuse_dispatch:
+				raise RuntimeError('HTTP Error 403')
+			self.dispatched.append(url)
+			return {}
 		assert url.endswith('/search/jobs/export') and not read_result
 		search = data['search']
 		self.searches.append(search)
@@ -271,7 +326,7 @@ class FakeSplunk:
 		return [(json.dumps(line) + '\n').encode() for line in lines]
 
 
-def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None):
+def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None, verify=False, refused=None):
 	import gzip
 	path = tmp_path / 'trigger.csv.gz'
 	with gzip.open(path, 'wt') as f:
@@ -279,11 +334,13 @@ def consume(monkeypatch, tmp_path, splunk, kv, state, configuration=None):
 
 	config = dict(tenx_consts.DEFAULT_CONFIG)
 	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'true' if verify else 'false'
+	refused = refused if refused is not None else StoreKV()
+	collections = {'tenx_kv_state': state, 'tenx_dml_refused': refused}
 	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
 	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk)
 	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name, **k: state if collection_name == 'tenx_kv_state' else kv)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', PureCopies)
+		lambda collection_name, **k: collections.get(collection_name, kv))
 
 	settings = {'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'server_host': 'h',
 				'configuration': configuration or {}}
@@ -641,48 +698,13 @@ def test_a_checkpoint_that_cannot_be_read_is_not_taken_for_a_first_run(monkeypat
 	assert state.records['consume_kv']['loaded_through'] == through
 
 
-class KVCopies:
-	"""The searchable copy over a StoreKV: copies every pending record and marks it written."""
-
-	def __init__(self, kv):
-		self.kv = kv
-		self.copied = []
-
-	def __call__(self, *args, **kwargs):
-		return self
-
-	def any_pending(self):
-		return any(r.get('search_copy') == 'pending' for r in self.kv.records.values())
-
-	def write_pending(self, known=None, deadline=None):
-		keys = [k for k, r in self.kv.records.items() if r.get('search_copy') == 'pending']
-		for k in keys:
-			self.kv.records[k] = dict(self.kv.records[k], search_copy='written')
-		self.copied.extend(keys)
-		return len(keys)
-
-
-def test_a_run_with_no_new_records_writes_the_copies_an_earlier_run_left(monkeypatch, tmp_path):
+def test_a_run_writes_no_event_into_an_index(monkeypatch, tmp_path):
 	base = int(time.time()) - 3600
 	splunk, kv, state = FakeSplunk(flood(3000, base)), StoreKV(), StoreKV()
-	# a run that stored the templates and stopped before writing any copy
 	consume(monkeypatch, tmp_path, splunk, kv, state)
-	assert all(r['search_copy'] == 'pending' for r in kv.records.values())
-	state.records['consume_kv']['rechecked'] = 1  # nothing to read again: no new record either
 
-	copies = KVCopies(kv)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', copies)
-	config = dict(tenx_consts.DEFAULT_CONFIG)
-	import gzip
-	path = tmp_path / 'trigger2.csv.gz'
-	with gzip.open(path, 'wt') as f:
-		f.write('_time\n1794850000\n')
-	splunk.searches.clear()
-	read = tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'configuration': {}})
-
-	assert read == 0
-	assert [q for q in splunk.searches if 'fields templateHash' in q] == []
-	assert len(copies.copied) == 3000
+	assert len(kv.records) == 3000
+	assert not [q for q in splunk.searches if re.search(r'\b(collect|sendalert|outputlookup|tscollect|mcollect)\b', q)]
 	assert state.records['consume_kv']['status'] == 'current'
 
 
@@ -700,35 +722,63 @@ def test_a_run_stopped_from_outside_is_reported_by_the_next(monkeypatch, tmp_pat
 	assert state.records['consume_kv']['run_ended'] >= state.records['consume_kv']['run_started']
 
 
-def test_a_run_that_ends_with_copies_pending_does_not_say_current(monkeypatch, tmp_path):
-	class Stuck(PureCopies):
-		def any_pending(self):
-			return True
-
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_intf, 'TenxDmlInterface', Stuck)
-	base = int(time.time()) - 3600
-	splunk, kv, state = FakeSplunk(flood(100, base)), StoreKV(), StoreKV()
-	import gzip
-	path = tmp_path / 't.csv.gz'
-	with gzip.open(path, 'wt') as f:
-		f.write('_time\n1\n')
-	config = dict(tenx_consts.DEFAULT_CONFIG)
-	config[tenx_util.CONFIG_LOADED] = True
-	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
-	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk)
-	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
-		lambda collection_name, **k: state if collection_name == 'tenx_kv_state' else kv)
-	tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path), 'configuration': {}})
-
-	assert state.records['consume_kv']['status'] == 'loading'
-	assert 'searchable copies are still pending' in state.records['consume_kv']['detail']
-
-
 def test_the_action_sets_limits_above_splunks_defaults():
 	import configparser, os
 	conf = configparser.RawConfigParser(strict=False, interpolation=None)
 	conf.read(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk', 'default', 'alert_actions.conf'))
 	assert int(conf.get('tenx_dml_to_kv', 'maxresults')) >= 1000000
 	assert conf.get('tenx_dml_to_kv', 'maxtime') == '10m'
-	# a run stops itself, with its last slice and copies, well inside maxtime
-	assert tenx_dml_to_kv.RUN_BUDGET_SECONDS + tenx_dml_to_kv.COPY_GRACE_SECONDS + 120 < 600
+	# a run stops itself, with its last slice, well inside maxtime
+	assert tenx_dml_to_kv.RUN_BUDGET_SECONDS + 120 < 600
+
+
+DISPATCH = '/servicesNS/nobody/tenx-for-splunk/saved/searches/Recompile%20Compiled%20Alerts/dispatch'
+
+
+def test_a_run_that_stores_a_new_template_dispatches_the_recompile(monkeypatch, tmp_path):
+	base = int(time.time()) - 3600
+	splunk, kv, state = FakeSplunk(flood(300, base)), StoreKV(), StoreKV()
+
+	consume(monkeypatch, tmp_path, splunk, kv, state)
+	assert splunk.dispatched == [DISPATCH]
+
+	# the next run reads the overlap, stores nothing new, and dispatches nothing
+	consume(monkeypatch, tmp_path, splunk, kv, state)
+	assert splunk.dispatched == [DISPATCH]
+
+
+def test_records_piped_to_the_action_dispatch_it_too(monkeypatch, tmp_path):
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)])
+	assert Dispatches.last.posts == [DISPATCH]
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=StoreKV.last)
+	assert Dispatches.last.posts == []
+
+
+def test_a_text_that_replaces_a_stored_one_dispatches_it(monkeypatch, tmp_path):
+	record_hash, text = real_template()
+	kv = StoreKV()
+	kv.records[record_hash] = dict(builder().build_kv_record_data(record_hash, text[:30]), _key=record_hash)
+
+	fill(monkeypatch, tmp_path, [(record_hash, text)], kv=kv, verify=True)
+
+	assert kv.records[record_hash]['pattern'] == text
+	assert Dispatches.last.posts == [DISPATCH]
+
+
+def test_a_refused_dispatch_leaves_the_run_stored(monkeypatch, tmp_path, caplog):
+	base = int(time.time()) - 3600
+	splunk, kv, state = FakeSplunk(flood(10, base), refuse_dispatch=True), StoreKV(), StoreKV()
+
+	assert consume(monkeypatch, tmp_path, splunk, kv, state) == 10
+	assert len(kv.records) == 10 and state.records['consume_kv']['status'] == 'current'
+	assert any('could not be dispatched' in r.getMessage() for r in caplog.records if r.levelname == 'WARNING')
+
+
+def test_a_run_that_writes_a_template_stamps_when_and_one_that_writes_none_does_not(monkeypatch, tmp_path):
+	kv = StoreKV()
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
+	stamped = fill_rows.state.records['templates_stored']['stored_at']
+	assert abs(stamped - time.time()) < 5 and kv.writes == ['-Abc123xyz']
+
+	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
+	assert 'templates_stored' not in fill_rows.state.records and kv.writes == ['-Abc123xyz']

@@ -65,6 +65,12 @@ class TestTemplateRecordTime:
 		assert '<query>%s | table missing</query>' % gap in view
 		assert 'missing=indexed-stored' in gap
 
+	def test_health_shows_only_the_consume_kv_record(self):
+		# tenx_kv_state also holds templates_stored and recompile, which carry none of the panel's fields.
+		view = open(os.path.join(APP, 'default', 'data', 'ui', 'views', 'tenx_health.xml')).read()
+		reads = re.findall(r'\| inputlookup tenx-kv-state-lookup[^<]*', view)
+		assert reads and all(r.startswith('| inputlookup tenx-kv-state-lookup | where _key="consume_kv" |') for r in reads)
+
 	def test_the_checkpoint_collection_is_not_replicated(self):
 		collections = conf('collections.conf')
 		assert collections.get('tenx_kv_state', 'replicate') == 'false'

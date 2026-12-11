@@ -30,15 +30,37 @@ def splunk_regex(transform):
 
 class TestTheSettings:
 	def test_src_nt_domain_runs_the_add_ons_first_steps_then_the_attached_value(self):
-		steps = [t.strip() for t in conf('props.conf').get(CLASSIC, 'REPORT-0tenx_src_nt_domain').split(',')]
-		assert steps == ['Caller_Domain_as_src_nt_domain', 'Client_Domain_as_src_nt_domain',
-			'Account_Domain_as_src_nt_domain', SUBJECT[0]]
+		steps = [t.strip() for t in conf('props.conf').get(CLASSIC, 'REPORT-00tenx_src_nt_domain').split(',')]
+		assert steps == ['tenx-caller-domain-as-src-nt-domain', 'tenx-client-domain-as-src-nt-domain',
+			'tenx-account-domain-as-src-nt-domain', SUBJECT[0]]
+
+	def test_the_first_three_steps_are_the_add_ons_under_the_apps_names(self):
+		# Splunk_TA_windows 12.0.0 transforms.conf: Caller_Domain_as_src_nt_domain, Client_Domain_as_src_nt_domain,
+		# Account_Domain_as_src_nt_domain.
+		transforms = conf('transforms.conf')
+		add_on = {
+			'tenx-caller-domain-as-src-nt-domain': ('Caller_Domain', '(?!^-$)(.+)'),
+			'tenx-client-domain-as-src-nt-domain': ('Client_Domain', '(?!^-$)(.+)'),
+			'tenx-account-domain-as-src-nt-domain': ('Account_Domain', '(?!^-$)([^\\n]+)\\n'),
+		}
+		for name, (key, regex) in add_on.items():
+			assert transforms.get(name, 'SOURCE_KEY') == key
+			assert transforms.get(name, 'REGEX') == regex
+			assert transforms.get(name, 'FORMAT') == 'src_nt_domain::"$1"'
+
+	def test_every_transform_the_props_name_is_defined_in_the_app(self):
+		# A props setting that names a transform defined only by another app depends on that app being installed.
+		props, transforms = conf('props.conf'), conf('transforms.conf')
+		named = [(stanza, t.strip()) for stanza in props.sections() for key, value in props.items(stanza)
+				 if key.startswith(('REPORT-', 'TRANSFORMS-')) for t in value.split(',')]
+		assert named
+		assert [n for n in named if not transforms.has_section(n[1])] == []
 
 	def test_the_src_nt_domain_class_sorts_before_the_add_ons(self):
-		assert '0tenx_src_nt_domain' < 'src_nt_domain_for_windows_security'
+		assert '00tenx_src_nt_domain' < 'src_nt_domain_for_windows_security'
 
 	def test_src_subject_security_id_comes_from_the_attached_value(self):
-		assert conf('props.conf').get(CLASSIC, 'REPORT-tenx_src_subject_security_id') == SUBJECT[1]
+		assert conf('props.conf').get(CLASSIC, 'REPORT-00tenx_src_subject_security_id') == SUBJECT[1]
 
 	def test_both_transforms_read_subject_security_id(self):
 		transforms = conf('transforms.conf')

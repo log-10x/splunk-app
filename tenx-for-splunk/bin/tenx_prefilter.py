@@ -73,11 +73,11 @@ if __name__ == "__main__" and INFO is None:
 
 import http.client
 import re
-import ssl
 import time
 import urllib.parse
 
 import tenx_prefilter_parser as parser
+import tenx_tls
 import tenx_replay_plan as replay_plan
 
 # Splunk names a subsearch's job subsearch_<parent sid>_<epoch>.<n>.
@@ -94,17 +94,9 @@ SUBSEARCH_SID = re.compile(r"^subsearch_(.+)_\d+\.\d+$")
 UNREAD = object()
 
 
-_tls_context = None
-
-
-def tls_context():
-	"""The TLS context of every request to splunkd: the certificate is not checked, so no CA store is loaded."""
-	global _tls_context
-	if _tls_context is None:
-		_tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-		_tls_context.check_hostname = False
-		_tls_context.verify_mode = ssl.CERT_NONE
-	return _tls_context
+def tls_context(uri):
+	"""The TLS context of a request to splunkd at uri: server.conf's certificate settings (tenx_tls)."""
+	return tenx_tls.context_for(uri)
 
 
 class HTTPError(Exception):
@@ -123,6 +115,7 @@ class Splunkd(object):
 
 	def __init__(self, uri):
 		parts = urllib.parse.urlsplit(uri)
+		self.uri = uri
 		self.secure, self.host, self.port, self.base = parts.scheme == "https", parts.hostname, parts.port, parts.path.rstrip("/")
 		self.connection = None
 
@@ -136,7 +129,7 @@ class Splunkd(object):
 		for attempt in (1, 2):
 			kept = self.connection is not None
 			if not kept:
-				self.connection = (http.client.HTTPSConnection(self.host, self.port, timeout=60, context=tls_context())
+				self.connection = (http.client.HTTPSConnection(self.host, self.port, timeout=60, context=tls_context(self.uri))
 								   if self.secure else http.client.HTTPConnection(self.host, self.port, timeout=60))
 			try:
 				self.connection.request(method, self.base + path, body=body, headers=headers)

@@ -95,7 +95,7 @@ class TestNoSilentEmptyExpansion:
 		assert out['_raw'] == '{"time":"..."}' and out['tenx_expand_refused'] == ''
 
 	def test_a_refused_event_keeps_its_reason(self):
-		for reason in ('back-reference', 'multiple-timestamps', 'hash-conflict'):
+		for reason in ('back-reference', 'multiple-timestamps', 'hash-mismatch'):
 			out = self.run(tenx_log_term='x', tenx_expand_refused=reason, tenx_text=None)
 			assert out['_raw'] == '~h,1' and out['tenx_expand_refused'] == reason
 

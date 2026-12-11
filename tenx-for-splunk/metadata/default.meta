@@ -8,7 +8,7 @@
 #
 
 []
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 
 ### EVENT TYPES
 
@@ -35,68 +35,69 @@ export = system
 
 
 [macros/tenx-inflate]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-inflate-debug]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-message%281%29]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tx]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-extract]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-wild]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-replay]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-replay-plan]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-replay-tags]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-events]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-raw-events]
-access = read : [ * ], write : [ admin, sc_admin, power ]
-export = system
-
-[macros/tenx-templates]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [collections/tenx_dml]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 # The prefilter's earlier answers (collections.conf): every user reads them; the roles that can
 # write the template store write them, so no other user can make another's search select less.
 [collections/tenx_dict_cache]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
+
+# The words every role searched with `tx`, which the Keep Template Answers search reads from _audit:
+# admin and sc_admin alone read them.
+[collections/tenx_dict_warm]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
 [transforms/tenx-dml-lookup]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [props]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 
@@ -118,9 +119,9 @@ export = system
 export = system
 
 [macros/tenx-whole-hide]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
 [macros/tenx-whole-restore]
-access = read : [ * ], write : [ admin, sc_admin, power ]
+access = read : [ * ], write : [ admin, sc_admin ]
 export = system
