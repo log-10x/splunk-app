@@ -260,7 +260,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 > - Health compares the template store with the template index when check 7 is chosen, reads only the Consume KV record, and says for each record not stored whether its hash has a stored text.
 > - The search report tells compact events indexed as `tenx_encoded` apart from those indexed under their original sourcetype.
 > - The Alerts page button reads "Confirm and save".
-> - The documentation adds Splunk licence terms, setup by Splunk pricing type, search cost by source setup, index size by field profile, a `collect` search that re-expands history to raw events, and measurements at 559,673 events on Splunk Cloud Platform.
+> - The documentation adds Splunk licence terms, setup by Splunk pricing type, search cost by source setup, index size by field profile, a `collect` search that re-expands history to raw events, index-time rules on compact events, and measurements at 559,673 and 1,120,630 events on Splunk Cloud Platform.
 
 1.3.5:
 
