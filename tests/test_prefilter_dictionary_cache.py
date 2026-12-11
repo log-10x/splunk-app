@@ -244,6 +244,8 @@ cmd._metadata = types.SimpleNamespace(searchinfo=types.SimpleNamespace(
 calls = []
 def kv(path, records=None):
 	calls.append(['kv', path, records])
+	if cached == 'denied' and '/tenx_dict_cache' in path:
+		raise tenx_prefilter.HTTPError(403, b'{"messages": [{"type": "ERROR", "text": "forbidden"}]}')
 	if cached == 'fail':
 		raise RuntimeError('403')
 	if '/collections/data/tenx_dml?' in path:
@@ -317,3 +319,11 @@ class TestTheCommand:
 		out = self.run('fail', [{"n0": "1", "hs0": "TERM(~a)"}])
 		assert out['calls'][1][1] == p.dictionary_search({'jsmith'}, formats=True)
 		assert out['dictionary'] == {'jsmith': [1, ['TERM(~a)']]}
+
+	def test_a_role_that_cannot_read_the_answers_reads_every_record(self):
+		# splunkd refuses the read and the write of tenx_dict_cache to a role other than admin and sc_admin
+		out = self.run('denied', [{"n0": "1", "hs0": "TERM(~a)", "tenx_formats": "00|%H:%M:%S"}])
+		assert [c[0] for c in out['calls']] == ['kv', 'search', 'kv']
+		assert out['calls'][1][1] == p.dictionary_search({'jsmith'}, formats=True)
+		assert out['dictionary'] == {'jsmith': [1, ['TERM(~a)']]}
+		assert out['formats'] == [['%H:%M:%S', False, False]]

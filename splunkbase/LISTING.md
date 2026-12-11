@@ -80,7 +80,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >   ```
 >
 > - **CIM data models, no macro.** Windows Security on Authentication, Change and Endpoint Processes, and FortiGate on Network_Traffic, returned the same results as on the raw events.
-> - **Fields indexed by the Receiver, no macro.** Fields the Receiver attaches as indexed fields, such as EventCode, are searched directly. `EventCode=4670` over 559,673 events took 0.7 s, the same as raw.
+> - **Fields indexed by the Receiver, no macro.** Fields the Receiver attaches as indexed fields, such as EventCode, are searched directly. `EventCode=4670` over 559,673 events took 0.48 s, against 0.60 s on raw, medians of five runs.
 > - **Classic dashboards saved in this app** need no edits.
 > - **Searches left unchanged.** A saved search or alert that reads the event text and is not changed to use `tx` still runs and matches less, with no error. `bin/tenx_search_report.py` lists the ones to change before a source is moved.
 > - **Speed with a search word.** `tx` rebuilds the lines it reads. One rare word across 1,120,630 FortiGate events took 2.3 s against 0.17 s raw.
@@ -178,7 +178,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.3.7, read from the package |
+| Version | 1.3.8, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8.0 (Splunk Enterprise 10.4.3, Splunk Cloud Platform 10.7) and 8.9.0 (Splunk Cloud Platform 10.8) |
 | Log10x Receiver | 1.1.181 through 1.1.183 |
@@ -190,7 +190,7 @@ Checked on each platform line:
 | Splunk Enterprise 9.4.15, 10.0.12, 10.2.9, 10.4.3 and 10.6.0.5 | Fresh installs of 1.3.0 |
 | Splunk Enterprise 9.4.18 and 10.6.2.5 | Fresh installs of 1.3.2 |
 | Splunk Cloud Platform 10.7.0.5 | Upgrade installs of 1.3.2 over 1.3.1 and of 1.3.4 over 1.3.2; the data-model and `tx` run in the checks below |
-| Splunk Cloud Platform 10.8.0.2 | 1.3.5; the load and `tx` run in the checks below |
+| Splunk Cloud Platform 10.8.0.2 | 1.3.5 and 1.3.6; the runs in the checks below |
 
 Splunk ships on-premises releases every other minor; the odd minors, such as 10.7, run only on
 Splunk Cloud Platform.
@@ -199,7 +199,7 @@ Splunk Cloud Platform.
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
 
-1.3.7:
+1.3.8:
 
 > - On upgrade, set the `tenx-events` macro to the compact index, as in installation step 5. As shipped it names no index, so it finds compact events in the indexes a role searches by default.
 > - Overview's volume saved and reduction count the template records indexed in the range; its rows give the reduction of the event text.
@@ -213,7 +213,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 > - The app writes no event into any index.
 > - The Windows Security props settings name only transforms the app defines.
 > - The dashboard hook routes the panel searches of this app's classic dashboards, except Overview and Health, and leaves a search that calls `tx` unchanged.
-> - Keep Template Answers keeps the `tx` prefilter's template answers current for every role. The words it reads from `tx` searches are stored where only admin and sc_admin read them.
+> - Keep Template Answers keeps the `tx` prefilter's template answers current for the words every role searches, and searches by admin and sc_admin use them. The words it reads from `tx` searches, and the answers kept for them, are stored where only admin and sc_admin read them.
 > - Recompile Compiled Alerts skips a pass when nothing it reads changed, runs one pass at a time, and starts after a Consume KV run that stores a new template.
 > - A confirmed review carries to recompiles of the same search; a new review reason waits for confirmation.
 > - On a new install, the field replay rebuilds over every index time once and records the rebuild.
@@ -259,16 +259,19 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 ## Checks run on this package
 
-Each row names the release of the app it was run on.
+The 1.3.8 unit tests and the offline template hash check ran on this release's code from the
+repository. Package 1.3.7 passed AppInspect when it was uploaded to Splunkbase; 1.3.8 is that package
+with read access to the template answer cache limited to admin and sc_admin. Each other row names the
+package it ran on; no live install used the 1.3.8 package.
 
 | Check | Result |
 |---|---|
-| 1.3.7 unit tests | 3,103 passed |
+| 1.3.8 unit tests | 3,105 passed |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
 | Template hash check, run offline with this release's code on the template records Receiver 1.1.183 indexed on Splunk Cloud Platform 10.8.0.2 in the runs above, and the searches of Template Store Integrity and Template Store Writes run on that stack | the template hash Consume KV computes equals the Receiver's on 9,004 of 9,004 indexed template records and 5,244 of 5,244 stored; Template Store Integrity returns no row; Template Store Writes lists each batch write of Consume KV with its user, record and status 200 |
-| On Splunk Cloud Platform 10.8.0.2, one node, with the sets above: the jobs each search started, from `_audit`; events and bytes each job read; index size from `dbinspect`; a compiled alert with no keyword; the template store | `EventCode=4670` over 559,673 classic Windows events: 417.9 s through `tx` against 0.7 s raw, and 559,673 events and 112,621,574 bytes read through `tx` against 2,673 events and 568,576 bytes typed; a `tx` field search started the search and three subsearch jobs; one Rebuild Field Replay run started 23 jobs that scanned 8,250,766 events, and the other four scheduled searches 1 to 3 jobs a run that scanned none; hot buckets with the profile against raw: classic Windows 78.2 against 95.4 MB, FortiGate traffic 214.1 against 137.1 MB, Windows XML 44.3 against 23.6 MB, application logs 15.0 against 26.7 MB; the no-keyword alert read 199,464 events in 72.0 s without a profile and compiled to the typed search, 0.7 s as raw, with the profile; 20,638 template records indexed for 6,753 stored templates (https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#events-scanned) |
-| Relay lines on Splunk Cloud Platform 10.8.0.2: 10,000 Windows Security XML events posted to `/services/collector/raw` under the app's relay stanzas, so the indexer parses them as for a Universal Forwarder, with the attached fields in `meta` (built in the README's `key::"value"` form, no Receiver in the run) and without, beside the same events raw | `license_usage.log`: 12,879,646 bytes raw; 2,404,444 compact with the fields and 2,404,444 without, the event text alone in each, with the 6,377,859 bytes of field text not counted; through `tx`, all 10,000 events with the raw text less line ends, time and host |
+| 1.3.6 on Splunk Cloud Platform 10.8.0.2, one node, with the sets above: the jobs each search started, from `_audit`; events and bytes each job read; index size from `dbinspect`; a compiled alert with no keyword; the template store | `EventCode=4670` over 559,673 classic Windows events, in one run: 415.1 s through `tx`, 0.7 s typed and 1.3 s raw, reading 559,673 events and 112,621,574 bytes through `tx`, 2,673 events and 568,576 bytes typed and 2,673 events and 2,244,064 bytes raw; a `tx` field search started the search and three subsearch jobs; one Rebuild Field Replay run started 23 jobs that scanned 8,250,766 events, and the other four scheduled searches 1 to 3 jobs a run that scanned none; hot buckets with the profile against raw: classic Windows 78.2 against 95.4 MB, FortiGate traffic 214.1 against 137.1 MB, Windows XML 44.3 against 23.6 MB, application logs 15.0 against 26.7 MB; the no-keyword alert read 199,464 events in 72.0 s without a profile and compiled to the typed search, 0.7 s as raw, with the profile; 20,638 template records indexed for 6,753 stored templates (https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#events-scanned) |
+| 1.3.6 with relay lines on Splunk Cloud Platform 10.8.0.2: 10,000 Windows Security XML events posted to `/services/collector/raw` under the app's relay stanzas, so the indexer parses them as for a Universal Forwarder, with the attached fields in `meta` (built in the README's `key::"value"` form, no Receiver in the run) and without, beside the same events raw | `license_usage.log`: 12,879,646 bytes raw; 2,404,444 compact with the fields and 2,404,444 without, the event text alone in each, with the 6,377,859 bytes of field text not counted; through `tx`, all 10,000 events with the raw text less line ends, time and host |
 | 1.3.5 re-expansion to raw with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2: the 8,311 Windows Security events in XML, read through `tx` and written with `collect output_format=hec` into a new index | 8,311 of 8,311 equal a raw event in `_time`, host, source and sourcetype, and in text with LF line ends and a final LF, as Fluent Bit read them (7,652 with CR LF line ends in the file); 10,744,702 bytes counted for the re-expanded events against 10,744,067 for the same events indexed raw |
 | 1.3.0 unit tests | 2,778 passed |
 | 1.3.0 AppInspect, offline: precert, cloud, private_victoria | 0 errors, 0 failures; warnings 6, 5 and 6 in that order |
@@ -322,7 +325,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.7.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.8.tar.gz tenx-for-splunk
 ```
 
 ### Submitting

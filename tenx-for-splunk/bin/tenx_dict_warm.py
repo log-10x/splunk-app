@@ -1,18 +1,19 @@
 """
-tenxdictwarm: keeps the `tx` prefilter's template answers (tenx_dict_cache) current for every user.
+tenxdictwarm: keeps the `tx` prefilter's template answers (tenx_dict_cache) current for the words any role searches.
 
 The prefilter reads and writes tenx_dict_cache as the searching user, and only admin and sc_admin may
-write it (metadata/default.meta). A search by any other role reads a kept answer but cannot keep one;
-for a word with no kept answer it reads every template record. The "Keep Template Answers" saved
-search runs this command on a schedule, with the write access of the app's scheduled searches:
+read or write it (metadata/default.meta). Their searches use the kept answers, and so does Recompile
+Compiled Alerts (tenx_recompile_pass.KeptAnswers); a search by any other role reads every template
+record. The "Keep Template Answers" saved search runs this command on a schedule, with the access of
+the app's scheduled searches:
 
 1. it reads, from _audit, the searches over its own time range that ran `tx` once, and takes the
    pieces of their words as the prefilter does (tenx_prefilter_parser: text_after_macro, Parser,
    lookup_pieces, digit_candidates);
 2. it adds them to the record `warm` of tenx_dict_warm, which lists each piece with the time it was
    last searched, and keeps the pieces searched in the last WARM_SECONDS. Only admin and sc_admin read
-   that collection (metadata/default.meta); tenx_dict_cache, which every role reads, keys each answer by
-   the SHA-256 of its piece (tenx_prefilter_parser.cache_key);
+   that collection, or tenx_dict_cache, which keys each answer by the SHA-256 of its piece
+   (tenx_prefilter_parser.cache_key);
 3. for those pieces it runs the prefilter's own dictionary read (TenxPrefilterCommand._dictionary):
    a piece with a kept answer reads only the records stored since, and its answer moves forward; a
    piece without one, or whose answer is a day old, reads every record, and the answer is kept.

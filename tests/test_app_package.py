@@ -193,7 +193,7 @@ class TestPackageHygiene:
 
 	def test_only_admins_write_the_template_store(self):
 		meta = open(os.path.join(APP, 'metadata', 'default.meta')).read()
-		for stanza in ('', 'collections/tenx_dml', 'collections/tenx_dict_cache', 'transforms/tenx-dml-lookup', 'props'):
+		for stanza in ('', 'collections/tenx_dml', 'transforms/tenx-dml-lookup', 'props'):
 			block = meta.split('[' + stanza + ']\n', 1)[1].split('\n[', 1)[0]
 			assert re.search(r'^access = read : \[ \* \], write : \[ admin, sc_admin \]$', block, re.M), stanza
 

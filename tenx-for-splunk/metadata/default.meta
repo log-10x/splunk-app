@@ -82,10 +82,10 @@ export = system
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
-# The prefilter's earlier answers (collections.conf): every user reads them; the roles that can
-# write the template store write them, so no other user can make another's search select less.
+# The prefilter's earlier answers for the words searched with `tx` (collections.conf): admin and
+# sc_admin alone read or write them. A search by another role reads every template record instead.
 [collections/tenx_dict_cache]
-access = read : [ * ], write : [ admin, sc_admin ]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
 # The words every role searched with `tx`, which the Keep Template Answers search reads from _audit:
 # admin and sc_admin alone read them.

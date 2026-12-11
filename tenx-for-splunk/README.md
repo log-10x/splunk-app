@@ -55,9 +55,9 @@ The app provides the infrastructure to:
   [Sources with a Field Profile, Searched as Typed](#sources-with-a-field-profile-searched-as-typed),
   [Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform) and
   [Events Scanned](#events-scanned)). Written through `tx`, the same field search reads every compact
-  event in range: `EventCode=4670` over the 559,673 classic Windows events took 417.9 s through `tx`
-  against 0.7 s on raw, and in a second run 0.7 s typed, reading 568,576 bytes typed and 112,621,574
-  through `tx`.
+  event in range: in one run, `EventCode=4670` over the 559,673 classic Windows events took 415.1 s
+  through `tx`, 0.7 s typed and 1.3 s on raw, reading 112,621,574 bytes through `tx`, 568,576 typed
+  and 2,244,064 on raw.
 - **Free-text search.** `tx` in front of the words, on any source, and for the fields a profile does
   not attach. `tx` expands the events its prefilter selects, the events of the templates that carry a
   word (see [Free-Text Search Through `tx`](#free-text-search-through-tx-on-any-source)).
@@ -373,7 +373,7 @@ that measurement: the number of runs, the median and the longest.
 | Recompile Compiled Alerts | every 15 minutes, after a Consume KV run that stores a new template, and after a field replay that changes what the search rewrite chooses for an index | Runs `tenxrecompile skip_unchanged=true`. A check first: the list of compiled alerts, three records of the KV store collection `tenx_kv_state` (the last full pass, the Consume KV checkpoint, and when Consume KV last wrote a template), and the macros, event types or tags when an alert's search can name them. When no template was written since the last full pass started, and the alerts, the app's settings and field replay units, those definitions and the app version give the digest that pass recorded, it stops there. Otherwise, and when an alert has a subsearch or the last full pass is a day old, it compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of the alerts, read once in the pass, except a word whose `tx` kept answer is complete, which takes that answer and the records stored in the last day, read once in the pass. Rewrites an alert only when its compiled form changed | The check: compiled alerts. A full pass: compiled alerts, their words, and stored templates | 68 full passes: 3.82 s, longest 5.07 s |
 | Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first, on every run: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the buckets of the compact indexes, all time (Splunk reads the lexicon of a bucket with a merged lexicon or a single tsidx file); and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, one `tstats` over all time of the events of an original sourcetype the replay does not cover yet, a test of every rule on made-up events, and the writes of the replay macros. On a new install, until one rebuild over compact events of every index time completes, the check and the rebuild read compact events of every index time, not the last 7 days | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: compact events and buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds only for an original sourcetype, or a sourcetype with a source, host or index, the replay does not cover yet. The rebuild reads the compact events indexed in the last 7 days, and runs the same `walklex` and two `tstats dc()` over all time as the hourly rebuild. On a new install, until one rebuild over compact events of every index time completes, each run runs that rebuild; once it has completed, a run with nothing new to cover reads only the ten minutes | Compact events of the last ten minutes; a rebuild, as the hourly one | 201 runs: 0.69 s, longest 1.84 s |
-| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, reads and writes of the `tenx_dict_cache` collection, and of the list of words searched in the last 7 days in `tenx_dict_warm`, which only admin and sc_admin read. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Jobs per run below |
+| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, reads and writes of the `tenx_dict_cache` collection and of the list of words searched in the last 7 days in `tenx_dict_warm`, both of which only admin and sc_admin read. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Jobs per run below |
 
 Jobs per run, on Splunk Cloud Platform 10.8.0.2: each saved search dispatched
 once, the jobs it started read from `_audit`, and its runs counted from the scheduler over 7.73 hours:
@@ -488,9 +488,12 @@ rule's outcome shows, out of the events the rule matches in the raw text.
 | Sourcetype from `<EventID>4688<` | 36 of 36 | 0 of 36 indexed | 0 of 36 indexed | 36 of 36, on `EventCode` |
 
 On compact events indexed under their original sourcetype, that sourcetype's index-time rules acted
-on none of the 202 events. A `SEDCMD` and an `INGEST_EVAL` on it acted on 0 of 202, and the same
-two on the sourcetype the compact events arrive under acted on 202 of 202. A rule kept for compact
-events therefore goes on the sourcetype they arrive under.
+on none of the 202 events. A check pair, a `SEDCMD` that appends a word to every event and an
+`INGEST_EVAL` that adds an indexed field, acted on 0 of 202 on the original sourcetype and on 202 of
+202 on the sourcetype the compact events arrive under. Rules on that sourcetype run on every compact
+event, and the masks there still matched none of their values, as the table shows. A filter or
+route kept for compact events goes on the sourcetype they arrive under, written on an attached field
+with `INGEST_EVAL` or on the event's metadata.
 
 **Masks.** A mask goes before the Receiver. In compact text a value can travel as several values
 (an IPv4 address as four), and the constant text around a value is in the template. The three masks
@@ -1867,9 +1870,11 @@ application mix has one keyword, one field comparison and one `stats`, and ran i
 
 1. **Prefilter.** A subsearch runs `tenxprefilter` (`bin/tenx_prefilter.py`) once. The command reads
    the search's text from its job over REST, parses the words after `tx`, and finds the templates
-   that carry each word. The answer for a word comes from the `tenx_dict_cache` collection, completed
-   with the template records stored in the hours since it was kept; for a word with no kept answer,
-   and once a day, one search reads every template record (`| inputlookup tenx-dml-lookup`). The
+   that carry each word. In a search by admin or sc_admin, the answer for a word comes from the
+   `tenx_dict_cache` collection, completed with the template records stored in the hours since it was
+   kept. One search reads every template record (`| inputlookup tenx-dml-lookup`) for a word with no
+   kept answer, once a day, and for every word in a search by another role, which cannot read that
+   collection. The
    command returns a search term that selects the compact events holding each word as a value or
    through the hash of a template that carries it. The terms written before `tx` apply as written.
 2. **Lookup.** For each selected event, `tenx-inflate` splits the compact text into the template hash
@@ -1926,8 +1931,10 @@ event:
   | `` `tx` \| stats count by EventCode `` | 61.5 s | 61.8 s |
   | Recompile Compiled Alerts, one run with the measurement's compiled alerts | 9.9 s | 84.4 s |
 
-  A word with a kept answer reads only the records stored since. The "Keep Template Answers" search
-  keeps the answers of the words every role searches (see [Background Searches](#background-searches)).
+  A word with a kept answer reads only the records stored since. Only searches by admin and sc_admin
+  read the kept answers; a search by another role reads every template record for each word, as in the
+  "no kept answer" row. The "Keep Template Answers" search keeps the answers of the words every role
+  searches (see [Background Searches](#background-searches)).
   A full pass of Recompile Compiled Alerts reads every template record once for each distinct word of
   the compiled alerts; a word with a complete kept answer reads none, and the pass reads the records
   stored in the last day once.
@@ -2029,12 +2036,13 @@ narrows unless a stored template's timestamp could print it (a year, two digits 
 fraction of that length). The search after `tx` then applies the full terms, so the selection may
 be wider than the result, never narrower. A `tx` word search reads the template store (see
 [Sizing a Search](#sizing-a-search)). The answer for each word is kept in the `tenx_dict_cache`
-collection, which admin and sc_admin write: their searches keep the answers of their words, and the
-"Keep Template Answers" search, every 15 minutes, keeps those of the words any role searched in the
-last 7 days. Each answer is kept under the SHA-256 hash of its word. The list of words searched in
-the last 7 days, which that search reads from `_audit`, is kept in the `tenx_dict_warm` collection,
-which only admin and sc_admin read. A search for a word with a kept answer reads only the templates stored in the hours
-since. Every template is read again once a day, after the app is installed or upgraded, and after
+collection, which only admin and sc_admin read and write: their searches keep the answers of their
+words, and the "Keep Template Answers" search, every 15 minutes, keeps those of the words any role
+searched in the last 7 days. Each answer is kept under the SHA-256 hash of its word. The list of words
+searched in the last 7 days, which that search reads from `_audit`, is kept in the `tenx_dict_warm`
+collection, which only admin and sc_admin read. A search by admin or sc_admin for a word with a kept
+answer reads only the templates stored in the hours since; a search by another role reads every
+template. Every template is read again once a day, after the app is installed or upgraded, and after
 the template load is run from the start of the index.
 
 ### Words Under `NOT`
@@ -2527,8 +2535,9 @@ classified, since which field profile the events came with is not in what it rea
 
 On events indexed under their original sourcetype, a search on fields the profile attaches runs as
 typed and returns what raw returns (see [How Each Source Is Searched](#how-each-source-is-searched)).
-Through `tx`, such a search reads every compact event in range: `EventCode=4670` over 559,673 classic
-Windows events took 417.9 s through `tx` against 0.7 s on raw. The report does not read the profiles;
+Through `tx`, such a search reads every compact event in range: in one run, `EventCode=4670` over
+559,673 classic Windows events took 415.1 s through `tx`, 0.7 s typed and 1.3 s on raw (see
+[Events Scanned](#events-scanned)). The report does not read the profiles;
 it takes the attached fields from the person running it, each as `SOURCETYPE:FIELD`, the sourcetype
 ending at the last colon, with `--attached-field` as often as needed or one per line in a file named
 by `--attached-fields-file` (blank lines and lines starting with `#` are skipped). List a field only

@@ -17,7 +17,8 @@ has written the list of fields whose value is not text of the event, and the fie
 The template dictionary (which templates carry each piece of the words) is read from the KV store the
 expansion uses. The answer for each piece is kept in the tenx_dict_cache collection, and a later search
 for the same pieces reads only the records written in the hours since, every record again once a day
-(tenx_prefilter_parser.cache_hours, _dictionary).
+(tenx_prefilter_parser.cache_hours, _dictionary). Only admin and sc_admin read that collection; a search
+by another role reads every record.
 
 When it cannot read the search (tx inside another subsearch, or wrapped in another macro) or
 cannot parse the words, it returns `(*)`, so every compact event in range is expanded and the
