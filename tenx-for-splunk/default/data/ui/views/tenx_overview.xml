@@ -18,7 +18,7 @@
 | `tenx-inflate`
 | eval o=len(_raw), bad=if(match(_raw, "^~"), 1, 0)
 | stats count as sampled sum(c) as c sum(o) as o sum(bad) as not_expanded by index sourcetype
-| append [| tstats count as events where `tenx-events` by index sourcetype]
+| append [| tstats count as events max(_time) as newest where `tenx-events` by index sourcetype]
 | stats sum(*) as * by index sourcetype
 | eval ratio=$ratio$, original_b=events*o/sampled, compact_b=events*c/sampled</query>
     <earliest>$t.earliest$</earliest>
@@ -122,20 +122,25 @@
       </chart>
     </panel>
   </row>
+  <!-- A row opens the 15 minutes up to the source's newest event in the range: through tx for
+       tenx_encoded, and as typed for a source under its original sourcetype. -->
   <row>
     <panel>
-      <title>By source: click a row to search its events as original text</title>
+      <title>By source: click a row to search its newest 15 minutes</title>
       <table>
         <search base="vol">
           <query>| sort - events
+| eval tx_latest=floor(newest)+1, tx_earliest=tx_latest-900
+| eval tx_q="index=".index." sourcetype::".sourcetype.if(sourcetype=="tenx_encoded", " ".urldecode("%60")."tx".urldecode("%60"), "")
 | eval Events=tostring(events, "commas"), "Original MB"=round(original_b/1048576, 1), "Compact MB"=round(compact_b/1048576, 1), "Text saved %"=round(100*(1-c/o), 1)
 | rename index as Index, sourcetype as Sourcetype
-| table Index Sourcetype Events "Original MB" "Compact MB" "Text saved %"</query>
+| table Index Sourcetype Events "Original MB" "Compact MB" "Text saved %" tx_q tx_earliest tx_latest</query>
         </search>
+        <fields>["Index","Sourcetype","Events","Original MB","Compact MB","Text saved %"]</fields>
         <option name="count">20</option>
         <option name="drilldown">row</option>
         <drilldown>
-          <link target="_blank">search?q=index%3D$row.Index|u$%20sourcetype%3A%3A$row.Sourcetype|u$%20%60tx%60&amp;earliest=$t.earliest$&amp;latest=$t.latest$</link>
+          <link target="_blank">search?q=$row.tx_q|u$&amp;earliest=$row.tx_earliest$&amp;latest=$row.tx_latest$</link>
         </drilldown>
       </table>
     </panel>

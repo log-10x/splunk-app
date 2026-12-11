@@ -36,7 +36,7 @@ def rows_query():
 
 def spl_eval(query, field, **values):
 	"""Evaluates `eval <field>=<expr>` of query in Python, for the arithmetic SPL and Python share."""
-	expr = re.search(r'\b%s=(.+?)(?:\s*\||$)' % field, query, re.S).group(1)
+	expr = re.search(r'\b%s=(.+?)(?:,\s*\w+=|\s*\||$)' % field, query, re.S).group(1)
 	if expr.count('(') != expr.count(')'):
 		expr = expr[:expr.rfind(')')]
 	return eval(expr, {'round': round}, dict(values))
@@ -77,3 +77,40 @@ class TestTemplateRecordsCounted:
 		assert ('the reduction with the template records indexed in the range (`tenx_dml`) counted '
 				'against the saving') in readme
 		assert 'template records not counted' not in readme
+
+
+class TestRowLink:
+	"""A row opens 15 minutes of its source, not the page's whole range, and expands events only through tx."""
+
+	def test_the_exact_counts_carry_each_source_newest_event(self):
+		assert ('| append [| tstats count as events max(_time) as newest where `tenx-events` by index sourcetype]'
+				in search('vol').findtext('query'))
+
+	def test_the_link_opens_the_15_minutes_up_to_the_newest_event(self):
+		link = rows_table().findtext('drilldown/link')
+		assert link == 'search?q=$row.tx_q|u$&earliest=$row.tx_earliest$&latest=$row.tx_latest$'
+		assert '$t.earliest$' not in link
+		q = rows_query()
+		newest = 1765360000.0
+		latest = spl_eval(q, 'tx_latest', floor=int, newest=newest)
+		assert latest == newest + 1
+		assert spl_eval(q, 'tx_earliest', tx_latest=latest) == newest + 1 - 900
+
+	def test_tx_only_for_tenx_encoded(self):
+		q = rows_query()
+		expr = re.search(r'tx_q=(.+)', q).group(1)
+		assert expr == ('"index=".index." sourcetype::".sourcetype.if(sourcetype=="tenx_encoded", '
+						'" ".urldecode("%60")."tx".urldecode("%60"), "")')
+
+	def test_the_link_fields_are_hidden(self):
+		shown = rows_table().findtext('fields')
+		assert shown == '["Index","Sourcetype","Events","Original MB","Compact MB","Text saved %"]'
+		table_cmd = re.search(r'\| table (.+)$', rows_query()).group(1)
+		assert table_cmd.endswith(' tx_q tx_earliest tx_latest')
+
+	def test_the_readme_describes_the_link(self):
+		readme = open(os.path.join(ROOT, 'README.md'), encoding='utf-8').read()
+		assert ('A row opens a search of that source over the 15 minutes up to its newest event in the range: '
+				'through `tx` for a source indexed as `tenx_encoded`, and as typed for a source indexed under '
+				'its original sourcetype') in readme
+		assert 'click a row to search its newest 15 minutes' in open(VIEW, encoding='utf-8').read()
