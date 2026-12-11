@@ -53,7 +53,10 @@ The app provides the infrastructure to:
   returned the raw index's results and scanned no more events than on it (see
   [Sources with a Field Profile, Searched as Typed](#sources-with-a-field-profile-searched-as-typed),
   [Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform) and
-  [Events Scanned](#events-scanned)).
+  [Events Scanned](#events-scanned)). Written through `tx`, the same field search reads every compact
+  event in range: `EventCode=4670` over the 559,673 classic Windows events took 417.9 s through `tx`
+  against 0.7 s on raw, and in a second run 0.7 s typed, reading 568,576 bytes typed and 112,621,574
+  through `tx`.
 - **Free-text search.** `tx` in front of the words, on any source, and for the fields a profile does
   not attach. `tx` expands the events its prefilter selects, the events of the templates that carry a
   word (see [Free-Text Search Through `tx`](#free-text-search-through-tx-on-any-source)).
@@ -76,7 +79,11 @@ The app provides the infrastructure to:
   [Indexing CPU and Index Size](#indexing-cpu-and-index-size), the 8,311 Windows Security events took
   2.508 MB of hot buckets raw, 3.762 MB with the shipped profile and 1.977 MB with the profile without
   five entries that no Authentication, Change or Endpoint.Processes field read; without those
-  entries, a search by `ObjectName` on 4663 events takes `tx`.
+  entries, a search by `ObjectName` on 4663 events takes `tx`. In hot buckets on the same stack, the
+  other profiles took: classic Windows, 559,673 events, 78.2 MB against 95.4 MB raw; FortiGate traffic,
+  1,120,630 events, 214.1 MB against 137.1 MB; application logs, 197,430 lines, 15.0 MB against
+  26.7 MB; and the copied Windows XML set, 199,464 events, 44.3 MB against 23.6 MB (see
+  [Indexing CPU and Index Size](#indexing-cpu-and-index-size)).
 
 ### Reduction Example
 
@@ -218,6 +225,10 @@ template records arrive, in `license_usage.log`; and the count of template recor
 `tenx_dml`, which shows whether new templates stop arriving. Each further Receiver start adds up
 to that day's template record bytes again.
 
+On the Splunk Cloud Platform 10.8.0.2 trial, at the end of the measurements in this README, the
+`tenx_dml` index contained 20,638 template records, 20,625,332 bytes before compression and 4.5 MB on disk
+in hot buckets, for 6,753 templates in the template store.
+
 These are measured public and lab sets, and none of them comes from a production estate.
 
 ---
@@ -227,8 +238,8 @@ These are measured public and lab sets, and none of them comes from a production
 Splunk's ingest-based subscription is sized by the daily volume of uncompressed data indexed, and the
 ingest counter of activity-based pricing draws down for "each GB of uncompressed data indexed". In
 `license_usage.log`, a compact event counted as its compact text, a template record as its whole
-text, and the fields the Receiver attaches through the HTTP Event Collector as no bytes
-([What Splunk Counts](#what-splunk-counts)). Splunk has not reviewed this approach. Splunk indexes
+text, and the fields the Receiver attaches as no bytes, through the HTTP Event Collector and in relay
+lines parsed on the indexer ([What Splunk Counts](#what-splunk-counts)). Splunk has not reviewed this approach. Splunk indexes
 compact events and template records as it indexes any other event, and its `license_usage.log`
 records both. On Splunk Enterprise 10.4.3, the
 OpenTelemetry demo's 197,430 lines through a Universal Forwarder were counted as 74,338,244 bytes of
@@ -320,6 +331,9 @@ The `tenx_dml` collection stores parsed template data with fields:
 | `pattern_search` | string | Searchable text of the template: separators removed, line breaks as spaces |
 | `stored_hour` | string | The hour Consume KV last wrote the record (epoch seconds divided by 3,600) |
 
+On the Splunk Cloud Platform trial, 6,753 stored templates took 21,280,456 bytes as the KV store's REST
+API returns them, 6,161,197 bytes of it the `pattern` text.
+
 #### Macros
 
 | Macro | Purpose |
@@ -357,7 +371,23 @@ that measurement: the number of runs, the median and the longest.
 | Recompile Compiled Alerts | every 15 minutes, after a Consume KV run that stores a new template, and after a field replay that changes what the search rewrite chooses for an index | Runs `tenxrecompile skip_unchanged=true`. A check first: the list of compiled alerts, three records of the KV store collection `tenx_kv_state` (the last full pass, the Consume KV checkpoint, and when Consume KV last wrote a template), and the macros, event types or tags when an alert's search can name them. When no template was written since the last full pass started, and the alerts, the app's settings and field replay units, those definitions and the app version give the digest that pass recorded, it stops there. Otherwise, and when an alert has a subsearch or the last full pass is a day old, it compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of the alerts, read once in the pass, except a word whose `tx` kept answer is complete, which takes that answer and the records stored in the last day, read once in the pass. Rewrites an alert only when its compiled form changed | The check: compiled alerts. A full pass: compiled alerts, their words, and stored templates | 68 full passes: 3.82 s, longest 5.07 s |
 | Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first, on every run: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the buckets of the compact indexes, all time (Splunk reads the lexicon of a bucket with a merged lexicon or a single tsidx file); and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, one `tstats` over all time of the events of an original sourcetype the replay does not cover yet, a test of every rule on made-up events, and the writes of the replay macros. On a new install, until one rebuild over compact events of every index time completes, the check and the rebuild read compact events of every index time, not the last 7 days | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: compact events and buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds only for an original sourcetype, or a sourcetype with a source, host or index, the replay does not cover yet. The rebuild reads the compact events indexed in the last 7 days, and runs the same `walklex` and two `tstats dc()` over all time as the hourly rebuild. On a new install, until one rebuild over compact events of every index time completes, each run runs that rebuild; once it has completed, a run with nothing new to cover reads only the ten minutes | Compact events of the last ten minutes; a rebuild, as the hourly one | 201 runs: 0.69 s, longest 1.84 s |
-| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, reads and writes of the `tenx_dict_cache` collection, and of the list of words searched in the last 7 days in `tenx_dict_warm`, which only admin and sc_admin read. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Not run on the measured stack |
+| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, reads and writes of the `tenx_dict_cache` collection, and of the list of words searched in the last 7 days in `tenx_dict_warm`, which only admin and sc_admin read. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Jobs per run below |
+
+Jobs per run, on Splunk Cloud Platform 10.8.0.2 with this app at 1.3.6: each saved search dispatched
+once, the jobs it started read from `_audit`, and its runs counted from the scheduler over 7.73 hours:
+
+| Saved search | Jobs one run started | Events scanned by those jobs | Runs per 24 hours at the measured rate |
+|---|---:|---:|---:|
+| Consume KV | 3 | 0 | 286 |
+| Recompile Compiled Alerts | 1 | 0 | 96 |
+| Rebuild Field Replay | 23 | 8,250,766 | 25 |
+| Rebuild Field Replay When New | 2 | 0 | 289 |
+| Keep Template Answers | 2 | 0 | 93 |
+
+The Rebuild Field Replay run rebuilt the replay. Its 23 jobs were four `tstats` counts, three of
+which scanned 2,482,402 events each; ten event searches, one of which scanned 791,659 events; a
+`walklex`; four `tstats dc()`; and three `makeresults` tests of the rules. At these rates the five
+saved searches ran 789 times a day.
 
 Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity).
 
@@ -1647,6 +1677,12 @@ same events as the raw search:
 | Windows, 8,311 | `EventCode=4625` | 0.194 | 3.556 | 50 and 8,311 | 50 |
 | Windows, 199,464 | `EventCode=4625` | 0.286 | 72.816 | 1,200 and 199,464 | 1,200 |
 
+On a source with the field profile, indexed under its original sourcetype, the Alerts page compiles
+the same alert as the search typed: `EventCode=4625` on the 559,673 classic Windows events compiled to
+`index=m_wincl_10x EventCode=4625` and took 0.7 s, as the same search on raw, with no events on either
+side, as the set has no event 4625. In the same run, the 199,464-event alert above read 199,464
+events in 72.0 s.
+
 Every event through `tx`, no narrowing word, by set size, from the runs of
 [Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform) and
 [Measured at 1,120,630 FortiGate Events](#measured-at-1120630-fortigate-events-on-splunk-cloud-platform).
@@ -1661,6 +1697,11 @@ measure full expansion:
 | `` `tx` \| stats count `` | FortiGate traffic with the profile | 1,120,630 | 1.494 | 291.915 | 0.133 | 26.049 |
 
 The time grew with the set, at 0.25 to 0.41 milliseconds per event on this node.
+
+A click on an Overview row opens such a search, ``index=<index> sourcetype::<sourcetype> `tx` ``, over
+the page's time range, 7 days by default. On the trial with this app at 1.3.6, the FortiGate traffic
+row over all time read 522,170 events in 178.9 s, through the search and three subsearch jobs; over
+the default 7 days, the largest row had 115 events of the measured sets, read in 3.7 s.
 
 `field_narrowing` in `tenx_config.conf` sets whether a field comparison narrows the events `tx`
 selects; it is `false` as shipped. With `splunk`, the compact events must hold the index terms Splunk
@@ -1709,7 +1750,9 @@ application mix has one keyword, one field comparison and one `stats`, and ran i
    `tx`.
 
 Besides `tenxprefilter`, each `tx` search runs `tenxjobfield` in two subsearches, which read back
-what the prefilter stored on the job.
+what the prefilter stored on the job. On the trial, `_audit` listed for `` `tx` EventCode=4670 `` and
+`` `tx` | stats count by EventCode `` the search and its three subsearch jobs, each of which scanned no
+event and took 0.30 to 0.34 s, and for `` `tx` barney `` the search and one `tstats` job.
 
 #### Sizing a Search
 
@@ -1761,8 +1804,9 @@ words select: the Windows sets average 1,295 bytes of raw text per event, the ap
 #### Events Scanned
 
 The events each measured search read on each side (the job's `scanCount`, median of the measured
-runs). The table counts events; Splunk's activity-based terms weight a search by the GB it scans and do
-not say whether those GB are measured compressed or uncompressed. On these sets, a search typed on a set with the field profile read no more events than the raw
+runs). The first table counts events, and the second gives the bytes each job read; Splunk's
+activity-based terms weight a search by the GB it scans and do not say whether those GB are measured
+compressed or uncompressed. On these sets, a search typed on a set with the field profile read no more events than the raw
 search, a word through `tx` read the events of the templates that carry it, and a field comparison or
 a tag through `tx` read every compact event in range. A `tx` field search reads every compact event
 in range because the compact text carries the field's value without its name, so Splunk has no index
@@ -1812,6 +1856,31 @@ only the events whose index terms match.
 | Windows 199,464 with the profile | `tag=authentication action=failure` | `tx` | 4,272 | 199,464 |
 | Windows 199,464 with the profile | `\| tstats summariesonly=false count from datamodel=Authentication by Authentication.action` | `tstats` | 4,272 | 4,272 |
 | Windows 199,464 with the profile | `\| tstats summariesonly=false count from datamodel=Change by All_Changes.object_category All_Changes.action` | `tstats` | 199,464 | 199,464 |
+
+Bytes read per search, in one run on the same stack with this app at 1.3.6, on the two sets indexed
+under their original sourcetype with their field profile: the job's `scanCount`, Splunk's job property
+`searchTelemetry.perf.bytes_read` and the run time. On a search over every event, `bytes_read`
+equalled the index's `rawSize` in `dbinspect`, the events' text before compression. The tag search
+returned no events on any side, as the stack's CIM index macros named the Windows XML indexes only:
+
+| Set | Search | Raw | Compact, typed | Compact, through `tx` |
+|---|---|---|---|---|
+| Windows classic, 559,673 | `barney` | 20 events, 18,860 bytes, 0.9 s | | 55 events, 11,239 bytes, 3.6 s |
+| Windows classic, 559,673 | `EventCode=4670` | 2,673 events, 2,244,064 bytes, 1.3 s | 2,673 events, 568,576 bytes, 0.7 s | 559,673 events, 112,621,574 bytes, 415.1 s |
+| Windows classic, 559,673 | `Keywords="Audit Failure"` | 826 events, 517,590 bytes, 1.3 s | 826 events, 102,182 bytes, 0.7 s | 559,673 events, bytes not reported, 410.2 s |
+| Windows classic, 559,673 | `tag=authentication action=failure` | 43,983 events, 65,350,752 bytes, 3.1 s | 43,983 events, 10,296,883 bytes, 2.6 s | 559,673 events, 112,621,574 bytes, 412.5 s |
+| Windows classic, 559,673 | `\| stats count by EventCode` | 559,673 events, 599,999,157 bytes, 11.7 s | 559,673 events, 112,621,574 bytes, 2.7 s | 559,673 events, 112,621,574 bytes, 247.8 s |
+| Windows classic, 559,673 | `\| tstats count by sourcetype host` | 559,673 events, 0 bytes, 0.7 s | 559,673 events, 0 bytes, 0.7 s | |
+| FortiGate traffic, 1,120,630 | `bahamas` | 21 events, 10,455 bytes, 0.7 s | | 21 events, 4,029 bytes, 3.0 s |
+| FortiGate traffic, 1,120,630 | `dstport=123` | 47,739 events, 24,340,337 bytes, 1.3 s | 47,739 events, 9,888,646 bytes, 1.3 s | 1,120,630 events, 260,454,097 bytes, 359.6 s |
+| FortiGate traffic, 1,120,630 | `action=close` | 17,221 events, 12,029,626 bytes, 1.3 s | 17,221 events, 4,575,876 bytes, 0.7 s | 1,120,630 events, 260,454,097 bytes, 354.1 s |
+| FortiGate traffic, 1,120,630 | `\| stats count by action` | 1,120,630 events, 599,999,785 bytes, 5.9 s | 1,120,630 events, 260,454,097 bytes, 4.2 s | 1,120,630 events, 260,454,097 bytes, 289.2 s |
+| FortiGate traffic, 1,120,630 | `\| tstats count by sourcetype host` | 1,120,630 events, 0 bytes, 0.7 s | 1,120,630 events, 0 bytes, 0.7 s | |
+
+Typed on the compact index, each search read the events it read on raw and 0.16 to 0.43 of its bytes.
+A word through `tx` read fewer bytes than raw on both sets. A field comparison, a tag or a `stats`
+through `tx` read every compact event, and, where Splunk reported its bytes, every byte of the compact
+index.
 
 ### How `tx` Chooses the Events to Expand
 
@@ -2319,7 +2388,9 @@ rewritten. With events indexed under their original sourcetype, it leaves a data
 classified, since which field profile the events came with is not in what it reads. On events
 indexed under their original sourcetype, a search on a field the profile attaches runs as typed and
 returns what raw returns (see [How Each Source Is Searched](#how-each-source-is-searched)); the
-report does not read which fields a profile attaches, and gives that search `needs tx` too.
+report does not read which fields a profile attaches, and gives that search `needs tx` too. Through
+`tx`, such a search reads every compact event in range: `EventCode=4670` over 559,673 classic Windows
+events took 417.9 s through `tx` against 0.7 s on raw.
 
 The report of release 1.2.2 was checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0,
 the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them
@@ -2429,9 +2500,14 @@ tenx.app.logs: [1794013200.448351000, {"event":"~...","meta":"user::\"bob\""}]
 On the files under `/opt/tenx/compact/events/`, the instance that parses the events runs
 `[tenx-relay-line]` and then `[tenx-record-unwrap]`. That instance is an indexer, or the heavy
 forwarder the Universal Forwarder sends to. The event gets the line's time, marked `tenx_time=sender`,
-and the record's `meta` text as indexed fields. The compact text becomes `_raw`. On the routes whose
-licence bytes were measured, the HTTP Event Collector and a Universal Forwarder reading compact files,
-Splunk counted the compact text (see [What Splunk Counts](#what-splunk-counts)). Files in another folder take the stanza shown above.
+and the record's `meta` text as indexed fields. The compact text becomes `_raw`, and Splunk counted
+it alone. On Splunk Cloud Platform 10.8.0.2, 10,000 Windows Security XML events went as relay lines
+to `/services/collector/raw` under these stanzas, so the indexer parsed them as it does for a
+Universal Forwarder; `license_usage.log` counted 2,404,444 bytes with the attached fields in `meta`
+(6,377,859 bytes of field text, which the test built in the `key::"value"` form of the line above,
+with no Receiver in the run) and 2,404,444 without, the event text in each case, against 12,879,646 bytes for the same events raw. Through `tx`,
+each arm returned the 10,000 events with the raw text less its line ends, time and host (see
+[What Splunk Counts](#what-splunk-counts)). Files in another folder take the stanza shown above.
 
 The record holds the compact text under `event`: Fluent Bit's tail input takes `Key event`, and the
 Receiver `fluentbitInputMessageField event`. The Receiver writes the fields with `compactFieldsForm
@@ -2566,6 +2642,7 @@ Every event the Receiver puts in an index, and what Splunk's `license_usage.log`
 |---|---|---|---|---|
 | Compact event, `~<hash>,<values>` | The Receiver, through the forwarder | The target index, `tenx_encoded` or the original sourcetype | Its compact text | 74,338,244 bytes, the size of the compact text, on Splunk Enterprise 10.4.3 (the Universal Forwarder row of [Measured Licence Reduction by Source](#measured-licence-reduction-by-source)) |
 | Fields the Receiver attaches, as HTTP Event Collector indexed fields | The forwarder, with the compact event | The compact event's | No bytes, in `license_usage.log` | On Splunk Cloud Platform 10.8.0.2, 112,621,574 bytes for 559,673 compact classic Windows events with 40 attached fields and 260,454,097 bytes for 1,120,630 FortiGate events with 51, each the byte count of the event text sent |
+| Fields in a relay line's `meta`, and `tenx_sourcetype` and `tenx_time` set at parsing | The instance that parses the relay line | The compact event's | No bytes, in `license_usage.log` | On Splunk Cloud Platform 10.8.0.2, 10,000 Windows Security XML events as relay lines parsed on the indexer: 2,404,444 bytes with 6,377,859 bytes of field text in `meta` and 2,404,444 without, each the byte count of the event text (see [Universal Forwarder Relay Lines](#universal-forwarder-relay-lines)) |
 | Template record, `{"templateHash":...,"template":...}` | The Receiver, once per template after each start | `tenx_dml`, `tenx_dml_raw_json` | Its whole text | 3,194,224 bytes for 2,988 records, on Splunk Enterprise 10.4.3 (the same row) |
 | Event sent as text | The Receiver, for an event of 65,535 characters or more, or under `templateCreateAfter` | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
 
@@ -2630,6 +2707,17 @@ six or seven fields, 11 Authentication fields, 5 Change fields and 8 Endpoint.Pr
 from raw. The five entries feed the Endpoint Filesystem and Registry fields and event 5154's
 `creation_time`, and `process` repeats `ProcessName`. Without `ObjectName` attached, a search by
 `ObjectName` on 4663 events, such as a file hunt, takes `tx`.
+
+Index size of four sets with their profiles, from `dbinspect` on the same stack with this app at
+1.3.6, hot buckets as indexed, buckets with their index files. No data model acceleration summary
+existed on the stack:
+
+| Set | Events | Raw | Compact | Compact with the profile |
+|---|---:|---:|---:|---:|
+| Application logs | 197,430 | 26.742 MB | 14.480 MB | 15.031 MB |
+| Windows Security XML, copied | 199,464 | 23.555 MB | 20.953 MB | 44.340 MB |
+| Windows Security as classic text, 40 attached fields | 559,673 | 95.449 MB | | 78.246 MB |
+| FortiGate traffic, 51 attached fields | 1,120,630 | 137.051 MB | | 214.109 MB |
 
 The attached fields are the profile's `compactFields` list. To attach a smaller set, mount an edited
 copy of the profile in a folder under `/etc/tenx/config/pipelines/run/fields/` in the Receiver's
