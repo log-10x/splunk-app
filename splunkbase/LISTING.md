@@ -178,7 +178,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.3.6, read from the package |
+| Version | 1.3.7, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8.0 (Splunk Enterprise 10.4.3, Splunk Cloud Platform 10.7) and 8.9.0 (Splunk Cloud Platform 10.8) |
 | Log10x Receiver | 1.1.181 through 1.1.183 |
@@ -201,11 +201,13 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 1.3.7:
 
+> - On upgrade, set the `tenx-events` macro to the compact index, as in installation step 5. As shipped it names no index, so it finds compact events in the indexes a role searches by default.
 > - Overview's volume saved and reduction count the template records indexed in the range; its rows give the reduction of the event text.
 > - An Overview row opens a search of the 15 minutes up to the source's newest event in the range, through `tx` for `tenx_encoded`.
-
-1.3.6:
-
+> - The search report takes the fields the Receiver attaches to each sourcetype, with `--attached-field` or `--attached-fields-file`, and gives a field search over events indexed under their original sourcetype `runs as typed` or `check by hand`.
+> - On classic Windows Security events, the app's `src_nt_domain` and `src_subject_security_id` extractions read the fields indexed with a compact event and add nothing to a raw event.
+> - The app's template store, lookup, shared macros and props give write access to admin and sc_admin.
+> - The package installs on search heads, indexers and heavy forwarders; a Universal Forwarder takes no part of it.
 > - A template record is stored only when its text gives its hash; the first text stored under a hash stays; refused records are listed. The saved search Template Store Integrity compares the store with the indexed template records, and Template Store Writes lists each write to the store with its user.
 > - Calls to splunkd follow the certificate settings in server.conf.
 > - The app writes no event into any index.
@@ -261,7 +263,7 @@ Each row names the release of the app it was run on.
 
 | Check | Result |
 |---|---|
-| 1.3.6 unit tests | 2,971 passed |
+| 1.3.7 unit tests | 3,103 passed |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
 | 1.3.6 template hash check, run offline with this release's code on the template records Receiver 1.1.183 indexed on Splunk Cloud Platform 10.8.0.2 in the runs above, and the searches of Template Store Integrity and Template Store Writes run on that stack | the template hash Consume KV computes equals the Receiver's on 9,004 of 9,004 indexed template records and 5,244 of 5,244 stored; Template Store Integrity returns no row; Template Store Writes lists each batch write of Consume KV with its user, record and status 200 |
@@ -320,7 +322,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.6.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.7.tar.gz tenx-for-splunk
 ```
 
 ### Submitting
