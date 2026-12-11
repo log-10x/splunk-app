@@ -1287,8 +1287,8 @@ a part per selected event (see [Sizing a Search](#sizing-a-search)). A word sele
 events of the templates that carry it.
 
 A keyword search through `tx` costs a fixed part per search and a part per event it reads. On the
-application set with the profile, measured stage by stage (`measure/tx_breakdown.py`, Splunk Cloud
-Platform 10.8.0.2, medians of 5 runs after a warm-up), the fixed part is about 1.6 s and each compact
+application set with the profile, measured stage by stage from each job's run time and its `dispatch`
+and `command` timings (Splunk Cloud Platform 10.8.0.2, medians of 5 runs after a warm-up), the fixed part is about 1.6 s and each compact
 event read adds 0.22 ms: `` `tx` action `` returned 20 events in 1.65 s against 0.17 s raw, and
 `` `tx` error `` returned 2,731 events in 2.26 s against 0.21 s raw, each equal to raw text for text.
 The stages of `` `tx` action ``:
