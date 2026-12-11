@@ -57,6 +57,14 @@ The app provides the infrastructure to:
 - **Free-text search.** `tx` in front of the words, on any source, and for the fields a profile does
   not attach. `tx` expands the events its prefilter selects, the events of the templates that carry a
   word (see [Free-Text Search Through `tx`](#free-text-search-through-tx-on-any-source)).
+- **A keyword typed without `tx`.** On a source indexed under its original sourcetype, a search on
+  the attached fields and a data-model search return what raw returns, as in the first bullet, and a
+  keyword typed without `tx` returns only the events where the word is a value: a word of the
+  template is not in the index. The search runs under the raw sourcetype's name and returns those
+  events with no message. Free-text search on these sources goes through `tx`. The search report
+  ([Which Searches Change When a Source Moves](#which-searches-change-when-a-source-moves)) gives
+  `needs tx` to each saved search, alert and dashboard panel over the moved sources whose search
+  terms contain a word, with the search rewritten; a search typed in the search bar runs as written.
 - **Field and tag searches on a source without a profile.** Through `tx`, a field comparison, a tag
   or a `stats` expands every compact event in range, and so does a compiled alert with no keyword (see
   [Field and Tag Searches Through `tx` on a Source Without a Field Profile](#field-and-tag-searches-through-tx-on-a-source-without-a-field-profile)).
@@ -875,6 +883,14 @@ counts the source's compact events under the original sourcetype, and
 `| tstats count where index=<compact index> EventCode=* by EventCode` counts a Windows Security
 field the profile attaches. Where the CIM macros that name each model's indexes, such as
 `cim_Authentication_indexes`, list indexes, add the compact index to them.
+
+**Keyword searches in this mode.** A search on the attached fields and a data-model search return
+what raw returns. A keyword typed without `tx` returns only the events where the word is a value,
+under the raw sourcetype's name and with no message, so free-text search on these sources goes
+through `tx`. The search report gives `needs tx` to each saved search, alert and dashboard panel
+whose search terms contain a word (see
+[Which Searches Change When a Source Moves](#which-searches-change-when-a-source-moves)); a search
+typed in the search bar runs as written.
 
 `tx` and the dashboards find these events by `tenx_sourcetype` and expand them as before. A field
 the Receiver attached and the expanded text also holds keeps the extracted values alone, once the
@@ -2050,6 +2066,11 @@ Compact events indexed under their original sourcetype, with the props line of
 the attached fields and that sourcetype: the data models that [Sources and Routes](#sources-and-routes)
 lists for their source count them, and [Search Cost on Compact Events](#search-cost-on-compact-events)
 lists the searches that read them without `tx`.
+
+In both cases the report gives `needs tx` to a search over the moved data whose search terms contain a
+word, and to a search on fields other than index, host, source, sourcetype and time, with the search
+rewritten. With events indexed under their original sourcetype, it leaves a data-model search not
+classified, since which field profile the events came with is not in what it reads.
 
 The report of release 1.2.2 was checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0,
 the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them

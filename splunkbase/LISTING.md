@@ -94,7 +94,9 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - FortiGate: Network_Traffic
 > - AWS CloudTrail: searched through `tx`, with the AWS add-on's search-time fields
 >
-> Searches that read the event text, such as a notable event's drilldown, take `tx`; the Search
+> A keyword typed without `tx` on these sources returns only the events where the word is a value,
+> under the raw sourcetype's name and with no message, so free-text search on them goes through
+> `tx`. Searches that read the event text, such as a notable event's drilldown, take `tx`; the Search
 > cost note below lists the searches that run without it.
 >
 > **Search coverage**
