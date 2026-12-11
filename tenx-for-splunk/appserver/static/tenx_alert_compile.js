@@ -57,9 +57,9 @@ require([
 		if (data.saved_search_error) {
 			html += '<div style="color:#a00;"><b>Save failed:</b> ' + escapeHtml(data.saved_search_error) + '</div>';
 		}
-		// A storable-but-flagged result was returned, not applied: offer to confirm and schedule.
+		// A storable-but-flagged result was returned, not applied: offer to confirm and save it.
 		if (data.needs_review && !data.applied && data.storable) {
-			html += '<button id="tenx-alert-confirm" class="btn btn-primary" style="margin-top:8px;">Confirm and schedule</button>';
+			html += '<button id="tenx-alert-confirm" class="btn btn-primary" style="margin-top:8px;">Confirm and save</button>';
 		}
 
 		$result.html(html);

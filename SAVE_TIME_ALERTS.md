@@ -14,7 +14,7 @@ through Python. Compiling avoids that cost.
 Open **Alerts** in the app's navigation, enter the search and a name for the saved search,
 and select **Compile**. The view shows the compiled search, its strategy, and any reason
 to review it. A clean result is saved at once. A result flagged for review is saved only
-after **Confirm and schedule**, which also stores on the alert, as `tenx_confirmed_review`, a
+after **Confirm and save**, which also stores on the alert, as `tenx_confirmed_review`, a
 digest of the search it confirmed and the reasons it was flagged for.
 
 The page sends the search and the name alone. The schedule, time range, trigger condition and
