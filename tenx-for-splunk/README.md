@@ -30,7 +30,7 @@ In compact mode every event of a source reaches Splunk and is indexed. The Recei
 
 ### What is 10x?
 
-10x compacts each event before Splunk indexes it, and this app expands it back at search time. Under ingest and activity-based pricing, Splunk counts the compact events and the template records. Under workload pricing, the budget per service in the Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/) is the lever, and the sources compacted are those with a field profile, whose scheduled searches run as typed (see [Search Cost on Compact Events](#search-cost-on-compact-events), and [Setup by Splunk Pricing Type](https://github.com/log-10x/splunk-app/blob/main/README.md#setup-by-splunk-pricing-type) in the repository README). The 10x Receiver sends each event as a compact event, the hash of its template and its variable values, and sends each template once as a template record:
+10x compacts each event before Splunk indexes it, and this app expands it back at search time. Under ingest and activity-based pricing, Splunk counts the compact events and the template records. Under workload pricing, the budget per service in the Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/) is the setup, and the sources compacted are those with a field profile, whose scheduled searches on the attached fields run as typed (see [Search Cost on Compact Events](#search-cost-on-compact-events), and [Setup by Splunk Pricing Type](https://github.com/log-10x/splunk-app/blob/main/README.md#setup-by-splunk-pricing-type) in the repository README). The 10x Receiver sends each event as a compact event, the hash of its template and its variable values, and sends each template once as a template record:
 
 1. **Templates**: the static text of a pattern, with placeholders for its variable values
 2. **Compact events**: the template hash and the event's variable values
@@ -71,8 +71,8 @@ The app provides the infrastructure to:
   or a `stats` expands every compact event in range, and so does a compiled alert with no keyword (see
   [Field and Tag Searches Through `tx` on a Source Without a Field Profile](#field-and-tag-searches-through-tx-on-a-source-without-a-field-profile)).
   The field profile, with the original sourcetype, is the setup under which they run as typed.
-- **Index size of the profile.** The attached fields add no licence bytes and do add index size. On
-  Splunk Cloud Platform 10.8.0.2, in the second run of
+- **Index size of the profile,** measured for the Windows Security XML profile in hot buckets. Its
+  attached fields added no licence bytes and added index size. On Splunk Cloud Platform 10.8.0.2, in the second run of
   [Indexing CPU and Index Size](#indexing-cpu-and-index-size), the 8,311 Windows Security events took
   2.508 MB of hot buckets raw, 3.762 MB with the shipped profile and 1.977 MB with the profile without
   five entries that no Authentication, Change or Endpoint.Processes field read; without those
@@ -601,6 +601,24 @@ events per 60-second window for the application sourcetype:
   offloaded. With the row `XmlWinEventLog,0` added, all 4,200 passed.
 - With `receiverOptimize true` and `outputSoftDrop true`, 14,695 of 14,695 passed records reached the
   Splunk side compact, and 6,900 of 6,900 offloaded lines reached the bucket byte-identical.
+
+**Against Splunk Cloud Platform.** On a one-node Splunk Cloud Platform 10.8.0.2 trial, the
+OpenTelemetry demo's application logs from 36 services, 3,000 lines a second with the `kafka` service
+at 10 times its rate for 150 seconds of a 450-second feed, went to the HTTP Event Collector in two
+arms. In the first every line was sent. In the second the Receiver carried a total for `kafka` of
+28,500,000 bytes per 60-second window in 6 slices, with the action `offload` and `outputOffload true`,
+so the lines under the budget reached Splunk in full text. What Splunk counted:
+
+| | Every line sent | Budget on `kafka` |
+|---|---:|---:|
+| Events indexed | 1,987,187 | 1,361,863 |
+| Licence bytes in `license_usage.log` | 431,704,456 | 302,477,083 |
+
+With the budget, the 1,987,368 lines fed came to 1,361,863 indexed, 625,323 `kafka` lines over the
+budget written to a local folder standing in for the bucket, each byte-identical to its original, and
+182 empty lines, which neither arm indexed. Every line of the other 35 services was indexed. Of the
+89,539 `kafka` lines after the burst, 853 were offloaded, all in the 60-second window in which the
+burst ended. The arm without a budget ran twice, with the same counts.
 
 The Universal Forwarder relay route was not run.
 
@@ -1339,8 +1357,8 @@ typed; the application mix is a hunting mix of one keyword through `tx` and two 
 | Windows 199,464 with the profile, typed: the four searches of the Windows table above and `\| datamodel Authentication Authentication search \| search index=<index> \| stats count by Authentication.action` (first run) | 18 and 30 | 1.062 and 0.339 | 4.765 and 2.842 | 0.212 and 0.068 | 0.953 and 0.568 |
 | Application with the profile: `` `tx` action ``, and `kubernetes.container_name=cart` and `\| stats count by kubernetes.container_name` typed (second run) | 65 and 47 | 0.098 and 0.445 | 1.722 and 2.035 | 0.033 and 0.148 | 0.574 and 0.678 |
 
-The attached fields add index size: with the shipped profile, the 8,311 Windows events took 3.863 MB of
-hot buckets against 2.684 MB raw in the first run of
+The Windows Security XML profile's attached fields added index size in hot buckets: with the shipped
+profile, the 8,311 Windows events took 3.863 MB of hot buckets against 2.684 MB raw in the first run of
 [Indexing CPU and Index Size](#indexing-cpu-and-index-size), and 3.762 MB against 2.508 MB in the second.
 
 #### Measured at 559,673 Events on Splunk Cloud Platform
