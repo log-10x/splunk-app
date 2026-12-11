@@ -71,8 +71,8 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > of them. The Receiver's rate regulator (https://doc.log10x.com/run/receive/rate/) ships with no
 > budget, so a burst, such as a brute-force run or a scan, reaches Splunk whole unless an operator
 > sets one. A security source stays uncapped by configuration: outside Kubernetes, two Fluent Bit filters key the
-> budgets by sourcetype, and a security sourcetype with no cap row and no `*` row, or with a cap
-> of 0, passed every line of a burst at 10 times its rate. Where a budget covers a source, the
+> budgets by sourcetype, and a security sourcetype with no cap row and no `*` row, with the
+> Receiver's `rateReceiverAbsoluteCap` unset as shipped, or with a cap of 0, passed every line of a burst at 10 times its rate. Where a budget covers a source, the
 > action `compact` keeps every line indexed; `offload` sends the lines over the budget to an S3 bucket the customer
 > owns, where correlation searches, risk rules and data models read them only after the Retriever
 > loads them back into Splunk as new data. Sources with index-time masks, filters or index routing
@@ -227,7 +227,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 |---|---|
 | Version | 1.3.6, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
-| CIM | 8.8 |
+| CIM | 8.8.0 (Splunk Enterprise 10.4.3, Splunk Cloud Platform 10.7) and 8.9.0 (Splunk Cloud Platform 10.8) |
 | Log10x Receiver | 1.1.181 through 1.1.183 |
 
 Checked on each platform line:

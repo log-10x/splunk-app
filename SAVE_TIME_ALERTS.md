@@ -122,8 +122,14 @@ compiled search returns the same events; the flag names its cost or dependency:
 
 A PASSTHROUGH result is flagged when the search still names a configured compact
 sourcetype or source, by name or by a matching wildcard such as `sourcetype=tenx_*`.
-Detection reads the sourcetype and source named in the search. A search that selects
-compact data by eventtype, index alone or macro compiles as PASSTHROUGH without a flag.
+Detection reads the sourcetype and source named in the search. A search that names no
+compact sourcetype or source, such as one that selects compact data by eventtype, index alone
+or macro, is checked with a `tstats` count of the configured compact sourcetypes and sources
+in the indexes it names, in the user's default indexes when it names none, or in every index
+when its indexes cannot be read. A search that names an original sourcetype is checked with a
+`tstats` count of compact events whose `tenx_sourcetype` is that sourcetype. When the count
+finds compact events, the PASSTHROUGH result is flagged; when it finds none, the search
+compiles as PASSTHROUGH without a flag.
 
 ## Time
 

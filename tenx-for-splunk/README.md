@@ -64,7 +64,9 @@ The app provides the infrastructure to:
   events with no message. Free-text search on these sources goes through `tx`. The search report
   ([Which Searches Change When a Source Moves](#which-searches-change-when-a-source-moves)) gives
   `needs tx` to each saved search, alert and dashboard panel over the moved sources whose search
-  terms contain a word, with the search rewritten; a search typed in the search bar runs as written.
+  terms contain a word or a field other than index, host, source, sourcetype and time, with the
+  search rewritten; a field search on an attached field runs as typed, as in the first bullet, and a
+  search typed in the search bar runs as written.
 - **Field and tag searches on a source without a profile.** Through `tx`, a field comparison, a tag
   or a `stats` expands every compact event in range, and so does a compiled alert with no keyword (see
   [Field and Tag Searches Through `tx` on a Source Without a Field Profile](#field-and-tag-searches-through-tx-on-a-source-without-a-field-profile)).
@@ -2220,7 +2222,10 @@ lists the searches that read them without `tx`.
 In both cases the report gives `needs tx` to a search over the moved data whose search terms contain a
 word, and to a search on fields other than index, host, source, sourcetype and time, with the search
 rewritten. With events indexed under their original sourcetype, it leaves a data-model search not
-classified, since which field profile the events came with is not in what it reads.
+classified, since which field profile the events came with is not in what it reads. On events
+indexed under their original sourcetype, a search on a field the profile attaches runs as typed and
+returns what raw returns (see [How Each Source Is Searched](#how-each-source-is-searched)); the
+report does not read which fields a profile attaches, and gives that search `needs tx` too.
 
 The report of release 1.2.2 was checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0,
 the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them
