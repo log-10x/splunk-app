@@ -1462,6 +1462,61 @@ Across the four set sizes, 8,311 to 1,120,630 events:
 These are figures for one node. They do not measure an indexer cluster, concurrent searches or a full
 day of data at larger volumes.
 
+#### Measured Over Eight Hours on Splunk Cloud Platform
+
+One fixed mix of 22 searches ran for eight hours on the same Splunk Cloud Platform 10.8.0.2 node, with
+this app at 1.3.6. Each search ran on the raw index and on the compact index of its set, with the
+compact events indexed under their original sourcetype with the set's field profile, as in the
+sections above. The mix, in each pass:
+
+- Windows Security XML copied, 199,464 events: the five detection and data model searches of
+  [Sources with a Field Profile](#sources-with-a-field-profile-searched-as-typed), typed.
+- Application logs, 197,430 lines: `` `tx` action ``, and `kubernetes.container_name=cart` and
+  `| stats count by kubernetes.container_name` typed.
+- Windows Security as classic text, 559,673 events: `tag=authentication action=failure`,
+  `EventCode=4625 | stats count by user` and the Authentication and Change `tstats` searches, typed;
+  `EventCode=4670`, `Keywords="Audit Failure"`, `| stats count by EventCode` and
+  `| tstats count by sourcetype host`, typed; and `` `tx` barney ``. The first four returned no events
+  on either index, as the set contains no event 4625 and the stack's CIM index macros named the Windows
+  XML indexes only.
+- FortiGate traffic, 1,120,630 events: `dstport=123`, `action=close`, `| stats count by action` and
+  `| tstats count by sourcetype host`, typed, and `` `tx` bahamas ``.
+
+The run had eight arms of 54 minutes in the order raw, compact, raw, compact, raw, compact, raw,
+compact, with 60 seconds between arms and 10 minutes idle before and after. Each arm started a pass
+every 180 seconds, 18 passes and 396 searches an arm, and every pass finished within its 180 seconds.
+Host CPU is Hostwide `_introspection`, sampled every 10 seconds, net of the idle arms' mean. All 3,168
+jobs returned the same numbers of events and results as the same search on the raw index.
+
+| Side | Arms | Passes | Searches | Host CPU-s | Host CPU-s per pass | Job run time, s |
+|---|---:|---:|---:|---:|---:|---:|
+| Raw | 4 | 72 | 1,584 | 1,322.2 | 18.36 | 2,747 |
+| Compact | 4 | 72 | 1,584 | 1,064.5 | 14.79 | 1,871 |
+
+| Arm | Side | Host CPU-s per pass |
+|---|---|---:|
+| 1 | Raw | 20.49 |
+| 2 | Compact | 15.17 |
+| 3 | Raw | 18.59 |
+| 4 | Compact | 14.78 |
+| 5 | Raw | 18.44 |
+| 6 | Compact | 15.03 |
+| 7 | Raw | 15.92 |
+| 8 | Compact | 14.16 |
+
+The host figure fell across the night on both sides, and raw ran first in every pair of arms. A
+least-squares fit over the eight arms, with a linear trend and a term for the side, gives 3.2 host
+CPU-s per pass less on compact for this mix (17% of raw), with a 95% interval of 1.5 to 4.9. The seven
+pairs of neighbouring arms differ by 0.9 to 5.3 host CPU-s per pass.
+
+The longest searches by median were the Change data model `tstats` on Windows Security XML, 8.874 s
+raw and 3.416 s compact, and `| stats count by EventCode` on the classic Windows set, 11.582 s and
+2.338 s. Each word through `tx` took 2.0 to 2.4 s on the compact index against about 0.17 s raw.
+
+These figures are for this mix at one pass every 180 seconds, on one node with these four sets, over
+one night. Hostwide reports 2 cores on this stack where `server/info` reports 4, and the app's
+scheduled searches ran in every arm.
+
 #### Free-Text Search Through `tx`, on Any Source
 
 A keyword search, a search that reads the event text (such as a notable event's drilldown, a
