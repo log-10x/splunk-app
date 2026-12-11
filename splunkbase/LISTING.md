@@ -199,6 +199,11 @@ Splunk Cloud Platform.
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
 
+1.3.7:
+
+> - Overview's volume saved and reduction count the template records indexed in the range; its rows give the reduction of the event text.
+> - An Overview row opens a search of the 15 minutes up to the source's newest event in the range, through `tx` for `tenx_encoded`.
+
 1.3.6:
 
 > - A template record is stored only when its text gives its hash; the first text stored under a hash stays; refused records are listed. The saved search Template Store Integrity compares the store with the indexed template records, and Template Store Writes lists each write to the store with its user.
