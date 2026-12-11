@@ -5,8 +5,10 @@ compiles the alert's search once, when it is saved, into native SPL, and stores 
 scheduler then runs an ordinary saved search with no Python between it and the data.
 
 Only alerts created on the **Alerts** page or the `/tenx-alert` endpoint are
-compiled. An alert saved the usual way from the search page is not: on compact data its
-search starts with `| tx`, and every run then proxies a nested job and writes each event out
+compiled. An alert saved the usual way from the search page runs its search as written on
+every run: with the `tx` macro, its subsearches start the app's Python commands,
+`tenxprefilter` to find the templates that carry its words and `tenxjobfield` twice; with the
+`| tx` or `| tenxsearch` command, every run proxies a nested job and writes each event out
 through Python. Compiling avoids that cost.
 
 ## Compiling an alert

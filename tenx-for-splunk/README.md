@@ -386,8 +386,8 @@ once, the jobs it started read from `_audit`, and its runs counted from the sche
 
 The Rebuild Field Replay run rebuilt the replay. Its 23 jobs were four `tstats` counts, three of
 which scanned 2,482,402 events each; ten event searches, one of which scanned 791,659 events; a
-`walklex`; four `tstats dc()`; and three `makeresults` tests of the rules. At these rates the five
-saved searches ran 789 times a day.
+`walklex`; four `tstats dc()`; and three `makeresults` tests of the rules. At the rates measured over
+the 7.73 hours, the five saved searches ran 789 times a day; their schedules give 792.
 
 Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity).
 
@@ -720,7 +720,7 @@ The Universal Forwarder relay route was not run.
 
 ### Upgrading
 
-Install the new package over the installed app with the command of step 1, then restart Splunk so
+Install the new package over the installed app with the command of step 2, then restart Splunk so
 Splunk Web serves the new dashboard script. The app keeps its local settings: the `tenx-events`
 macro, saved search schedules and the template collection. The app and the Receiver can be
 upgraded in either order.
@@ -2560,7 +2560,7 @@ of the Log10x documentation describes, so that they send:
 After sending some test data, verify templates are being received:
 
 ```spl
-index=* sourcetype=tenx_dml_raw_json earliest=-15m
+index=tenx_dml sourcetype=tenx_dml_raw_json earliest=-15m
 | head 10
 ```
 
@@ -2581,7 +2581,7 @@ Receiver's status record, indexed once per start when the forwarder's output mat
 match each source's own tag to keep it out:
 
 ```spl
-index=* sourcetype=tenx_encoded earliest=-15m
+index=my_compact_index sourcetype=tenx_encoded earliest=-15m
 | head 100
 | `tenx-inflate`
 ```
@@ -2591,7 +2591,7 @@ index=* sourcetype=tenx_encoded earliest=-15m
 Compare expanded events to your original logs to ensure accuracy:
 
 ```spl
-index=* sourcetype=tenx_encoded earliest=-15m
+index=my_compact_index sourcetype=tenx_encoded earliest=-15m
 | head 10
 | `tenx-inflate-debug`
 | table _raw, tenx_hash, tenx_ts_sec, tenx_ts_f
@@ -2894,7 +2894,7 @@ Templates indexed before the app was installed are loaded only by the
 
 3. **Verify template format:**
    ```spl
-   index=* sourcetype=tenx_dml_raw_json
+   index=tenx_dml sourcetype=tenx_dml_raw_json
    | head 5
    | table templateHash, template
    ```
@@ -2931,7 +2931,7 @@ the `tx` macro.
 
 2. **Debug with the `tenx-inflate-debug` macro:**
    ```spl
-   index=* sourcetype=tenx_encoded tenx_hash="<your_hash>"
+   index=my_compact_index sourcetype=tenx_encoded tenx_hash="<your_hash>"
    | head 1
    | `tenx-inflate-debug`
    | table *
@@ -2939,7 +2939,7 @@ the `tx` macro.
 
 3. **Verify field extraction:**
    ```spl
-   index=* sourcetype=tenx_encoded
+   index=my_compact_index sourcetype=tenx_encoded
    | head 5
    | table _raw, tenx_hash, tenx_var_0, tenx_vars
    ```
@@ -2948,7 +2948,7 @@ the `tx` macro.
 
 1. **Check timestamp precision detection:**
    ```spl
-   index=* sourcetype=tenx_encoded
+   index=my_compact_index sourcetype=tenx_encoded
    | head 5
    | `tenx-inflate-debug`
    | table tenx_var_0, tenx_ts_sec, tenx_ts_f
