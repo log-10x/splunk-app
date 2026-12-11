@@ -618,7 +618,20 @@ With the budget, the 1,987,368 lines fed came to 1,361,863 indexed, 625,323 `kaf
 budget written to a local folder standing in for the bucket, each byte-identical to its original, and
 182 empty lines, which neither arm indexed. Every line of the other 35 services was indexed. Of the
 89,539 `kafka` lines after the burst, 853 were offloaded, all in the 60-second window in which the
-burst ended. The arm without a budget ran twice, with the same counts.
+burst ended. Each arm ran twice, with the same counts.
+
+In both arms the requests to the HTTP Event Collector were joined into one body every 100 ms. splunkd
+CPU through the burst, all splunkd processes from `_introspection` sampled every 10 seconds, with no
+search run, in cores:
+
+| splunkd CPU | Every line sent, runs 1 and 2 | Budget on `kafka`, runs 1 and 2 |
+|---|---:|---:|
+| Mean over the 150-second burst | 0.426 and 0.431 | 0.257 and 0.251 |
+| Busiest clock minute of the burst | 0.435 and 0.438 | 0.268 and 0.252 |
+| Mean over the rest of the feed | 0.247 and 0.238 | 0.240 and 0.243 |
+
+These figures are for one node with 4 vCPU by `server/info`, 3,000 lines a second, and `kafka`, the one
+service with a budget, at 10 times its rate for 150 seconds.
 
 The Universal Forwarder relay route was not run.
 
@@ -1513,9 +1526,10 @@ The longest searches by median were the Change data model `tstats` on Windows Se
 raw and 3.416 s compact, and `| stats count by EventCode` on the classic Windows set, 11.582 s and
 2.338 s. Each word through `tx` took 2.0 to 2.4 s on the compact index against about 0.17 s raw.
 
-These figures are for this mix at one pass every 180 seconds, on one node with these four sets, over
-one night. Hostwide reports 2 cores on this stack where `server/info` reports 4, and the app's
-scheduled searches ran in every arm.
+These figures are for this mix at one pass every 180 seconds, on one node with 4 vCPU by `server/info`,
+with these four sets, over one night. Four of the 22 searches returned no events on either index.
+Hostwide reports 2 cores on this stack where `server/info` reports 4, and the app's scheduled searches
+ran in every arm.
 
 #### Free-Text Search Through `tx`, on Any Source
 
