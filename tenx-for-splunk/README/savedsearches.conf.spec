@@ -11,6 +11,6 @@ tenx_compiled_search = <string>
   someone edited the alert by hand, and recompiling leaves it unchanged.
 
 tenx_confirmed_review = <string>
-* The review its owner confirmed with "Confirm and schedule": a digest of the search as written
+* The review its owner confirmed with "Confirm and save": a digest of the search as written
   and the review reasons of that compile. Recompiling the same search applies a result flagged
   for review only when each of its reasons is listed here.

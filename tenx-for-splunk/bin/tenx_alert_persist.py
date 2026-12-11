@@ -155,7 +155,7 @@ def decide(result, confirm=False, confirmed=None):
 	Decide what to do with a compile result.
 
 	confirm=True means the caller has already seen a needs_review candidate and wants it
-	applied anyway (the UI's "confirm and schedule" action). It has no effect on a clean
+	applied anyway (the "Confirm and save" button on the Alerts page). It has no effect on a clean
 	compile (already applied) or on RETRYABLE/REJECTED (never applied).
 
 	confirmed: the review codes confirmed earlier for this search (confirmed_codes), or None. A

@@ -55,6 +55,10 @@ def test_health_runs_the_same_search_and_counts_its_hashes():
 	view = ET.parse(os.path.join(APP, 'default', 'data', 'ui', 'views', 'tenx_health.xml')).getroot()
 	base = next(s for s in view.iter('search') if s.get('id') == 'integrity')
 	assert base.findtext('query') == integrity()
-	assert base.findtext('earliest') == '0'
+	# all time, and only once chosen on the page: the search waits for the token the link sets
+	assert base.findtext('earliest') == '$integrity_from$'
+	link = next(i for i in view.iter('input') if i.get('token') == 'integrity_from')
+	assert link.get('type') == 'link' and link.find('default') is None
+	assert [c.get('value') for c in link.iter('choice')] == ['0']
 	posts = [s.findtext('query') for s in view.iter('search') if s.get('base') == 'integrity']
 	assert 'stats dc(Template) as n' in posts

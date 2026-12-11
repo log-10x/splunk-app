@@ -217,3 +217,17 @@ class TestRecompileSource:
 		assert tenx_alert_persist.is_legacy_tenxsearch(dict(legacy, search='| tx x | stats count')) is True
 		assert tenx_alert_persist.is_legacy_tenxsearch(migrated) is False
 		assert tenx_alert_persist.is_legacy_tenxsearch(plain) is False
+
+
+def test_the_alerts_page_confirm_button_saves_and_sets_no_schedule():
+	import os
+	import re
+	page = os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk', 'appserver', 'static',
+						'tenx_alert_compile.js')
+	text = open(page, encoding='utf-8').read()
+	labels = re.findall(r'id="tenx-alert-confirm"[^>]*>([^<]*)<', text)
+	assert labels == ['Confirm and save']
+	assert not re.search(r'params\.\w*(schedule|cron)', text)
+	result = _result(AlertStrategy.NATIVE, needs_review=True)
+	form = {'search': 'human spl', 'name': 'a', 'confirm': 'true'}
+	assert tenx_alert_persist.build_saved_search_data(form, result) == {'search': 'compiled spl'}

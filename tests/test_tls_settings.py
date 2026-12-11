@@ -311,11 +311,67 @@ class TestUnsetIsOff:
 		assert tenx_tls.build_context(got).verify_mode == ssl.CERT_NONE
 
 	def test_unset_and_false_are_off_and_true_is_on(self, monkeypatch):
-		for value, on in ((None, False), ('false', False), ('0', False), ('true', True), ('1', True)):
-			# no CA file of the stack on this machine: the default store
-			values = {k: v for k, v in CLOUD_TRIAL.items() if k not in ((S, 'caCertFile'), (S, 'caPath'))}
-			if value is not None:
-				values[(S, 'sslVerifyServerCert')] = value
-			merged_conf(monkeypatch, values)
-			got, _ = tenx_tls.read_settings()
-			assert (tenx_tls.build_context(got).verify_mode == ssl.CERT_REQUIRED) is on, value
+		# [pythonSslClientConfig] sets the check to 0 on the trial stack, so [sslConfig] alone does not turn it on.
+		for stanza in (P, S):
+			for value, on in ((None, False), ('false', False), ('0', False), ('true', True), ('1', True)):
+				# no CA file of the stack on this machine: the default store
+				values = {k: v for k, v in CLOUD_TRIAL.items() if k not in ((S, 'caCertFile'), (S, 'caPath'))}
+				if value is not None:
+					values[(stanza, 'sslVerifyServerCert')] = value
+				merged_conf(monkeypatch, values)
+				got, _ = tenx_tls.read_settings()
+				assert (tenx_tls.build_context(got).verify_mode == ssl.CERT_REQUIRED) is (on and stanza == P), value
+
+
+class TestSplunkRestRules:
+	"""The rules of Splunk's own Python client (splunk.rest getcontext and simpleRequest, Splunk Enterprise 10.2.2)."""
+
+	def test_this_hosts_management_port_is_not_checked(self, monkeypatch, pki, server):
+		use(monkeypatch, settings(sslVerifyServerCert='true', sslVerifyServerName='true',
+								  sslRootCAPath=os.path.join(pki, 'other.pem')))
+		port = int(server[1].rsplit(':', 1)[1])
+		monkeypatch.setattr(tenx_tls, '_mgmt_port', port)
+		assert read_job(server[1])
+		assert tenx_prefilter.Splunkd(server[1]).request('GET', '/services/x', None, {'Authorization': 'Splunk k'})
+		assert tenx_util.ServerConnection(server[1], 'admin', {'session_key': 'k'}).get('/services/x')
+		monkeypatch.setattr(tenx_tls, '_mgmt_port', port + 1)
+		with pytest.raises(ssl.SSLError):
+			read_job(server[1])
+
+	def test_a_host_name_is_checked_as_its_fqdn(self, monkeypatch, pki, server):
+		kind, uri = server
+		use(monkeypatch, settings(sslVerifyServerCert='true', sslVerifyServerName='true',
+								  sslRootCAPath=os.path.join(pki, 'ca.pem')))
+		monkeypatch.setattr(tenx_tls, '_mgmt_port', 1)
+		monkeypatch.setattr(tenx_tls.socket, 'getfqdn', lambda name: 'splunk.example' if name == 'localhost' else name)
+		by_name = uri.replace('127.0.0.1', 'localhost')
+		if kind == 'dns':
+			assert read_job(by_name)
+		else:
+			with pytest.raises(ssl.SSLError):
+				read_job(by_name)
+
+	def test_the_python_stanza_replaces_the_ssl_stanza(self):
+		on = settings(sslVerifyServerCert='true', python_sslVerifyServerCert='false')
+		assert tenx_tls.build_context(on).verify_mode == ssl.CERT_NONE
+		names = settings(sslVerifyServerCert='true', sslVerifyServerName='true', python_sslVerifyServerName='0',
+						 sslAltNameToCheck='a', python_sslAltNameToCheck='b')
+		context = tenx_tls.build_context(names)
+		assert not context.check_hostname and context.alt_names == ('b',)
+
+	@pytest.mark.parametrize('host, loopback', [
+		('127.0.0.1', True), ('127.4.5.6', True), ('::1', True), ('0.0.0.0', True), ('localhost', True),
+		('10.0.0.1', False), ('::2', False), ('', False), (None, False)])
+	def test_loopback_hosts(self, host, loopback):
+		assert tenx_tls.is_loopback(host) is loopback
+
+	def test_the_management_port_from_web_conf(self, monkeypatch):
+		cli_common = types.ModuleType('splunk.clilib.cli_common')
+		cli_common.getWebConfKeyValue = lambda key: {'mgmtHostPort': '0.0.0.0:8189'}[key]
+		monkeypatch.setitem(sys.modules, 'splunk.clilib.cli_common', cli_common)
+		monkeypatch.setattr(sys.modules['splunk.clilib'], 'cli_common', cli_common, raising=False)
+		assert tenx_tls.mgmt_port() == 8189
+		tenx_tls.reset()
+		monkeypatch.delitem(sys.modules, 'splunk.clilib.cli_common')
+		monkeypatch.delattr(sys.modules['splunk.clilib'], 'cli_common')
+		assert tenx_tls.mgmt_port() == tenx_tls.DEFAULT_MGMT_PORT

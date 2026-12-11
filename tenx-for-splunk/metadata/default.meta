@@ -87,6 +87,11 @@ export = system
 [collections/tenx_dict_cache]
 access = read : [ * ], write : [ admin, sc_admin ]
 
+# The words every role searched with `tx`, which the Keep Template Answers search reads from _audit:
+# admin and sc_admin alone read them.
+[collections/tenx_dict_warm]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+
 [transforms/tenx-dml-lookup]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system

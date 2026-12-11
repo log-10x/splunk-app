@@ -638,6 +638,8 @@ class FakeSplunkd(object):
 			return {'entry': [
 				{'name': 'd', 'acl': {'app': 'sec', 'owner': 'nobody'}, 'content': {'eai:data': CLASSIC}},
 				{'name': 'h', 'acl': {'app': 'sec', 'owner': 'nobody'}, 'content': {'eai:data': '<x/>', 'isDashboard': '0'}}]}
+		if path.endswith('/configs/conf-props'):
+			return {'entry': [{'name': k, 'content': v} for k, v in getattr(self, 'props', {}).items()]}
 		if path.endswith('/search/parser'):
 			if self.refuse:
 				raise urllib.error.HTTPError(path, 400, 'Bad Request', {}, io.BytesIO(json.dumps(
@@ -777,3 +779,58 @@ class TestCaFile:
 		with pytest.raises((FileNotFoundError, ssl.SSLError, OSError)):
 			r.main(['--splunkd', 'https://h:8089', '--sourcetype', 'a', '--tls-ca-file', str(tmp_path / 'missing.pem')],
 				io.StringIO())
+
+
+# -------------------------------------------------------------------------------------------
+# The sourcetype compact events are indexed under
+
+class TestIndexedAs:
+	DM = ('| tstats count from datamodel=Authentication by Authentication.user',
+		'| datamodel Authentication Failed_Authentication search | stats count')
+
+	def move(self, indexed_as):
+		return r.Move(['XmlWinEventLog'], ['wineventlog'], indexed_as=indexed_as)
+
+	def test_data_models_by_mode(self):
+		for s in self.DM:
+			assert verdict(s, self.move(r.AS_COMPACT)).verdict == r.LIMIT
+			res = verdict(s, self.move(r.AS_ORIGINAL))
+			assert res.verdict == r.NOT_CLASSIFIED and r.README['data_models'] not in res.reason
+			assert 'lists for their source count them' in res.reason
+			res = verdict(s, self.move(r.AS_EITHER))
+			assert res.verdict == r.NOT_CLASSIFIED and 'some sources or hosts only' in res.reason
+
+	def test_tstats_by_sourcetype_by_mode(self):
+		s = '| tstats count where index=wineventlog by sourcetype'
+		assert verdict(s, self.move(r.AS_COMPACT)).verdict == r.LIMIT
+		res = verdict(s, self.move(r.AS_ORIGINAL))
+		assert res.verdict == r.UNCHANGED and r.README['original_tstats'] in res.reason
+		assert verdict(s, self.move(r.AS_EITHER)).verdict == r.NOT_CLASSIFIED
+		assert verdict('| tstats count where index=wineventlog by sourcetype, EventCode',
+					   self.move(r.AS_ORIGINAL)).verdict == r.NOT_CLASSIFIED
+
+	def test_the_props_line_read_from_the_configuration(self):
+		line = {'TRANSFORMS-tenx_type': 'tenx-original-sourcetype'}
+		assert r.indexed_as_of({}) is None
+		assert r.indexed_as_of({'tenx_encoded': {'TRANSFORMS-x': 'tenx-dml-time'}}) is None
+		assert r.indexed_as_of({'tenx_encoded': line}) == r.AS_ORIGINAL
+		assert r.indexed_as_of({'tenx_encoded': {'TRANSFORMS-a': 'x, tenx-original-sourcetype'}}) == r.AS_ORIGINAL
+		assert r.indexed_as_of({'source::/var/log/fw.log': line}) == r.AS_EITHER
+
+	def test_dir_and_rest_read_props_and_the_option_wins(self, etc, tmp_path):
+		write(os.path.join(etc, 'apps', 'tenx-for-splunk', 'local', 'props.conf'),
+			'[tenx_encoded]\nTRANSFORMS-tenx_type = tenx-original-sourcetype\n')
+		out = io.StringIO()
+		path = str(tmp_path / 'r.csv')
+		assert r.main(['--dir', etc, '--sourcetype', 'XmlWinEventLog', '--csv', path], out) == 0
+		assert 'compact events read as indexed under: the original sourcetype' in out.getvalue()
+		assert dict((x['object'], x) for x in csv.DictReader(open(path, encoding='utf-8')))['dm']['verdict'] == \
+			r.NOT_CLASSIFIED
+		out = io.StringIO()
+		assert r.main(['--dir', etc, '--sourcetype', 'XmlWinEventLog', '--indexed-as', 'tenx_encoded', '--csv', path],
+					  out) == 0
+		assert dict((x['object'], x) for x in csv.DictReader(open(path, encoding='utf-8')))['dm']['verdict'] == r.LIMIT
+		fake = FakeSplunkd()
+		fake.props = {'tenx_encoded': {'TRANSFORMS-tenx_type': 'tenx-original-sourcetype'}}
+		assert r.RestSource(fake).indexed_as() == r.AS_ORIGINAL
+		assert r.RestSource(FakeSplunkd()).indexed_as() is None

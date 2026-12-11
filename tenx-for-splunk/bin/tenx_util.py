@@ -85,7 +85,7 @@ def get_app_service(server_uri, token):
 		app='tenx-for-splunk',
 		sharing='app',
 		verify=True,
-		context=tenx_tls.context())
+		context=tenx_tls.context_for(server_uri) or tenx_tls.context())
 
 
 SPLUNK_SOURCE_PREFIX = 'source::'
@@ -350,6 +350,12 @@ class ServerConnection:
 			return json.loads(res.read())
 
 		return res
+
+	def delete(self, url, params=None):
+		"""Runs a delete operation on the given url; raises urllib.error.HTTPError on an error status."""
+		full_url = self.server_uri + add_url_params(url, dict(params or {}, output_mode="json"))
+		req = urllib.request.Request(full_url, method='DELETE', headers=self.headers)
+		urllib.request.urlopen(req, context=self.context()).read()
 
 
 def get_internal(obj, *args):

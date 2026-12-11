@@ -331,9 +331,9 @@ that measurement: the number of runs, the median and the longest.
 |--------------|----------|------------------------|------------|----------|
 | Consume KV | every 5 minutes | `\| makeresults` starts the alert action `tenx_dml_to_kv`, which reads the template records indexed since the last one it stored and stores each in the KV store when its text gives its template hash. A longer interval delays new templates and skips none | New template records since the last run | 202 runs: the search 0.01 s; the alert action 0.73 s, longest 3.92 s |
 | Recompile Compiled Alerts | every 15 minutes, after a Consume KV run that stores a new template, and after a field replay that changes what the search rewrite chooses for an index | Runs `tenxrecompile skip_unchanged=true`. A check first: the list of compiled alerts, three records of the KV store collection `tenx_kv_state` (the last full pass, the Consume KV checkpoint, and when Consume KV last wrote a template), and the macros, event types or tags when an alert's search can name them. When no template was written since the last full pass started, and the alerts, the app's settings and field replay units, those definitions and the app version give the digest that pass recorded, it stops there. Otherwise, and when an alert has a subsearch or the last full pass is a day old, it compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of the alerts, read once in the pass, except a word whose `tx` kept answer is complete, which takes that answer and the records stored in the last day, read once in the pass. Rewrites an alert only when its compiled form changed | The check: compiled alerts. A full pass: compiled alerts, their words, and stored templates | 68 full passes: 3.82 s, longest 5.07 s |
-| Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first, on every run: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the buckets of the compact indexes, all time (Splunk reads the lexicon of a bucket with a merged lexicon or a single tsidx file); and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, one `tstats` over all time of the events of an original sourcetype the replay does not cover yet, a test of every rule on made-up events, and the writes of the replay macros. While the replay records no original sourcetype, as on a new install, the check and the rebuild read compact events of every index time, not the last 7 days | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: compact events and buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
-| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds only for an original sourcetype, or a sourcetype with a source, host or index, the replay does not cover yet. The rebuild reads the compact events indexed in the last 7 days, and runs the same `walklex` and two `tstats dc()` over all time as the hourly rebuild. While the replay records no original sourcetype, as on a new install, every run rebuilds over compact events of every index time | Compact events of the last ten minutes; a rebuild, as the hourly one | 201 runs: 0.69 s, longest 1.84 s |
-| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, and reads and writes of the `tenx_dict_cache` collection. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Not run on the measured stack |
+| Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first, on every run: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the buckets of the compact indexes, all time (Splunk reads the lexicon of a bucket with a merged lexicon or a single tsidx file); and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, one `tstats` over all time of the events of an original sourcetype the replay does not cover yet, a test of every rule on made-up events, and the writes of the replay macros. On a new install, until one rebuild over compact events of every index time completes, the check and the rebuild read compact events of every index time, not the last 7 days | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: compact events and buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
+| Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds only for an original sourcetype, or a sourcetype with a source, host or index, the replay does not cover yet. The rebuild reads the compact events indexed in the last 7 days, and runs the same `walklex` and two `tstats dc()` over all time as the hourly rebuild. On a new install, until one rebuild over compact events of every index time completes, each run runs that rebuild; once it has completed, a run with nothing new to cover reads only the ten minutes | Compact events of the last ten minutes; a rebuild, as the hourly one | 201 runs: 0.69 s, longest 1.84 s |
+| Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, reads and writes of the `tenx_dict_cache` collection, and of the list of words searched in the last 7 days in `tenx_dict_warm`, which only admin and sc_admin read. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Not run on the measured stack |
 
 Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity).
 
@@ -357,7 +357,7 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 | `tenx_dml_to_kv.py` | Alert action that populates KV store from template JSON |
 | `tenx_dml_builder.py` | Core logic for parsing templates into KV-storable format |
 | `tenx_util.py` | Utility functions (REST client, logging, config loading) |
-| `tenx_tls.py` | The certificate check of every call to splunkd, from `server.conf` |
+| `tenx_tls.py` | The certificate check of each call the app's commands, endpoints and alert action make to splunkd, from `server.conf` |
 | `tenx_consts.py` | Default configuration constants |
 | `tenx_kv_intf.py` | KV store interface (get/create entries) |
 | `tenx_template_hash.py` | The template hash the Receiver writes, computed from a template's text |
@@ -758,8 +758,9 @@ Receiver 1.1.150 and on 19 written by Receiver 1.1.89.
 as sourcetype `tenx_dml_raw_json`, and the app reads those records without changing them. They are
 the reference the store is checked against and rebuilt from.
 
-**The check.** The **Template Store Integrity** saved search, which Health runs as check 7, compares
-the store with every template record in the index and lists three findings, each with the first
+**The check.** The **Template Store Integrity** saved search, which Health runs as check 7 when
+**Run check 7** is chosen on the page, compares the store with every template record in the index,
+of all time, and lists three findings, each with the first
 index time, host and source of every text involved and whether that text is the stored one:
 
 - a stored record whose text differs from every record indexed under its hash;
@@ -1461,7 +1462,9 @@ be wider than the result, never narrower. A `tx` word search reads the template 
 [Sizing a Search](#sizing-a-search)). The answer for each word is kept in the `tenx_dict_cache`
 collection, which admin and sc_admin write: their searches keep the answers of their words, and the
 "Keep Template Answers" search, every 15 minutes, keeps those of the words any role searched in the
-last 7 days. A search for a word with a kept answer reads only the templates stored in the hours
+last 7 days. Each answer is kept under the SHA-256 hash of its word. The list of words searched in
+the last 7 days, which that search reads from `_audit`, is kept in the `tenx_dict_warm` collection,
+which only admin and sc_admin read. A search for a word with a kept answer reads only the templates stored in the hours
 since. Every template is read again once a day, after the app is installed or upgraded, and after
 the template load is run from the start of the index.
 
@@ -1928,8 +1931,11 @@ time terms before it, every other term after it.
 | not classified | A macro the tool cannot expand, `map`, `savedsearch`, a subsearch that writes search terms, a dashboard token without a default, or a shape not measured |
 | not affected | Reads none of the moved data |
 
-The search report reads a source as moving to compact events indexed as `tenx_encoded`, as the app
-ships, and this paragraph covers those events. Searches of compact events need `tx`, except searches
+The search report reads the sourcetype compact events are indexed under from the props line in the
+configuration it reads, or from `--indexed-as tenx_encoded` or `--indexed-as original`. Without that
+line it reads them as indexed as `tenx_encoded`, as the app ships. Where the line is set for some
+sources or hosts only, the report does not classify the searches that the two cases answer
+differently. The rest of this paragraph covers events indexed as `tenx_encoded`. Searches of compact events need `tx`, except searches
 that count by index, host and source. Data models and their accelerations read the original
 sourcetype's fields. A compact event does not carry them, so data models do not count it. `tstats`
 reads the indexed sourcetype, which on a compact event stays the compact one. A `tstats` search by or
@@ -2189,8 +2195,9 @@ Every event the Receiver puts in an index, and what Splunk's `license_usage.log`
 | Event sent as text | The Receiver, for an event of 65,535 characters or more, or under `templateCreateAfter` | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
 
 The app itself writes no event into any index. The template store, the template records Consume KV did not
-store, its load checkpoint and the `tx` word cache are the KV store collections `tenx_dml`,
-`tenx_dml_refused`, `tenx_kv_state` and `tenx_dict_cache`; the
+store, its load checkpoint, the `tx` word cache and the list of searched words it keeps current are
+the KV store collections `tenx_dml`, `tenx_dml_refused`, `tenx_kv_state`, `tenx_dict_cache` and
+`tenx_dict_warm`; the
 replay macros and the compiled alerts are configuration. The reduction in
 [Measured Licence Reduction by Source](#measured-licence-reduction-by-source) comes from the compact
 events and the template records, both counted in full.
@@ -2305,21 +2312,25 @@ The `tenx_dml_builder.py` script converts Java SimpleDateFormat to Splunk strfti
 ### Certificate Checks on splunkd Calls
 
 The app's Python code calls splunkd at the address Splunk gives each command, endpoint and alert
-action. Each call follows the certificate settings in the search head's `server.conf`, read from
-Splunk's merged configuration on disk before the first call (`bin/tenx_tls.py`):
+action. Each call follows the rules of Splunk's own Python client (`splunk.rest`) with the
+certificate settings in the search head's `server.conf`, read from Splunk's merged configuration on
+disk before the first call (`bin/tenx_tls.py`). A call to a loopback address (`127.0.0.1`,
+`localhost`, `::1`) on splunkd's management port (`mgmtHostPort` in `web.conf`) is sent without a
+certificate check, as `splunk.rest` sends it. For any other address, each setting of
+`[pythonSslClientConfig]` replaces the same setting of `[sslConfig]` where it is set:
 
 | `server.conf` | Certificate check on each call |
 |---|---|
-| `sslVerifyServerCert` false or unset in `[sslConfig]` and in `[pythonSslClientConfig]` | None |
-| `sslVerifyServerCert = true` in either stanza, with `sslRootCAPath` (or `caCertFile` in `caPath`) | The chain is checked against that CA file; a call that fails the check sends nothing |
-| `sslVerifyServerCert = true` in either stanza, with no CA file set | The chain is checked against the default CA store of Splunk's Python |
+| `sslVerifyServerCert` false or unset | None |
+| `sslVerifyServerCert = true`, with `sslRootCAPath` (or `caCertFile` in `caPath`) | The chain is checked against that CA file; a call that fails the check sends nothing |
+| `sslVerifyServerCert = true`, with no CA file set | The chain is checked against the default CA store of Splunk's Python |
 
-With the chain check on, `sslVerifyServerName = true` in either stanza adds a check of the
-address's host name against the certificate, and `sslCommonNameToCheck` or `sslAltNameToCheck`
-requires the certificate's common name or one of its alternative names to be listed there. When
-the merged configuration cannot be read, the app reads the `server.conf` files under
-`$SPLUNK_HOME/etc` and turns a check on when any of them turns it on; when no file can be read,
-it checks the chain and the host name against the default CA store.
+With the chain check on, `sslVerifyServerName = true` adds a check of the address against the
+certificate: an IP address as written, a host name as its fully qualified name. A value in
+`sslCommonNameToCheck` or `sslAltNameToCheck` requires the certificate's common name or one of its
+alternative names to be listed there. When the merged configuration cannot be read, the app reads
+the `server.conf` files under `$SPLUNK_HOME/etc` and turns a check on when any of them turns it on;
+when no file can be read, it checks the chain and the host name against the default CA store.
 
 ---
 

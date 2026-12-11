@@ -91,6 +91,7 @@ import tenx_search_builder
 import tenx_alert_compiler
 import tenx_alert_persist
 import tenx_alert_recompile
+import tenx_recompile_pass
 
 tenx_util.setup_logger('tenx_alert_handler', logging.INFO)
 logger = logging.getLogger(__name__)
@@ -137,7 +138,8 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 
 	def recompile_all(self, server_connection, user, compiler):
 		"""Recompiles the managed alerts visible to `user`; see tenx_alert_recompile."""
-		return tenx_alert_recompile.recompile_all(server_connection, user, compiler)
+		return tenx_alert_recompile.recompile_all(server_connection, user, compiler,
+			lock=tenx_recompile_pass.PassLock(server_connection, required=False))
 
 	def handle(self, in_string):
 		"""

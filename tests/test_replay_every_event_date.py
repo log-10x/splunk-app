@@ -112,6 +112,13 @@ out['new_conf'] = sorted(fake.conf)
 fresh = IndexTimeSplunk([r[:5] + (False, False) for r in ROWS])
 go(fresh, True, only_new=True, earliest='-10m')
 out['fresh_conf'] = sorted(n for n in fresh.conf if not n.startswith('tenx:'))
+# compact events of which none carries tenx_sourcetype: one rebuild over every index time, then the check alone
+bare = IndexTimeSplunk([])
+go(bare, True, only_new=True, earliest='-10m')
+out['bare_first_jobs'] = bare.jobs
+go(bare, True, only_new=True, earliest='-10m')
+out['bare_next_jobs'] = bare.jobs
+out['bare_next_writes'] = bare.writes
 print(json.dumps(out))
 '''
 
@@ -152,3 +159,14 @@ def test_the_rebuilds_find_every_event_date_and_keep_what_still_has_events():
 	assert all(j[1:] == ['0', 'none'] for j in out['new_jobs'])
 	# with no replay recorded, the five-minute check rebuilds over every compact event
 	assert out['fresh_conf'] == ['app:kv', 'fr:future', 'fr:old']
+
+
+def test_with_no_original_sourcetype_the_check_rebuilds_over_every_index_time_once():
+	with tempfile.TemporaryDirectory() as home:
+		proc = subprocess.run([sys.executable, '-c', SCENARIO, ROOT, home], capture_output=True, text=True, timeout=120)
+	assert proc.returncode == 0, proc.stderr[-3000:]
+	out = json.loads(proc.stdout.strip().splitlines()[-1])
+	assert any(search.startswith('| tstats dc(') for search, _, _ in out['bare_first_jobs'])
+	# the next five-minute run: one tstats over the last ten minutes, and nothing written
+	[(search, earliest, latest)] = out['bare_next_jobs']
+	assert '_index_earliest=-10m' in search and out['bare_next_writes'] == []

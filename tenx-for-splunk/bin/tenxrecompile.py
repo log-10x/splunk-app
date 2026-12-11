@@ -84,7 +84,7 @@ class TenxRecompileCommand(GeneratingCommand):
 
 		summary = tenx_alert_recompile.recompile_all(
 			server_connection, tenx_alert_recompile.ALL_OWNERS, compiler, migrate_legacy=False, last_pass=last_pass,
-			share=self.share_answers, kept=kept)
+			share=self.share_answers, kept=kept, lock=tenx_recompile_pass.PassLock(server_connection))
 
 		self.logger.info("Recompile pass - {}".format(summary))
 
