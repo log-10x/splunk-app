@@ -129,8 +129,9 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > log lines a field search took 0.50 s against 0.57 s and a `stats` 0.50 s against 1.17 s. `tstats` and
 > counts by index, host, source or `tenx_sourcetype` read any compact event as indexed. Free-text
 > search through `tx`, on any source, reads the original text: it expands the events its words select,
-> at about 1.6 s per search plus 0.22 ms per compact event read (on 197,430 application log lines, 20
-> events returned in 1.65 s against 0.17 s raw, and 2,731 events in 2.26 s against 0.21 s). A `tx`
+> at about 1.6 s per search plus 0.22 ms per compact event read on 197,430 application log lines (20
+> events returned in 1.65 s against 0.17 s raw, and 2,731 events in 2.26 s against 0.21 s), and at
+> 2.1 to 2.3 s per search plus 0.25 to 0.55 ms per selected event on the Windows Security sets. A `tx`
 > search with no narrowing word expands every event in range. On a source without a field profile,
 > counts through `tx` took 7 to 13 times the raw time, and field comparisons and tags up to 182 times (256 times for the tag search written through `tx` on the profiled Windows
 > set, which takes it as typed); the field profile is the setup under which they run as typed. Alerts compiled

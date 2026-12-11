@@ -1291,6 +1291,9 @@ application set with the profile, measured stage by stage from each job's run ti
 and `command` timings (Splunk Cloud Platform 10.8.0.2, medians of 5 runs after a warm-up), the fixed part is about 1.6 s and each compact
 event read adds 0.22 ms: `` `tx` action `` returned 20 events in 1.65 s against 0.17 s raw, and
 `` `tx` error `` returned 2,731 events in 2.26 s against 0.21 s raw, each equal to raw text for text.
+On the Windows Security sets, the part per search and per event is larger: a `tx` saved search that
+read no event took 2.1 to 2.3 s, and each selected event added 0.25 to 0.55 ms (see
+[Sizing a Search](#sizing-a-search)).
 The stages of `` `tx` action ``:
 
 | Stage | Seconds | Read from |
