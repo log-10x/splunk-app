@@ -23,13 +23,14 @@ The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=re
 
 The budget per service is a setting of the Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/). The regulator ships with no budget, so every line passes to Splunk until an operator sets one. A budget has two parts: a cap for each log pattern per window, and an optional total for each service per window. The operator writes them per service in the regulator's cap and total files. A service is a Kubernetes container. Outside Kubernetes, two Fluent Bit filters make each Splunk sourcetype, index or host a service of its own: see [Budgets by Splunk Sourcetype](tenx-for-splunk/README.md#budgets-by-splunk-sourcetype). Without them, every source on a Receiver outside Kubernetes shares one budget. The regulator's action file sets what happens to a service's lines over its budget. Where it sets no action, those lines pass to Splunk.
 
-For Splunk, [the action for the lines over a budget](https://doc.log10x.com/faq/stacks/splunk/optimization/#what-happens-to-the-lines-over-a-limit) is one of three:
+For Splunk, the action for the lines over a budget is one of four:
 
 - `compact` keeps every line indexed in Splunk, as compact events this app expands.
-- `offload` sends the lines to an S3 bucket the customer owns. The [Retriever](https://doc.log10x.com/apps/retriever/) loads matching lines back into Splunk on request, and Splunk counts each loaded line as new data.
-- `drop` leaves the lines out, and they are lost. Drop is chosen per service.
+- `tier_down` sends the lines in full text by the HTTP Event Collector to a Splunk Cloud Platform Machine Data Lake raw table, in the form Splunk documents for landing events in a raw table.
+- `offload` writes the lines in full text to an S3 bucket the customer owns, laid out in the form Splunk documents for a Federated Search for Amazon S3 dataset.
+- `drop` leaves the lines out, and they are lost.
 
-[Security Sources](#security-sources) gives the cap file that leaves a security sourcetype uncapped.
+[Lines Over a Budget in a Raw Table or a Federated Dataset](tenx-for-splunk/README.md#lines-over-a-budget-in-a-raw-table-or-a-federated-dataset) gives the Fluent Bit blocks for `tier_down` and `offload` and the steps in Splunk. [Security Sources](#security-sources) gives the cap file that leaves a security sourcetype uncapped.
 
 ## How It Works
 
@@ -310,10 +311,18 @@ A security source stays uncapped by configuration. Outside Kubernetes, key the b
 Where a budget does cover a source, its action decides where the lines over the budget go:
 
 - `compact`: Splunk indexes them as compact events, like the rest of the source.
-- `offload`: with the Receiver's `outputSoftDrop` option on, Fluent Bit routes them by their `routeState` to an S3 bucket the customer owns, and Splunk does not index them. With `receiverOptimize true` and `outputSoftDrop true`, the lines under the budget reach Splunk compact and the offloaded lines reach the bucket in full text. The [Retriever](https://doc.log10x.com/apps/retriever/) loads the matching lines back into Splunk on request, and Splunk counts each loaded line as new data.
+- `tier_down`: Fluent Bit sends them in full text to a Machine Data Lake raw table, and Splunk does not index them.
+- `offload`: Fluent Bit writes them in full text to the customer's S3 bucket for Federated Search for Amazon S3, and Splunk does not index them.
 - `drop`: the lines are lost.
 
-Correlation searches, risk rules and data models read only what Splunk has indexed. Offloaded lines reach them only after the Retriever loads them back, and dropped lines never do. A source that feeds Enterprise Security therefore takes no budget, or the action `compact`. This app reports nothing about budgets: no page or saved search of the app lists a sourcetype whose lines a budget capped, offloaded or dropped.
+Correlation searches, risk rules and data models read only what Splunk has indexed in an index. Lines in a raw table or a federated dataset are in no index, and dropped lines are gone, so a source that feeds Enterprise Security takes no budget, or the action `compact`. This app reports nothing about budgets: no page or saved search of the app lists a sourcetype whose lines a budget capped, sent to storage or dropped.
+
+Splunk's pages for these two features say how each store is searched:
+
+- A raw table is searched from the Catalog, filtered by `source`, `sourcetype`, `host` and time, and "Raw tables are storage-optimized, not search-optimized".
+- Lines in a raw table can be promoted from the Catalog into a new Splunk index: "You cannot promote data into an existing Splunk index".
+- A federated dataset on Amazon S3 is searched in SPL2: "You cannot use SPL to search federated datasets that you create in Catalog".
+- A federated search scans at most 10 TB and returns at most 10 million events.
 
 **Index-time masks, filters and index routing.** Sources whose raw events depend on a heavy forwarder's `SEDCMD` masks, `nullQueue` filters or index routing take the Receiver beside the heavy forwarder. There the heavy forwarder applies those rules to the raw events before compaction: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs). On compact events indexed under their original sourcetype, that sourcetype's index-time rules acted on none of the 202 events measured. A filter, index route or host rule that reads a field the profile attaches acts on compact events when written as `INGEST_EVAL` on the sourcetype they arrive under; a mask goes before the Receiver: see [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events).
 
