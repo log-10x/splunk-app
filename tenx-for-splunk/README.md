@@ -391,7 +391,10 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 a heavy forwarder, the heavy forwarder's index-time rules (index overrides, which route events to an index,
 masks such as `SEDCMD` and `_raw` rewrites, and `nullQueue` filters) apply to the raw events before
 compaction, and no HEC token is needed. The compact events carry the masked text, and events a
-filter drops never reach the Receiver.
+filter drops never reach the Receiver. In the other two arrangements, a filter, index route or host
+rule that reads a field the field profile attaches acts on compact events when written as
+`INGEST_EVAL` on the sourcetype they arrive under; a mask does not (see
+[Index-Time Rules on Compact Events](#index-time-rules-on-compact-events)).
 
 The Receiver runs in three arrangements, each with its own setup section:
 
@@ -404,7 +407,8 @@ The Receiver runs in three arrangements, each with its own setup section:
 With the Receiver on each host, ahead of the heavy forwarder, those rules, and the index-time rules
 of the original sourcetype on the indexers, apply to raw events only. Compact events are indexed as
 the host wrote them, every value and every event included, and counted against the license. This
-arrangement fits sources without index-time masks, filters or routing.
+arrangement fits sources without index-time masks, and sources whose filters and routes are written
+as `INGEST_EVAL` on an attached field.
 
 The Receiver attaches fields from the text of the event it receives: the field profile's readers,
 such as `xml` in `windows-security-xml`, read that text and the profile's `compactFields` name the
@@ -413,11 +417,92 @@ masks, so an attached field carries the masked value. With the Receiver on each 
 Bit for the HTTP Event Collector or for relay lines, it receives the text as the host wrote it, and
 the attached indexed fields carry the values as written.
 
+### Index-Time Rules on Compact Events
+
+An index-time rule in `props.conf` or `transforms.conf` reads the text and metadata of the event
+Splunk parses. A compact event carries its template hash and its values; the constant text of the
+line is in the template. The table gives what each rule did on a one-node Splunk Cloud Platform
+10.8.0.2 trial with the app at 1.3.5, on 202 Windows Security XML events sent to the HTTP Event
+Collector event endpoint. The raw events were sent under a sourcetype that carried the rule. The
+same events compact, from Receiver 1.1.183 with the `windows-security-xml` profile, were sent in
+three ways:
+
+- under that sourcetype through `tenx-original-sourcetype` (see
+  [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype));
+- with the same rule on the sourcetype they arrive under;
+- with the rule written as `INGEST_EVAL` on a field the profile attaches, on the sourcetype they
+  arrive under.
+
+That sourcetype carried the index-time keys of `[tenx_encoded]`. Each count is the events where the
+rule's outcome shows, out of the events the rule matches in the raw text.
+
+| Rule | Raw events | Compact, original sourcetype | Same rule, compact sourcetype | `INGEST_EVAL` on an attached field |
+|---|---|---|---|---|
+| `SEDCMD` masking IPv4 addresses | 110 of 110 | 0 of 110 | 0 of 110 | Not run |
+| `SEDCMD` masking `user@domain` names | 12 of 12 | 0 of 12 | 0 of 12 | Not run |
+| `DEST_KEY = _raw` transform masking `TargetUserName` | 171 of 171 | 0 of 171 | 0 of 171 | Not run |
+| `nullQueue` on `<EventID>4688<` | 36 of 36 | 0 of 36 | 0 of 36 | 36 of 36, on `EventCode` |
+| `nullQueue` on text of a file path | 31 of 31 | 0 of 31 | 0 of 31 | 31 of 31, on `ObjectName` |
+| Index route on `<Computer>` text | 13 of 13 | 0 of 13 | 0 of 13 | 13 of 13, on `Computer` |
+| Index route on `MetaData:Host` | 13 of 13 | 0 of 13 | 13 of 13 | Not needed |
+| Host from `<Computer>` text | 202 of 202 | 0 of 202 | 0 of 202 | 202 of 202, on `Computer` |
+| Sourcetype from `<EventID>4688<` | 36 of 36 | 0 of 36 indexed | 0 of 36 indexed | 36 of 36, on `EventCode` |
+
+On compact events indexed under their original sourcetype, that sourcetype's index-time rules acted
+on none of the 202 events. A `SEDCMD` and an `INGEST_EVAL` on it acted on 0 of 202, and the same
+two on the sourcetype the compact events arrive under acted on 202 of 202. A rule kept for compact
+events therefore goes on the sourcetype they arrive under.
+
+**Masks.** A mask goes before the Receiver. In compact text a value can travel as several values
+(an IPv4 address as four), and the constant text around a value is in the template. The three masks
+above matched no compact event they were meant for. Through `tx`, the masked values came back as
+written. The attached fields carried them as indexed fields: `IpAddress` on 110 events and
+`TargetUserName` on 171.
+
+A `SEDCMD` written for values can also match a template hash. The `user@domain` pattern, placed on
+the compact events' sourcetype, changed the hash of 8 other events, and `tx` returned those 8
+compact with `tenx_expand_refused`.
+
+The same 202 events were masked by the three rules before the Receiver read them. The Receiver's
+compact events, their attached fields and its 32 template records contained none of the masked values.
+Through `tx`, no event returned an unmasked value; 171 of 202 returned the masked text byte for
+byte. The other 31 carry carriage returns in the source text (see
+[What Splunk Indexes for a Compact Event](#what-splunk-indexes-for-a-compact-event)).
+
+**Filters, routes and host.** A rule that reads a value from the text acts on compact events when it
+reads the attached field instead, for example:
+
+```
+[tenx-drop-4688]
+INGEST_EVAL = queue=if(EventCode=="4688", "nullQueue", "indexQueue")
+
+[tenx-route-dc]
+INGEST_EVAL = index=if(like(Computer, "ar-win-dc.%"), "dc_security", index)
+
+[tenx-host-from-computer]
+INGEST_EVAL = host=if(isnotnull(Computer), Computer, host)
+```
+
+This takes a Receiver profile that attaches the field. The examples were run on a sourcetype
+without the `TRANSFORMS-tenx_type` line. A rule that reads metadata only, such as an index route on
+the host, acted the same with the rule unchanged on the compact events' sourcetype.
+
+**Sourcetype from the text.** `tx` applies a `DEST_KEY = MetaData:Sourcetype` transform of the
+original sourcetype to the expanded text (see [Field Replay](#field-replay)). In the run, `tx`
+returned 36 of 36 events under the rewritten sourcetype. The indexed sourcetype changed only with
+the `INGEST_EVAL` form.
+
+**Time.** The event endpoint takes each event's `time`. A `TIME_PREFIX` rule changed no raw event
+there, so timestamp rules were not tested. Every compact event took the time written in its own
+text, 202 of 202 in each compact set, from the app's `tenx-event-time` transform.
+
 The Health page lists each original sourcetype in the compact indexes whose props on the search head
 carry an index-time mask: a `SEDCMD-` key, or a `TRANSFORMS-` class whose transform writes `_raw`, in
 a stanza shared with every app. `tenxreplay` records them in `masked_at_index_time`. The check reads
 the search head's own `props.conf` and `transforms.conf`; masks set only on indexers or heavy
-forwarders, `nullQueue` filters and index routing are not in it.
+forwarders, `nullQueue` filters and index routing are not in it. A mask in the props of an original
+sourcetype acts on that sourcetype's raw events; on its compact events it acted on none in the run
+above.
 
 ---
 
@@ -530,7 +615,7 @@ The Universal Forwarder relay route was not run.
    forwarder ([Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)); otherwise
    it runs beside Fluent Bit or Fluentd, sending to the HTTP Event Collector, or writing relay lines
    for a Universal Forwarder. [Where the Receiver Runs](#where-the-receiver-runs) compares the
-   three.
+   three, and [Index-Time Rules on Compact Events](#index-time-rules-on-compact-events) gives what each rule does on compact events.
 
 2. **Install the package file** on the search heads and on the instances that parse compact events
    (the heavy forwarder, in the first arrangement; see
@@ -2048,7 +2133,8 @@ on expanded events. `linecount` and `punct` are computed by Splunk from the comp
 so on expanded events they differ from the raw event's.
 
 Index-time rules (index overrides, masks, `nullQueue` filters and index-time fields) and where they
-apply to compact events are covered in [Where the Receiver Runs](#where-the-receiver-runs).
+apply to compact events are covered in [Where the Receiver Runs](#where-the-receiver-runs) and
+[Index-Time Rules on Compact Events](#index-time-rules-on-compact-events).
 
 Through `tx`, a field whose name holds `*`, such as the JSON key `"a*"`, has each value twice on an
 event the sender passed whole; on a compact event it is as on the raw event.

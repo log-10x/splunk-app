@@ -203,7 +203,9 @@ One question decides it: do the source's raw events depend on a heavy forwarder'
   writes files a Universal Forwarder reads
   ([Universal Forwarder Relay Lines](tenx-for-splunk/README.md#universal-forwarder-relay-lines)).
   There the Receiver reads each event as the host wrote it, and index-time rules apply to raw events
-  only.
+  only. A filter, index route or host rule that reads a field the profile attaches acts on compact
+  events when written as `INGEST_EVAL` on the sourcetype they arrive under; a mask does not (see
+  [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events)).
 
 The Receiver attaches fields from the text of the event it receives (the field profile's readers,
 such as `xml` for Windows Security XML). Beside a heavy forwarder that is the text after its masks;
@@ -306,12 +308,12 @@ Where a budget does cover a source, its action decides where the lines over the 
 
 Correlation searches, risk rules and data models read only what Splunk has indexed. Offloaded lines reach them only after the Retriever loads them back, and dropped lines never do. A source that feeds Enterprise Security therefore takes no budget, or the action `compact`. This app reports nothing about budgets: no page or saved search of the app lists a sourcetype whose lines a budget capped, offloaded or dropped.
 
-**Index-time masks, filters and index routing.** Sources whose raw events depend on a heavy forwarder's `SEDCMD` masks, `nullQueue` filters or index routing take the Receiver beside the heavy forwarder. There the heavy forwarder applies those rules to the raw events before compaction: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs).
+**Index-time masks, filters and index routing.** Sources whose raw events depend on a heavy forwarder's `SEDCMD` masks, `nullQueue` filters or index routing take the Receiver beside the heavy forwarder. There the heavy forwarder applies those rules to the raw events before compaction: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs). On compact events indexed under their original sourcetype, that sourcetype's index-time rules acted on none of the 202 events measured. A filter, index route or host rule that reads a field the profile attaches acts on compact events when written as `INGEST_EVAL` on the sourcetype they arrive under; a mask goes before the Receiver: see [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events).
 
 **Data models.** For security sources, index compact events under their original sourcetype, with the fields the Receiver attaches: one field profile on the Receiver, and one `props.conf` line where the events are parsed, on Splunk Enterprise or Splunk Cloud Platform. [Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype) gives the steps, and [Search Cost on Compact Events](tenx-for-splunk/README.md#search-cost-on-compact-events) lists the searches that read events indexed this way without `tx`, among them the CIM data models of Windows Security and FortiGate. The `tx` macro returns the original text, with the fields, event types and tags of the original sourcetype. Under this setup a search on the attached fields and a data-model search return what raw returns, and a keyword typed without `tx` returns only the events where the word is a value, under the raw sourcetype's name and with no message; free-text search on these sources goes through `tx`. The [search report](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) gives `needs tx` to each saved search, alert and dashboard panel whose search terms contain a word; a search typed in the search bar runs as written.
 
 - Sources, routes and measured results: [Sources and Routes](tenx-for-splunk/README.md#sources-and-routes)
-- Index-time masks, filters and routing: [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs)
+- Index-time masks, filters and routing: [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs), [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events)
 - Event time per source: [Event Time by Source](tenx-for-splunk/README.md#event-time-by-source)
 - Setup: [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype), [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier)
 
@@ -322,7 +324,7 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 | Page | What it shows |
 |------|---------------|
 | **Overview** | Compact events for the chosen time range, the event text volume they save and the reduction of the event text, template records not counted, per index and source type; a row opens a `tx` search of that source. Sizes are estimated from a sample of the events; event counts are exact. The licence figures at the top of this README count the template records too, which Splunk indexes in `tenx_dml`: on the 8,311 Windows Security events in XML the event text alone is 81.5% smaller, and with the template records counted 59.2% smaller. |
-| **Health** | Seven checks: compact events and template records arriving, templates stored and not yet stored, templates the app refuses to expand, the latest 2,000 compact events in range expanded with none left in compact form, and the template store against the template index. Five events are shown as indexed beside the text a search returns, with the template store's last load. When there are any, the page lists templates the app refuses to expand, template records the app did not store, and source types with index-time masks in the search head's props. |
+| **Health** | Seven checks: compact events and template records arriving, templates stored and not yet stored, templates the app refuses to expand, the latest 2,000 compact events in range expanded with none left in compact form, and the template store against the template index. Five events are shown as indexed beside the text a search returns, with the template store's last load. When there are any, the page lists templates the app refuses to expand, template records the app did not store, and source types with index-time masks in the search head's props, which act on raw events only (see [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events)). |
 | **Search** | Splunk's search page; write `tx` in front of the search terms. |
 | **Alerts** | Compile a search and a name into a saved search that runs as native SPL. Its schedule, time range and actions are set on the saved search afterwards, or sent with the search to the `/tenx-alert` endpoint (see [SAVE_TIME_ALERTS.md](SAVE_TIME_ALERTS.md)). |
 

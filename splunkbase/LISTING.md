@@ -76,7 +76,9 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > action `compact` keeps every line indexed; `offload` sends the lines over the budget to an S3 bucket the customer
 > owns, where correlation searches, risk rules and data models read them only after the Retriever
 > loads them back into Splunk as new data. Sources with index-time masks, filters or index routing
-> run the Receiver beside a heavy forwarder, where those rules apply before compaction.
+> run the Receiver beside a heavy forwarder, where those rules apply before compaction. In the other
+> arrangements, a filter or index route that reads a field the Receiver attaches acts on compact
+> events when written as `INGEST_EVAL`, and a mask does not.
 >
 > **Data models**
 >
