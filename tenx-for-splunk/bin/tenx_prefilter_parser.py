@@ -1605,7 +1605,7 @@ def cache_key(piece):
 
 
 def piece_named_key(key):
-	"""True for a tenx_dict_cache key that holds the text of a piece (p<form>_<piece>), which cache_key never gives."""
+	"""True for a tenx_dict_cache key that carries the text of a piece (p<form>_<piece>), which cache_key never gives."""
 	return isinstance(key, str) and key.startswith("p")
 
 

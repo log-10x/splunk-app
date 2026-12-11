@@ -33,8 +33,8 @@ finish in its time is not kept.
 PassLock: one pass at a time. A pass writes an alert's metadata and then its search, so two passes that
 overlap can leave the search of one with the compiled fingerprint of the other, which every later pass
 reads as an edit by hand. The pass inserts the record LOCK_KEY of tenx_kv_state, which the KV store
-refuses (409) while the record exists, holds it until LOCK_SECONDS after it last moved the expiry
-forward, and deletes it when it ends; a pass that finds it held ends at once. A record past its expiry
+refuses (409) while the record exists, keeps it until LOCK_SECONDS after it last moved the expiry
+forward, and deletes it when it ends; a pass that finds the record of another ends at once. A record past its expiry
 is deleted by the next pass, so a pass stopped from outside keeps others out for at most LOCK_SECONDS.
 
 KeptAnswers: the answer the `tx` prefilter keeps for a word (tenx_prefilter_parser, tenx_dict_cache),
@@ -79,7 +79,7 @@ CONSUME_KEY = 'consume_kv'
 STORED_KEY = 'templates_stored'
 STORED_AT = 'stored_at'
 RECORD_KEY = 'recompile'
-# The record one running pass holds (PassLock), its expiry and how often the pass moves it forward.
+# The record of the running pass (PassLock), its expiry and how often the pass moves it forward.
 LOCK_KEY = 'recompile_lock'
 LOCK_SECONDS = 600
 RENEW_SECONDS = 60
@@ -202,13 +202,13 @@ class LastPass:
 
 
 class LockLost(Exception):
-	"""The pass no longer holds PassLock's record."""
+	"""PassLock's record names another pass, or could not be renewed."""
 
 
 class PassLock:
 	"""
 	The record LOCK_KEY of tenx_kv_state while one pass runs (see above). required=False, for a user's own
-	pass from the Compile Alert view: a user who cannot write the record runs unless another pass holds it.
+	pass from the Compile Alert view: a user who cannot write the record runs unless the record of another pass is in place.
 	"""
 
 	def __init__(self, server_connection, required=True, clock=time.time):
@@ -229,7 +229,7 @@ class PassLock:
 		return json.dumps({'_key': LOCK_KEY, 'token': self.token, 'until': int(now + LOCK_SECONDS)})
 
 	def take(self):
-		"""True when the pass may run: it holds the record, or, when not required, could not write it and no pass holds it."""
+		"""True when the pass may run: it took the record, or, when not required, could not write it and found none in place."""
 		now = self.clock()
 		url = self.state.build_collection_url()
 		try:
@@ -256,7 +256,7 @@ class PassLock:
 			pass
 		return True
 
-	def hold(self):
+	def renew(self):
 		"""Before a write: moves the expiry forward every RENEW_SECONDS; raises LockLost when the record is not this pass's."""
 		if not self.held:
 			return

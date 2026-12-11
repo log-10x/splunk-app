@@ -146,7 +146,7 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 
 
 def _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary):
-	"""recompile_all once it holds the lock."""
+	"""recompile_all once it has taken the lock."""
 	stanzas = list_managed_savedsearches(server_connection, owner)
 
 	if last_pass is not None:
@@ -179,7 +179,7 @@ def _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, 
 
 
 def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock=None):
-	"""recompile_all's loop over the listed stanzas; counts into summary. Raises LockLost from lock.hold()."""
+	"""recompile_all's loop over the listed stanzas; counts into summary. Raises LockLost from lock.renew()."""
 	for stanza in stanzas:
 		source = tenx_alert_persist.recompile_source(stanza)
 
@@ -203,7 +203,7 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 
 		if repaired is not None:
 			if lock is not None:
-				lock.hold()
+				lock.renew()
 			try:
 				write_tenx_metadata(server_connection, stanza_owner, name, source, repaired)
 				write_saved_search(server_connection, stanza_owner, name, {'search': repaired})
@@ -233,7 +233,7 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 				continue
 
 			if lock is not None:
-				lock.hold()
+				lock.renew()
 			# The metadata first: for a legacy alert the search as written lives only in the
 			# body about to be replaced, so a failed search write must not lose it.
 			write_tenx_metadata(server_connection, stanza_owner, name, result.original_search, result.compiled_search)

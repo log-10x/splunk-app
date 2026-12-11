@@ -3,7 +3,7 @@ One recompile pass at a time (tenx_recompile_pass.PassLock).
 
 A pass writes an alert's metadata, then its search. Two passes that overlap can end with the search of
 one and the compiled fingerprint of the other, which is_drifted reads as an edit by hand for good. What
-must hold: a pass that starts while another holds the lock writes nothing; a lock left by a pass that
+must be true: a pass that starts while another has the lock writes nothing; a lock left by a pass that
 was stopped expires; a pass releases only its own lock; a pass that loses the lock stops before a write.
 """
 import json
@@ -112,19 +112,19 @@ def test_a_pass_releases_only_its_own_lock():
 	assert splunk.kv[rp.LOCK_KEY]['token'] == 'other'
 
 
-def test_the_holder_moves_the_expiry_forward_and_stops_when_it_lost_the_lock():
+def test_the_pass_moves_the_expiry_forward_and_stops_when_it_lost_the_lock():
 	splunk = LockedSplunk()
 	clock = Clock()
 	lock = rp.PassLock(splunk, clock=clock)
 	assert lock.take()
 	clock.t += rp.RENEW_SECONDS
-	lock.hold()
+	lock.renew()
 	assert splunk.kv[rp.LOCK_KEY]['until'] == clock.t + rp.LOCK_SECONDS
 	splunk.kv[rp.LOCK_KEY] = {'_key': rp.LOCK_KEY, 'token': 'other', 'until': clock.t + 2 * rp.LOCK_SECONDS}
 	clock.t += rp.RENEW_SECONDS
 	try:
-		lock.hold()
-		raise AssertionError('hold() kept a lock another pass holds')
+		lock.renew()
+		raise AssertionError('renew() kept the lock of another pass')
 	except rp.LockLost:
 		pass
 
@@ -142,7 +142,7 @@ def test_a_pass_that_loses_the_lock_stops_before_its_next_write():
 	assert not any(tenx_alert_persist.is_drifted(s) for s in splunk.stanzas)
 
 
-def test_the_scheduled_pass_needs_the_lock_and_a_user_pass_needs_only_that_no_pass_holds_it():
+def test_the_scheduled_pass_needs_the_lock_and_a_user_pass_needs_only_that_no_other_has_it():
 	class Refused(LockedSplunk):
 		def delete(self, url, params=None):
 			raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
