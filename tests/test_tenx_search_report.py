@@ -594,7 +594,7 @@ class TestCommandLine:
 		text = out.getvalue()
 		assert text.splitlines()[0].split()[:6] == ['object', 'app', 'owner', 'kind', 'verdict', 'reason']
 		summary = [l for l in text.splitlines() if ' objects: ' in l][0]
-		assert re.match(r'^\d+ objects: \d+ unchanged, \d+ needs tx, \d+ limit, '
+		assert re.match(r'^\d+ objects: \d+ unchanged, \d+ runs as typed, \d+ needs tx, \d+ check by hand, \d+ limit, '
 			r'\d+ not classified, \d+ not affected$', summary)
 		rows = list(csv.DictReader(open(path, encoding='utf-8')))
 		assert list(rows[0]) == ['object', 'app', 'owner', 'kind', 'verdict', 'reason', 'search', 'edit']
@@ -605,7 +605,7 @@ class TestCommandLine:
 		assert got['dm']['verdict'] == r.LIMIT
 		assert got['broken']['verdict'] == r.NOT_CLASSIFIED and '`nope`' in got['broken']['reason']
 		assert got['mine']['verdict'] == r.UNCHANGED
-		assert sum(int(n) for n in re.findall(r'(\d+) (?:unchanged|needs|limit|not)', summary)) == len(rows)
+		assert sum(int(n) for n in re.findall(r'(\d+) (?:unchanged|runs|needs|check|limit|not)', summary)) == len(rows)
 
 	@pytest.mark.parametrize('argv', [
 		['--dir', '.'],
@@ -834,3 +834,248 @@ class TestIndexedAs:
 		fake.props = {'tenx_encoded': {'TRANSFORMS-tenx_type': 'tenx-original-sourcetype'}}
 		assert r.RestSource(fake).indexed_as() == r.AS_ORIGINAL
 		assert r.RestSource(FakeSplunkd()).indexed_as() is None
+
+
+# -------------------------------------------------------------------------------------------
+# Searches on attached fields, with events indexed under their original sourcetype
+
+WIN_PROPS = [('XmlWinEventLog', {'REPORT-EventCode_from_xml': 'EventID_as_EventCode',
+	'EVAL-signature_id': 'EventCode', 'FIELDALIAS-dvc': 'host AS dvc_nt_host, Computer AS dvc',
+	'LOOKUP-sig': 'signature_lookup signature_id OUTPUTNEW CategoryString,action AS vendor_action'}),
+	('source::XmlWinEventLog:Security', {'FIELDALIAS-tenx_dest': 'Computer ASNEW dest'})]
+WIN_FIELDS = {'XmlWinEventLog': {'EventCode', 'TargetUserName', 'LogonType', 'IpAddress', 'Computer', 'dvc', 'dest',
+	'CategoryString', 'Keywords', 'Status'}}
+
+
+def attached(indexed_as=r.AS_ORIGINAL, fields=WIN_FIELDS, props=WIN_PROPS, sourcetypes=('XmlWinEventLog',)):
+	return r.Move(list(sourcetypes), ['wineventlog'], indexed_as=indexed_as, attached=fields, props=props)
+
+
+AS_TYPED = attached()
+BASE = 'index=wineventlog EventCode=4625 | stats count by TargetUserName'
+
+
+class TestAttachedFields:
+	@pytest.mark.parametrize('search', [
+		BASE,
+		'index=wineventlog sourcetype=XmlWinEventLog EventCode=4625 LogonType=3 | stats dc(IpAddress) as ips by '
+			'TargetUserName | where ips > 5',
+		'index=wineventlog EventCode IN (4625, 4771) NOT LogonType=5 | stats count by TargetUserName',
+		'index=wineventlog EventCode=4625 | eval u=lower(TargetUserName) | stats count by u',
+		'index=wineventlog EventCode=4625 | rename TargetUserName as u | stats count by u | sort - count | head 5',
+		'index=wineventlog EventCode=4625 | top limit=5 TargetUserName',
+		'index=wineventlog EventCode=4625 | fields - _raw | stats count by TargetUserName',
+		'index=wineventlog EventCode=* | stats count(eval(LogonType==3)) as network by Computer',
+		'index=wineventlog sourcetype=XmlWinEventLog | stats count',
+		'index=wineventlog EventCode=4625 | stats count by TargetUserName | dedup count',
+	])
+	def test_runs_as_typed(self, search):
+		res = verdict(search, AS_TYPED)
+		assert res.verdict == r.RUNS_AS_TYPED, res
+		assert r.README['original_fields'] in res.reason and res.edit == ''
+
+	@pytest.mark.parametrize('search, why', [
+		('index=wineventlog EventCode=4625 | stats count by user', '`user`, which the attached-field list does not give'),
+		('index=wineventlog EventCode=4625 | stats count by signature_id', '`signature_id`'),
+		('index=wineventlog EventCode=4625 | eval z=case(EventCode=1, "a", Logon_Type=3, "b") | stats count by z',
+			'`Logon_Type`'),
+		('index=wineventlog EventCode=4625 | eval x=10-Foo | stats count by x', '`Foo`'),
+		('index=wineventlog EventCode=4625 | stats count by mode', '`mode`'),
+		('index=wineventlog EventCode=4625 | where limit=5 | stats count', '`limit`'),
+		('index=wineventlog EventCode=4625 | stats count(eval(LogonType=3 AND sep=2)) as n by TargetUserName', '`sep`'),
+		('index=wineventlog EventCode=4625 | stats count by tag', '`tag`'),
+		('index=wineventlog EventCode=4625 | lookup assets ip AS IpAddress OUTPUT owner | stats count by owner', '`owner`'),
+		('index=wineventlog EventCode=4625 "Audit Failure" | stats count', 'A word that exists only in a template'),
+		('index=wineventlog EventCode=4625 | search Kerberos | stats count', ''),
+		('index=wineventlog EventCode=4625 | stats count by _raw', ''),
+		('index=wineventlog EventCode=4625 | eval x=_raw | stats count by x', ''),
+		('index=wineventlog EventCode=4625', 'a search with no keywords returns compact `~hash,...` rows'),
+		('index=wineventlog EventCode=4625 | table TargetUserName _raw', ''),
+	])
+	def test_needs_tx(self, search, why):
+		res = verdict(search, AS_TYPED)
+		assert res.verdict == r.NEEDS_TX and why in res.reason, res
+		assert '`tx`' in res.edit
+
+	def test_needs_tx_for_a_sourcetype_with_no_listed_field(self):
+		move = attached(fields={'XmlWinEventLog': {'EventCode'}}, sourcetypes=('XmlWinEventLog', 'WinEventLog:Security'))
+		res = verdict('index=wineventlog EventCode=4625 | stats count', move)
+		assert res.verdict == r.NEEDS_TX and 'WinEventLog:Security' in res.reason
+		res = verdict('index=wineventlog sourcetype=XmlWinEventLog EventCode=4625 | stats count', move)
+		assert res.verdict == r.RUNS_AS_TYPED
+
+	@pytest.mark.parametrize('search, why', [
+		('index=wineventlog EventCode=4625 | stats count by host', '`host`'),
+		('index=wineventlog EventCode=4625 source=x | stats count', '`source`'),
+		('index=wineventlog EventCode=4625 | stats count by _time', '`_time`'),
+		('index=wineventlog EventCode=4625 | timechart count by TargetUserName', '`timechart` reads the events\' time'),
+		('index=wineventlog EventCode=4625 | bin _time span=1h | stats count by _time', '`bin`'),
+		('index=wineventlog EventCode=4625 | stats latest(IpAddress) by TargetUserName', '`stats` reads the events\''),
+		('index=wineventlog EventCode=4625 | dedup TargetUserName | stats count', '`dedup`'),
+		('index=wineventlog EventCode=4625 | iplocation IpAddress | stats count by IpAddress', '`iplocation` is not'),
+		('index=wineventlog EventCode=4625 | join TargetUserName [| inputlookup admins.csv] | stats count', 'subsearch'),
+		('index=wineventlog EventCode=4625 | stats count by Target*', 'wildcard'),
+		('index=wineventlog EventCode=4625 | stats count by "TargetUserName"', 'quotes'),
+		('index=wineventlog EventCode=4625 | eval {TargetUserName}=1 | stats count', 'braces'),
+		('index=wineventlog EventCode::4625 | stats count', 'indexed field'),
+		('index=wineventlog Keywords="Audit Failure" | stats count', 'not one word or number'),
+		('index=wineventlog EventCode=46* | stats count', 'not one word or number'),
+		('index=wineventlog IpAddress=10.1.2.3 | stats count', 'not one word or number'),
+		('index=wineventlog sourcetype=XmlWin* EventCode=4625 | stats count', 'by a wildcard (XmlWin*)'),
+		('index=wineventlog EventCode=4625 | stats count by dvc', 'props [XmlWinEventLog] FIELDALIAS-dvc'),
+		('index=wineventlog EventCode=4625 | stats count by dest', 'props [source::XmlWinEventLog:Security]'),
+		('index=wineventlog EventCode=4625 | stats count by CategoryString', 'LOOKUP-sig'),
+	])
+	def test_check_by_hand(self, search, why):
+		res = verdict(search, AS_TYPED)
+		assert res.verdict == r.CHECK_BY_HAND and why in res.reason, res
+		assert r.AS_TYPED_TX in res.reason and '`tx`' in res.edit
+
+	def test_props_unread_missing_or_naming_no_output(self):
+		res = verdict(BASE, attached(props=None))
+		assert res.verdict == r.CHECK_BY_HAND and 'props of the search head were not read' in res.reason
+		res = verdict(BASE, attached(props=[('other', {})]))
+		assert res.verdict == r.CHECK_BY_HAND and 'No props stanza for sourcetype XmlWinEventLog' in res.reason
+		res = verdict(BASE, attached(props=WIN_PROPS + [('host::dc*', {'LOOKUP-x': 'assets ip AS IpAddress'})]))
+		assert res.verdict == r.CHECK_BY_HAND and 'props [host::dc*] LOOKUP-x writes fields it does not name' in res.reason
+
+	def test_index_only_move_needs_a_named_sourcetype(self):
+		move = r.Move([], ['wineventlog'], indexed_as=r.AS_ORIGINAL, attached=WIN_FIELDS, props=WIN_PROPS)
+		res = verdict(BASE, move)
+		assert res.verdict == r.CHECK_BY_HAND and 'names no moved sourcetype' in res.reason
+		assert verdict('index=wineventlog sourcetype=XmlWinEventLog EventCode=4625 | stats count by TargetUserName',
+			move).verdict == r.RUNS_AS_TYPED
+
+	def test_only_with_the_original_sourcetype_and_a_list(self):
+		for move in (attached(r.AS_COMPACT), attached(r.AS_EITHER), attached(fields=None)):
+			assert verdict(BASE, move).verdict == r.NEEDS_TX
+		assert verdict(BASE, attached(fields={})).verdict == r.NEEDS_TX
+
+	def test_other_verdicts_stay(self):
+		assert verdict('index=wineventlog EventCode=4625 | map search="search x=$y$"', AS_TYPED).verdict == \
+			r.NOT_CLASSIFIED
+		assert verdict(BASE, AS_TYPED, expanded='!Macro `x` has no definition in what was read.').verdict == \
+			r.NOT_CLASSIFIED
+		assert verdict('index=wineventlog EventCode=4625 | stats count by punct', AS_TYPED).verdict == r.LIMIT
+		assert verdict('index=wineventlog | stats count by host', AS_TYPED).verdict == r.UNCHANGED
+		assert verdict('index=main EventCode=4625 | stats count', AS_TYPED).verdict == r.NOT_AFFECTED
+		assert verdict('| tstats count where index=wineventlog by EventCode', AS_TYPED).verdict == r.NOT_CLASSIFIED
+
+	def test_cloudtrail_time_is_still_a_limit(self):
+		move = r.Move(['aws:cloudtrail'], ['aws'], indexed_as=r.AS_ORIGINAL, attached={'aws:cloudtrail': {'eventName'}},
+			props=[('aws:cloudtrail', {})])
+		res = r.classify('index=aws eventName=DeleteTrail | stats count', move, 'report', None, '-24h')
+		assert res.verdict == r.LIMIT and r.README['ct_time'] in res.reason
+
+	# Pieces that each read something the rule cannot vouch for; none appended to a search that runs as typed may
+	# leave it so.
+	UNSURE = ('Kerberos', '"Audit Failure"', 'TERM(x)', 'CASE(X)', 'user=bob', 'host=dc1', 'EventCode::1',
+		'Keywords="a b"', '[| inputlookup x.csv | fields IpAddress]', 'tag=authentication', 'eventtype=x',
+		'| search Kerberos', '| map search="search $x$"', '| lookup a b OUTPUT c', '| rex "(?<c>.)"', '| regex x',
+		'| spath', '| xmlkv', '| timechart count', '| bin _time', '| streamstats count', '| transaction TargetUserName',
+		'| table *', '| fields Target*', '| eval x=_raw', '| eval x=_time', '| where searchmatch("x")', '| where x=1',
+		'| stats count by user', '| stats first(IpAddress)', '| append [search index=wineventlog]',
+		'| join x [search index=wineventlog]', '| eval {x}=1', '| rename * as x_*', '| fillnull', '| dedup user',
+		'| head 1', '| collect index=summary', '| outputlookup x.csv', '| sendemail to=a@b', '| `m`', '| unknowncmd',
+		'| stats count by "x y"', '| eval y=10-z')
+
+	@pytest.mark.parametrize('piece', UNSURE)
+	def test_never_runs_as_typed_when_unsure(self, piece):
+		first, rest = BASE.split(' | ', 1)
+		search = BASE.replace(' | stats', ' ' + piece + ' | stats') if piece.startswith('|') else \
+			first + ' ' + piece + ' | ' + rest
+		assert verdict(search, AS_TYPED).verdict != r.RUNS_AS_TYPED, search
+
+	def test_dashboard_tokens_are_checked_by_hand(self):
+		xml = ('<form><label>F</label><fieldset><input type="text" token="who"><default>x</default></input></fieldset>'
+			'<row><panel><title>T</title><table><search><query>index=wineventlog EventCode=4625 TargetUserName=$who$ | '
+			'stats count by LogonType</query></search></table></panel>'
+			'<panel><title>P</title><table><search><query>index=wineventlog EventCode=4625 | stats count by LogonType'
+			'</query></search></table></panel></row></form>')
+		got = by_name(r.run(FakeSource([], r.dashboard_items('f', 'a', 'o', xml)), AS_TYPED))
+		assert got['f / T'].result.verdict == r.CHECK_BY_HAND and 'dashboard tokens' in got['f / T'].result.reason
+		assert got['f / T'].result.edit.startswith('index=wineventlog `tx`')
+		assert got['f / P'].result.verdict == r.RUNS_AS_TYPED
+
+	def test_base_search_takes_the_worst_of_its_posts(self):
+		xml = ('<dashboard><label>D</label><search id="b"><query>index=wineventlog EventCode=4625 | fields TargetUserName '
+			'IpAddress</query></search><row><panel><title>A</title><table><search base="b"><query>| stats count by '
+			'TargetUserName</query></search></table></panel><panel><title>H</title><table><search base="b"><query>| '
+			'timechart count</query></search></table></panel></row></dashboard>')
+		got = by_name(r.run(FakeSource([], r.dashboard_items('d', 'a', 'o', xml)), AS_TYPED))
+		assert got['d / A'].result.verdict == r.RUNS_AS_TYPED
+		assert got['d / H'].result.verdict == r.CHECK_BY_HAND
+		base = got['d / search b']
+		assert base.result.verdict == r.CHECK_BY_HAND and base.result.edit.startswith('index=wineventlog `tx`')
+
+
+class TestAttachedFieldsOption:
+	def test_values_and_file(self, tmp_path):
+		path = tmp_path / 'fields.txt'
+		path.write_text('# Windows\nXmlWinEventLog:EventCode\n\n  aws:cloudtrail:eventName  \n', encoding='utf-8')
+		got = r.attached_fields(['XmlWinEventLog:TargetUserName'], ['XmlWinEventLog', 'aws:*'], str(path))
+		assert got == {'XmlWinEventLog': {'EventCode', 'TargetUserName'}, 'aws:cloudtrail': {'eventName'}}
+		assert r.attached_fields(['any:x'], []) == {'any': {'x'}}
+
+	@pytest.mark.parametrize('value, why', [
+		('EventCode', 'SOURCETYPE:FIELD'),
+		(':EventCode', 'SOURCETYPE:FIELD'),
+		('XmlWinEventLog:', 'SOURCETYPE:FIELD'),
+		('Xml*:EventCode', 'no wildcard'),
+		('XmlWinEventLog:Event*', 'no wildcard'),
+		('XmlWinEventLog:_raw', 'a field Splunk sets'),
+		('XmlWinEventLog:host', 'a field Splunk sets'),
+		('XmlWinEventLog:tag', 'a field Splunk sets'),
+		('XmlWinEventLog:date_hour', 'a field Splunk sets'),
+		('WinEventLog:Security:EventCode', 'not a sourcetype given to --sourcetype'),
+	])
+	def test_refused(self, value, why):
+		with pytest.raises(ValueError) as e:
+			r.attached_fields([value], ['XmlWinEventLog'])
+		assert why in str(e.value)
+
+	def test_file_line_named(self, tmp_path):
+		path = tmp_path / 'f.txt'
+		path.write_text('XmlWinEventLog:EventCode\nnot a line\n', encoding='utf-8')
+		with pytest.raises(ValueError) as e:
+			r.attached_fields([], ['XmlWinEventLog'], str(path))
+		assert '%s line 2' % path in str(e.value)
+		with pytest.raises(ValueError):
+			r.attached_fields([], [], str(tmp_path / 'missing.txt'))
+
+	def test_main(self, etc, tmp_path, capsys):
+		write(os.path.join(etc, 'apps', 'sec', 'default', 'props.conf'), '[XmlWinEventLog]\nEVAL-user = TargetUserName\n')
+		write(os.path.join(etc, 'apps', 'sec', 'local', 'savedsearches.conf'),
+			'[words]\nsearch = index=main Kerberos | stats count\n\n'
+			'[typed]\nsearch = index=wineventlog EventCode=4625 | stats count by TargetUserName\n')
+		fields = tmp_path / 'fields.txt'
+		fields.write_text('XmlWinEventLog:TargetUserName\n', encoding='utf-8')
+		path, out = str(tmp_path / 'r.csv'), io.StringIO()
+		argv = ['--dir', etc, '--sourcetype', 'XmlWinEventLog', '--index', 'wineventlog', '--csv', path,
+			'--attached-field', 'XmlWinEventLog:EventCode', '--attached-field', 'XmlWinEventLog:user',
+			'--attached-fields-file', str(fields)]
+		assert r.main(argv + ['--indexed-as', 'original'], out) == 0
+		got = dict((x['object'], x) for x in csv.DictReader(open(path, encoding='utf-8')))
+		assert got['typed']['verdict'] == r.RUNS_AS_TYPED and got['typed']['edit'] == ''
+		assert got['failed']['verdict'] == r.CHECK_BY_HAND and 'EVAL-user' in got['failed']['reason']
+		assert 'attached fields not used' not in out.getvalue()
+		out = io.StringIO()
+		assert r.main(argv, out) == 0
+		assert 'attached fields not used' in out.getvalue()
+		assert dict((x['object'], x) for x in csv.DictReader(open(path, encoding='utf-8')))['typed']['verdict'] == \
+			r.NEEDS_TX
+		assert r.main(argv[:-1] + [str(tmp_path / 'missing.txt')], io.StringIO()) == 2
+		assert r.main(['--dir', etc, '--sourcetype', 'XmlWinEventLog', '--attached-field', 'other:x'], io.StringIO()) == 2
+
+	def test_rest_props(self):
+		fake = FakeSplunkd()
+		fake.props = {'XmlWinEventLog': {'FIELDALIAS-a': 'Computer AS dvc'}}
+		assert r.RestSource(fake).props_read() == [('XmlWinEventLog', {'FIELDALIAS-a': 'Computer AS dvc'})]
+
+		class Down(FakeSplunkd):
+			def call(self, method, path, params=None):
+				if path.endswith('/configs/conf-props'):
+					raise urllib.error.URLError('refused')
+				return FakeSplunkd.call(self, method, path, params)
+		src = r.RestSource(Down())
+		assert src.props_read() is None and src.indexed_as() is None

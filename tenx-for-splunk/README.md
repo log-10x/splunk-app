@@ -67,9 +67,10 @@ The app provides the infrastructure to:
   events with no message. Free-text search on these sources goes through `tx`. The search report
   ([Which Searches Change When a Source Moves](#which-searches-change-when-a-source-moves)) gives
   `needs tx` to each saved search, alert and dashboard panel over the moved sources whose search
-  terms contain a word or a field other than index, host, source, sourcetype and time, with the
-  search rewritten; a field search on an attached field runs as typed, as in the first bullet, and a
-  search typed in the search bar runs as written.
+  terms contain a word, with the search rewritten. A field search takes `needs tx` too, unless the
+  report is given the fields the Receiver attaches to every compact event of each sourcetype: a
+  search that reads only those fields then takes `runs as typed`. A search typed in the search bar
+  runs as written.
 - **Field and tag searches on a source without a profile.** Through `tx`, a field comparison, a tag
   or a `stats` expands every compact event in range, and so does a compiled alert with no keyword (see
   [Field and Tag Searches Through `tx` on a Source Without a Field Profile](#field-and-tag-searches-through-tx-on-a-source-without-a-field-profile)).
@@ -2365,6 +2366,8 @@ time terms before it, every other term after it.
 | limit | A shape this README lists as behaving differently on compact events; the reason quotes it |
 | not classified | A macro the tool cannot expand, `map`, `savedsearch`, a subsearch that writes search terms, a dashboard token without a default, or a shape not measured |
 | not affected | Reads none of the moved data |
+| runs as typed | With events indexed under their original sourcetype and `--attached-field` given: reads only fields listed as attached for each moved sourcetype it reads, and no word |
+| check by hand | The same, except for a part the report does not read; the reason names it, and the CSV file gives the search with `tx` |
 
 The search report reads the sourcetype compact events are indexed under from the props line in the
 configuration it reads, or from `--indexed-as tenx_encoded` or `--indexed-as original`. Without that
@@ -2385,12 +2388,48 @@ lists the searches that read them without `tx`.
 In both cases the report gives `needs tx` to a search over the moved data whose search terms contain a
 word, and to a search on fields other than index, host, source, sourcetype and time, with the search
 rewritten. With events indexed under their original sourcetype, it leaves a data-model search not
-classified, since which field profile the events came with is not in what it reads. On events
-indexed under their original sourcetype, a search on a field the profile attaches runs as typed and
-returns what raw returns (see [How Each Source Is Searched](#how-each-source-is-searched)); the
-report does not read which fields a profile attaches, and gives that search `needs tx` too. Through
-`tx`, such a search reads every compact event in range: `EventCode=4670` over 559,673 classic Windows
-events took 417.9 s through `tx` against 0.7 s on raw.
+classified, since which field profile the events came with is not in what it reads.
+
+On events indexed under their original sourcetype, a search on fields the profile attaches runs as
+typed and returns what raw returns (see [How Each Source Is Searched](#how-each-source-is-searched)).
+Through `tx`, such a search reads every compact event in range: `EventCode=4670` over 559,673 classic
+Windows events took 417.9 s through `tx` against 0.7 s on raw. The report does not read the profiles;
+it takes the attached fields from the person running it, each as `SOURCETYPE:FIELD`, the sourcetype
+ending at the last colon, with `--attached-field` as often as needed or one per line in a file named
+by `--attached-fields-file` (blank lines and lines starting with `#` are skipped). List a field only
+if the Receiver attaches it to every compact event of that sourcetype; `host`, `source`, `_time`,
+`tag`, `eventtype`, `punct`, `date_*` and other fields Splunk sets are refused.
+
+```sh
+python3 tenx-for-splunk/bin/tenx_search_report.py --dir <copy of etc> \
+  --sourcetype XmlWinEventLog --index wineventlog --indexed-as original \
+  --attached-field XmlWinEventLog:EventCode --attached-fields-file attached.txt --csv report.csv
+```
+
+With the list, a search that would take `needs tx` for its fields alone is read further. The report
+gives it `runs as typed` when the search has no word, returns no events (it has a `stats`, `chart`,
+`top` or `rare`, or a `table` or `fields` without `_raw`), reads only fields on the list for each
+moved sourcetype it reads, and uses only `stats`, `chart`, `eventstats`, `top`, `rare`, `table`,
+`fields`, `sort`, `where`, `eval`, `rename`, `search`, `head`, `tail`, `reverse` and `dedup`. A field it
+reads that is not on the list keeps `needs tx`, and so does a sourcetype with no field on the list.
+The report gives `check by hand`, with the reason, to a search that:
+
+- reads `host`, `source`, `splunk_server`, `_time` or `_indextime`;
+- reads the events' time or order: `timechart`, `bin`, `streamstats`, `latest()`, `first()` and the
+  like anywhere, and `dedup`, `head`, `tail` or `reverse` before its first `stats`, `chart`, `top`
+  or `rare`;
+- uses any other command, or a subsearch;
+- names fields by a wildcard, quotes or braces, or a sourcetype by a wildcard;
+- names no moved sourcetype, where only `--index` names what moves;
+- compares a field with `::`, or with a value that is not one word or number, such as
+  `Keywords="Audit Failure"`, `EventCode=46*` or an IP address;
+- reads a field that a props `EVAL-`, `FIELDALIAS-` or `LOOKUP-` setting computes at search time,
+  on the sourcetype's stanza or on any `source::`, `host::` or `default` stanza, or a field of a
+  sourcetype for which no props stanza was read, or when the props could not be read;
+- is a dashboard search that takes tokens.
+
+The list is read only when the events are indexed under their original sourcetype, from the props
+line or `--indexed-as original`; otherwise the report says it did not use it.
 
 The report of release 1.2.2 was checked on Splunk Enterprise 10.4.3 with the Windows add-on 12.0.0,
 the AWS add-on 8.3.1, the FortiGate add-on 1.6.10 and CIM 8.8.0, on 117 saved searches, 18 of them
