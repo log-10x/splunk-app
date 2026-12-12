@@ -4,8 +4,8 @@ tenxdictwarm: keeps the `tx` prefilter's template answers (tenx_dict_cache) curr
 The prefilter reads and writes tenx_dict_cache as the searching user, and only admin and sc_admin may
 read or write it (metadata/default.meta). Their searches use the kept answers, and so does Recompile
 Compiled Alerts (tenx_recompile_pass.KeptAnswers); a search by any other role reads every template
-record. The "Keep Template Answers" saved search runs this command on a schedule, with the access of
-the app's scheduled searches:
+record. The "Keep Template Answers" saved search, which ships unscheduled, runs this command on its
+schedule once it is scheduled, with the access of the app's scheduled searches:
 
 1. it reads, from _audit, the searches over its own time range that ran `tx` once, and takes the
    pieces of their words as the prefilter does (tenx_prefilter_parser: text_after_macro, Parser,
