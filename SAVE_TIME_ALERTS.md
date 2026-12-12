@@ -4,10 +4,11 @@ A scheduled alert runs on the server, where the dashboard hook never fires. The 
 compiles the alert's search once, when it is saved, into native SPL, and stores that. The
 scheduler then runs an ordinary saved search with no Python between it and the data.
 
-Only alerts created on the **Alerts** page or the `/tenx-alert` endpoint are
-compiled. An alert saved the usual way from the search page runs its search as written on
-every run: with the `tx` macro, its subsearches start the app's Python commands,
-`tenxprefilter` to find the templates that carry its words and `tenxjobfield` twice; with the
+Alerts created on the **Alerts** page or the `/tenx-alert` endpoint are compiled, and, once
+the **Compile Scheduled Searches** saved search is scheduled, the scheduled saved searches of
+every app ([Compiling every scheduled search](#compiling-every-scheduled-search)). Otherwise an
+alert saved the usual way from the search page runs its search as written on every run: with
+the `tx` macro, its subsearches start the app's Python commands, `tenxprefilter` to find the templates that carry its words and `tenxjobfield` twice; with the
 `| tx` or `| tenxsearch` command, every run proxies a nested job and writes each event out
 through Python. Compiling avoids that cost.
 
@@ -68,6 +69,58 @@ The same actions are available at the `/tenx-alert` REST endpoint:
 
 The search as written is stored on the saved search as `tenx_original_search`.
 
+## Compiling every scheduled search
+
+The **Compile Scheduled Searches** saved search compiles the scheduled saved searches of every app,
+such as the detections of a content app, with no step for each search. It ships unscheduled.
+Scheduling it (**Settings > Searches, reports, and alerts**, **Edit Schedule**) turns it on; it then
+runs `| tenxcompile skip_unchanged=true` at minutes 8, 23, 38 and 53 of every hour.
+
+A run lists the scheduled, enabled saved searches of every app that the user it runs as can see, and
+compiles each one the app does not manage yet in the app it lives in, as the `/tenx-alert` endpoint does
+with `app` and `owner`. It leaves alone a search that calls `tx`, `tenxsearch` or a `tenx-` macro, a
+real-time search, an accelerated report, the app's own saved searches, and a search whose
+`tenx_auto_compile` is `off`.
+
+| Compile | What the run does |
+|---|---|
+| NATIVE, clean or flagged only for the reasons below | Writes the compiled search |
+| PASSTHROUGH, not flagged | Leaves the search as written |
+| NATIVE flagged for another reason, PASSTHROUGH flagged, REJECTED | Leaves the search as written, and lists it on the Health page |
+| RETRYABLE | Leaves the search to the next run |
+
+A run applies these review reasons without a person: `NOT`, no keyword terms, every keyword negated or
+cut short, a keyword's lookup cut short, and no template matching a keyword. Each names a cost of a
+compile that returns the events the search returns: the compiled search reads more compact events, or
+matches a word as a variable value until a template carries it. A field condition depends on the expanded
+event carrying the field. A run applies it only where the compiled search runs the field replay of the
+original sourcetypes, which gives the expanded event their extractions, aliases, calculated fields and
+lookups (see [Fields of the Original Sourcetype](tenx-for-splunk/README.md#fields-of-the-original-sourcetype)).
+Without the replay, a field that only one of those rules gives is absent and the search would find
+nothing, so a person decides. A PASSTHROUGH that names or reads compact events would run on their
+compact text, and is never written by a run.
+
+To write a search, a run stores `tenx_original_search`, `tenx_compiled_search`, the reasons it applied as
+`tenx_confirmed_review`, and `tenx_auto_compile = applied`, then the compiled search, through the
+`configs/conf-savedsearches` and `saved/searches` endpoints of the saved search's own app and owner, with
+the rights of the user the run runs as. When the search write fails, the four keys are emptied again.
+**Recompile Compiled Alerts** then keeps the search current, and applies a later compile flagged only for
+the reasons a run applies. A search a person edits after a run compiled it is compiled from its new text at
+the next run.
+
+A run takes the record `recompile_lock` as Recompile Compiled Alerts does, so the two never write at once,
+and stops after listing the searches when nothing it reads changed since its last full run, by the same
+test. It returns one row for each search it compiled or looked at: app, owner, name, strategy, action
+(`compiled`, `passed`, `listed`, `retry` or `error`) and reason. `| tenxcompile dry_run=true` returns the
+same rows and writes nothing. `app=<app>` and `names="<wildcard>"` limit a run to the saved searches of one
+app, or whose names match; such a run records nothing for Health or for the next scheduled run.
+
+`| tenxcompile restore=all` puts back every search a run compiled, and
+`| tenxcompile restore="<name>" app=<app>` one compiled search: its `tenx_original_search` becomes its
+search again, unless a person edited it since, the other three keys are emptied, and `tenx_auto_compile` is
+set to `off`, so later runs leave it as written. Setting `tenx_auto_compile = off` on any saved search keeps runs
+away from it.
+
 ## Strategies
 
 | Strategy | When | Stored | HTTP |
@@ -86,7 +139,7 @@ index=main sourcetype=tenx_encoded ("payment" OR ("~h_pay" OR "~h_pay2")) AND ("
 | eval tenx_passed=if(match(_raw, "^~"), null(), 1) | `tenx-inflate`
 | `tenx-whole-hide` | fields - _kv | extract | `tenx-whole-restore`
 | eval tenx_xml=if(match(_raw, "^\s*<"), _raw, null()) | spath input=tenx_xml
-| fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars
+| fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars, tenx_hint
 | search payment declined
 ```
 
@@ -103,7 +156,7 @@ A field condition is applied after expansion, on the fields those steps give the
 event:
 
 ```spl
-... | fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars | search level=error | search payment
+... | fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars, tenx_hint | search level=error | search payment
 ```
 
 `NOT` is applied after expansion as well: `payment NOT declined` prefilters on `payment`

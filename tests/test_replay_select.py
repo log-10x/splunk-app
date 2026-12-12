@@ -694,7 +694,7 @@ class TestTheMacros:
 	def test_tx_reads_the_plan_right_before_the_replay_and_removes_it_after(self):
 		d = macros().get('tx', 'definition')
 		assert '| `tenx-replay-plan` | eval tenx_hide_others=1 | `tenx-replay` |' in d
-		assert 'tenx_compact_raw, tenx_rst, tenx_asis, tenx_hash, tenx_var_0, tenx_vars, tenx_nd* |' in d
+		assert 'tenx_compact_raw, tenx_rst, tenx_asis, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*, tenx_hint |' in d
 		assert 'AND isnull(tenx_ndnotags)' in macros().get('tenx-replay-tags', 'definition')
 		# the plan step puts the word marks on the events, so the wildcard step reads them without a subsearch
 		assert d.endswith(' | `tenx-wild` | search *')

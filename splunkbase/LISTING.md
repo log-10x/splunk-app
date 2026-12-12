@@ -178,7 +178,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.3.9, read from the package |
+| Version | 1.3.10, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8.0 (Splunk Enterprise 10.4.3, Splunk Cloud Platform 10.7) and 8.9.0 (Splunk Cloud Platform 10.8) |
 | Log10x Receiver | 1.1.181 through 1.1.183 |
@@ -198,6 +198,13 @@ Splunk Cloud Platform.
 **Release notes**
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
+
+1.3.10:
+
+> - The saved search Compile Scheduled Searches, once scheduled, compiles the scheduled, enabled saved searches of every app in the app each lives in. Each search as written is kept in `tenx_original_search`, and Recompile Compiled Alerts keeps the compiled search current. It ships unscheduled.
+> - The pass writes a compile that is clean, or flagged only for its cost or for field conditions the field replay serves. Health lists the searches it left as written.
+> - `| tenxcompile restore=all` puts back every search the pass compiled, and `restore=<name>` one of them.
+> - A compact event carries the field `tenx_hint`, which says how to read its text. `tx` and the compiled searches remove the field from the events they expand.
 
 1.3.9:
 
@@ -268,14 +275,13 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 ## Checks run on this package
 
-The 1.3.9 unit tests ran on this release's code from the repository. The offline template hash check
-ran on the 1.3.8 code, and 1.3.9 changes none of the files it runs. Package 1.3.8 passed AppInspect when
-it was uploaded to Splunkbase; 1.3.9 is that package with the compile endpoint changes in its release
-notes. Each other row names the package it ran on.
+The 1.3.10 unit tests ran on this release's code from the repository. The offline template hash check
+ran on the 1.3.8 code, and no later release changes the files it runs. Package 1.3.9 passed AppInspect when
+it was uploaded to Splunkbase; 1.3.10 is that package with the changes in its release notes. Each other row names the package it ran on.
 
 | Check | Result |
 |---|---|
-| 1.3.9 unit tests | 3,190 passed |
+| 1.3.10 unit tests | 3,243 passed |
 | 1.3.8 as packaged on Splunk Cloud Platform 10.8.0.2, one node, installed on a stack whose indexes held the sets below and whose template store was empty | installed version 1.3.8; every shipped setting, view and access rule read back through REST equals the package, with the template answer cache readable by admin and sc_admin only; the first Consume KV run after the install read the 14,743 template records in the index and stored 7,325 templates in 9.7 s; the template hash check passes on 500 of 500 sampled stored records; Template Store Integrity returns no row; on each of the 10 indexes holding compact events, over its latest 20,000 events or fewer (468 to 24,688), `tx` returns as many events as the typed search and leaves none compact; of two Recompile Compiled Alerts runs started at once, one compiled and one ended as busy; no ERROR line in the app's logs, or in `splunkd.log` naming the app, after the install |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
@@ -335,7 +341,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.9.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.10.tar.gz tenx-for-splunk
 ```
 
 ### Submitting

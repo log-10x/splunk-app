@@ -1,5 +1,5 @@
-# Keys the Log10x App adds to saved searches it compiles (the Compile Alert view and the
-# /tenx-alert endpoint). See SAVE_TIME_ALERTS.md in the app's repository.
+# Keys the Log10x App adds to saved searches it compiles (the Compile Alert view, the
+# /tenx-alert endpoint and the Compile Scheduled Searches pass). See SAVE_TIME_ALERTS.md in the app's repository.
 #
 [<stanza name>]
 tenx_original_search = <string>
@@ -9,6 +9,11 @@ tenx_original_search = <string>
 tenx_compiled_search = <string>
 * The compiled search the app last wrote into the "search" setting. When the two differ,
   someone edited the alert by hand, and recompiling leaves it unchanged.
+
+tenx_auto_compile = applied|off
+* applied: the Compile Scheduled Searches pass compiled this saved search. Recompiling it applies
+  a result flagged only for the reasons that pass applies.
+* off: the pass leaves this saved search as written. Its restore sets it.
 
 tenx_confirmed_review = <string>
 * The review its owner confirmed with "Confirm and save": a digest of the search as written

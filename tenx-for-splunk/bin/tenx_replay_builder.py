@@ -553,10 +553,15 @@ def pattern_regex(pattern):
 	return '/'.join(out)
 
 
+# This app's hint on events that carry tenx_sourcetype (props.conf [source::...]): not a rule of the original data.
+HINT_RULE = 'EVAL-tenx_hint'
+
+
 class Stanza(object):
 	"""One props stanza, holding only its search-time rules."""
 
 	def __init__(self, name, settings, default_settings=None):
+		settings = dict((k, v) for k, v in settings.items() if k != HINT_RULE)
 		self.name = name
 		default_settings = default_settings or {}
 		if name == 'default':

@@ -230,6 +230,27 @@
         <option name="count">20</option>
       </table>
     </panel>
+    <panel depends="$show_left$">
+      <title>Scheduled searches the compile pass left as written: $left_count$</title>
+      <table>
+        <description>From the last full run of Compile Scheduled Searches: saved searches whose compile is flagged for a reason a person decides, that name or read compact events without compiling, or that do not compile. Each runs its search as written.</description>
+        <search>
+          <query>| inputlookup tenx-kv-state-lookup | where _key="compile_scheduled_listed" AND records&gt;0 | eval "Last run"=strftime(updated, "%Y-%m-%d %H:%M:%S") | mvexpand searches | rename searches as "Saved search and reason", records as Searches | table "Last run" Searches "Saved search and reason"</query>
+          <done>
+            <condition match="'job.resultCount' == 0">
+              <unset token="show_left"></unset>
+            </condition>
+            <condition>
+              <set token="left_count">$result.Searches$</set>
+              <set token="show_left">1</set>
+            </condition>
+          </done>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
+        <option name="count">20</option>
+      </table>
+    </panel>
     <panel depends="$show_masked$">
       <title>Source types with index-time masks in this search head's props</title>
       <table>

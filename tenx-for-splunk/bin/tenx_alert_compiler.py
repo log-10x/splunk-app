@@ -121,9 +121,12 @@ class AlertCompileResult:
 	review_codes : tuple of str
 		One code per review reason (the REVIEW_* constants), sorted: what a confirmation covers
 		(tenx_alert_persist.confirmation).
+	replayed : bool
+		True when every compiled search in compiled_search runs the field replay of a covered original
+		sourcetype (tenx_search_builder.BuildResult.replayed).
 	"""
 	def __init__(self, strategy, compiled_search, original_search, state=None, needs_review=False, reason=None,
-				 review_codes=()):
+				 review_codes=(), replayed=False):
 		self.strategy = strategy
 		self.compiled_search = compiled_search
 		self.original_search = original_search
@@ -131,6 +134,7 @@ class AlertCompileResult:
 		self.needs_review = needs_review
 		self.reason = reason
 		self.review_codes = tuple(sorted(set(review_codes)))
+		self.replayed = replayed
 
 	@property
 	def storable(self):
@@ -331,6 +335,7 @@ class TenxAlertCompiler:
 		is genuinely storable, but a human should confirm it before scheduling.
 		"""
 		compiled = _normalize_native(result.resolved)
+		replayed = bool(getattr(result, 'replayed', False))
 		review_reasons = []
 		codes = []
 
@@ -375,9 +380,9 @@ class TenxAlertCompiler:
 		if review_reasons:
 			return AlertCompileResult(
 				AlertStrategy.NATIVE, compiled, original, result.state,
-				needs_review=True, reason="; ".join(review_reasons), review_codes=codes)
+				needs_review=True, reason="; ".join(review_reasons), review_codes=codes, replayed=replayed)
 
-		return AlertCompileResult(AlertStrategy.NATIVE, compiled, original, result.state)
+		return AlertCompileResult(AlertStrategy.NATIVE, compiled, original, result.state, replayed=replayed)
 
 	@staticmethod
 	def _prefilter_reasons(result, codes):
