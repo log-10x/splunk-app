@@ -867,6 +867,14 @@ upgraded in either order.
 The first run of Consume KV after an upgrade reads every template record in the index again and
 checks each stored text against its hash (see [Template Store Integrity](#template-store-integrity)).
 
+Where the app is uninstalled and the new package then installed, the way an uploaded app was
+replaced on a Splunk Cloud Platform trial stack, Splunk removes the app's KV collections and local
+settings with the app, and the template records stay in the template index. The first run of
+Consume KV after the install stores them again: on a Splunk Cloud Platform 10.8.0.2 trial that
+run, seven minutes after the install, read the 14,743 template records in the index and stored
+7,325 templates in 9.7 seconds. Until that run, `tx` returns compact events as indexed. Set the
+`tenx-events` macro again, as in step 6, with any other setting the app held in `local/`.
+
 Where the `tenx-events` macro was never set, the pages and `tx` read the indexes each role
 searches by default; set it to the compact index. A `tenx-events` macro set before the upgrade
 keeps its value. Add `tenx_sourcetype::*` to its sourcetype clause, as in the default, so
