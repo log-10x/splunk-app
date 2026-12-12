@@ -238,10 +238,11 @@ class TestTheSchedule:
 		c.read(os.path.join(APP, 'default', name))
 		return c
 
-	def test_scheduled_and_declared(self):
+	def test_shipped_unscheduled_and_declared(self):
 		saved = self.conf('savedsearches.conf')
 		assert saved.get('Keep Template Answers', 'search').strip() == '| tenxdictwarm'
-		assert saved.get('Keep Template Answers', 'enableSched') == '1'
+		assert saved.get('Keep Template Answers', 'enableSched') == '0'
+		assert saved.get('Keep Template Answers', 'cron_schedule') == '11-59/15 * * * *'
 		assert saved.get('Keep Template Answers', 'dispatch.earliest_time') == '-20m'
 		assert self.conf('commands.conf').get('tenxdictwarm', 'filename') == 'tenx_dict_warm.py'
 		assert self.conf('searchbnf.conf').get('tenxdictwarm-command', 'usage') == 'private'
