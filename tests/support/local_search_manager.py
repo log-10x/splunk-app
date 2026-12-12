@@ -83,7 +83,40 @@ def split_pipes(spl):
 class LocalSplParser:
 	"""Local stand-in for TenxSearchManager.parse_search_string."""
 
-	def parse_search_string(self, search, parse_only=False):
+	# {app or None for every app: {macro name: definition}}: the macros parse_search_string expands, as
+	# splunkd's parser expands the ones the namespace it is called in can see. A call to a macro with no
+	# definition is left as written, or with strict_macros fails the parse the way splunkd refuses it.
+	macros = {}
+	strict_macros = False
+	last_parse_error = None
+
+	def expand(self, search, app=None):
+		definitions = dict(self.macros.get(None, {}))
+		definitions.update(self.macros.get(app, {}) if app else {})
+		missing = []
+
+		def one(match):
+			if match.group(1) in definitions:
+				return definitions[match.group(1)]
+			missing.append(match.group(1))
+			return match.group(0)
+
+		for _ in range(5):
+			# Quoted text is left alone, as splunkd leaves the macro calls in a map command's search="...".
+			expanded = re.sub(r'"(?:\\.|[^"\\])*"|`([^`]+)`', lambda m: one(m) if m.group(1) else m.group(0), search)
+			if expanded == search:
+				break
+			search = expanded
+
+		return search, missing
+
+	def parse_search_string(self, search, parse_only=False, app=None):
+		search, missing = self.expand(search, app)
+
+		if missing and self.strict_macros:
+			self.last_parse_error = "The search specifies a macro '%s' that cannot be found." % missing[0]
+			return None
+
 		commands = []
 
 		for part in split_pipes(search):

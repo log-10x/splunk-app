@@ -69,9 +69,9 @@ def _command_search(search):
 
 # Handler-control form keys that must NOT be forwarded as saved-search attributes.
 # `search` is replaced by the compiled SPL; `name` is the target stanza; `confirm` gates
-# needs_review application; `action` selects recompile vs compile; `method`/`output_mode` are
-# transport, not alert config.
-CONTROL_KEYS = frozenset(['search', 'name', 'confirm', 'action', 'method', 'output_mode'])
+# needs_review application; `action` selects recompile vs compile; `app`/`owner` name the namespace
+# the saved search is written in; `method`/`output_mode` are transport, not alert config.
+CONTROL_KEYS = frozenset(['search', 'name', 'confirm', 'action', 'method', 'output_mode', 'app', 'owner'])
 
 # The saved-search attribute under which we stash the human-authored original, so the alert
 # can be recompiled later (when new templates arrive) and the UI can show what the user typed.

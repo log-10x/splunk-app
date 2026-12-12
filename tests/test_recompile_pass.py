@@ -288,10 +288,10 @@ def test_a_rejected_alert_leaves_the_pass_recorded_and_the_next_one_skipped():
 		def __init__(self, inner, source):
 			self.inner, self.source, self.builder = inner, source, inner.builder
 
-		def compile(self, source):
+		def compile(self, source, app=None):
 			if source == self.source:
 				return AlertCompileResult(AlertStrategy.REJECTED, None, source, reason='search is too complex')
-			return self.inner.compile(source)
+			return self.inner.compile(source, app)
 
 	splunk = Splunk()
 	before = [s['search'] for s in splunk.stanzas]

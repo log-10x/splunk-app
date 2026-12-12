@@ -19,6 +19,10 @@ Request Body (form-encoded):
     name   : the saved-search stanza to create/update (required to apply; optional for a
              dry-run compile that only returns the candidate)
     confirm: "true" to apply a needs_review candidate anyway (default: do not apply it)
+    app    : the app the saved search lives in (default: the app of the request path). The search
+             is parsed there, so its macros are that app's, and the saved search is written there.
+    owner  : the owner of the saved search (default: the owner of the request path, or the calling
+             user when the path names nobody)
     <any other key> : forwarded verbatim as a saved-search attribute (cron_schedule,
              alert_type, alert.track, actions, dispatch.earliest_time, is_scheduled, ...)
 
@@ -97,6 +101,16 @@ tenx_util.setup_logger('tenx_alert_handler', logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def target_namespace(form, ns, user):
+	"""
+	(app, owner) of the saved search a compile writes: the `app` and `owner` arguments, else the request
+	path's. A path that names nobody, as an app-shared call posts to, leaves the owner to the calling user.
+	"""
+	app = form.get('app') or ns.get('app') or APP_NAME
+	owner = form.get('owner') or (ns.get('user') if ns.get('user') not in (None, '', 'nobody', '-') else None) or user
+	return app, owner
+
+
 class TenxAlertHandler(PersistentServerConnectionApplication):
 	"""
 	REST handler that compiles a search at save time and writes it to a saved search.
@@ -130,11 +144,13 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 		except Exception:
 			return str(http_error)
 
-	def write_tenx_metadata(self, server_connection, user, name, original_search, compiled_search, confirmed=None):
-		tenx_alert_recompile.write_tenx_metadata(server_connection, user, name, original_search, compiled_search, confirmed)
+	def write_tenx_metadata(self, server_connection, user, name, original_search, compiled_search, confirmed=None,
+			app=APP_NAME):
+		tenx_alert_recompile.write_tenx_metadata(server_connection, user, name, original_search, compiled_search, confirmed,
+			app=app)
 
-	def write_saved_search(self, server_connection, user, name, data):
-		return tenx_alert_recompile.write_saved_search(server_connection, user, name, data)
+	def write_saved_search(self, server_connection, user, name, data, app=APP_NAME):
+		return tenx_alert_recompile.write_saved_search(server_connection, user, name, data, app)
 
 	def recompile_all(self, server_connection, user, compiler):
 		"""Recompiles the managed alerts visible to `user`; see tenx_alert_recompile."""
@@ -200,8 +216,9 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 
 			name = form.get('name')
 			confirm = str(form.get('confirm', '')).lower() == 'true'
+			app, owner = target_namespace(form, in_string_json.get('ns') or {}, user)
 
-			result = compiler.compile(original_search)
+			result = compiler.compile(original_search, app=app)
 
 			logger.info("Compiled alert - name={} strategy={} needs_review={} reason={}".format(
 				name, result.strategy.name, result.needs_review, result.reason))
@@ -218,7 +235,7 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 				# Write the saved search first (a create must exist before its stanza can take the
 				# conf-only metadata keys). If THIS fails, nothing was applied.
 				try:
-					write_result = self.write_saved_search(server_connection, user, name, data)
+					write_result = self.write_saved_search(server_connection, owner, name, data, app)
 				except urllib.error.HTTPError as write_error:
 					# Splunk rejected the write (e.g. an incomplete alert spec). Surface its real
 					# status and message rather than collapsing it into an opaque 500 - the compile
@@ -242,7 +259,7 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 				confirmed = tenx_alert_persist.confirmation(result) if result.needs_review else ''
 				try:
 					self.write_tenx_metadata(
-						server_connection, user, name, result.original_search, result.compiled_search, confirmed)
+						server_connection, owner, name, result.original_search, result.compiled_search, confirmed, app)
 				except urllib.error.HTTPError as meta_error:
 					detail = self._read_error_body(meta_error)
 					logger.warning("Metadata stash failed - name={} status={} detail={}".format(

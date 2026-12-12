@@ -520,13 +520,13 @@ class TenxSearchManager:
 
 		return dml_results, truncated
 
-	def parse_search_string_url(self):
+	def parse_search_string_url(self, app=None):
 		"""
-		Returns the base url for parsing a search string a new search job.
+		Returns the base url for parsing a search string a new search job, in `app` when given.
 		"""
-		return '/servicesNS/' + self.server_connection.user + '/' + self.app + '/search/parser'
+		return '/servicesNS/' + self.server_connection.user + '/' + (app or self.app) + '/search/parser'
 
-	def parse_search_string(self, search, parse_only=False):
+	def parse_search_string(self, search, parse_only=False, app=None):
 		"""
 		splunkd's parse of `search`, or None when it fails. When splunkd refuses the search (HTTP
 		400: an unknown command, a macro whose validation fails), its message is kept in
@@ -540,7 +540,7 @@ class TenxSearchManager:
 				data['parse_only'] = 'true'
 
 			# Note: The search parser endpoint requires POST method
-			return self.server_connection.post(self.parse_search_string_url(), data)
+			return self.server_connection.post(self.parse_search_string_url(app), data)
 		except urllib.error.HTTPError as e:
 			self.last_parse_error = splunkd_message(e)
 			logger.error("Failed parsing search {} - {} ({}).".format(search, e, self.last_parse_error), exc_info=1)

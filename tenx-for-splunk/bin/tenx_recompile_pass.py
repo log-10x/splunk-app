@@ -94,7 +94,7 @@ CONSUME_FIELDS = ('version_since', 'dict_reset')
 # could use it.
 PARSE_INPUTS = (('macros', re.compile(r'`')), ('eventtypes', re.compile(r'eventtype', re.I)),
 	('tags', re.compile(r'tag', re.I)))
-STANZA_FIELDS = ('name', 'owner', 'search', tenx_alert_persist.ORIGINAL_SEARCH_KEY,
+STANZA_FIELDS = ('name', 'owner', 'app', 'search', tenx_alert_persist.ORIGINAL_SEARCH_KEY,
 	tenx_alert_persist.COMPILED_SEARCH_KEY, tenx_alert_persist.CONFIRMED_REVIEW_KEY)
 
 
@@ -148,7 +148,8 @@ class LastPass:
 		"""Digest of the name and settings of every stanza of a conf the parser reads, as the pass's user sees them."""
 		if name not in self._confs:
 			user = urllib.parse.quote(getattr(self.server_connection, 'user', None) or 'nobody', safe='')
-			res = self.server_connection.get('/servicesNS/%s/%s/configs/conf-%s' % (user, APP_NAME, name), {'count': 0})
+			# Every app's: a managed alert parses in the app it lives in.
+			res = self.server_connection.get('/servicesNS/%s/-/configs/conf-%s' % (user, name), {'count': 0})
 			self._confs[name] = digest(sorted([e.get('name'), dict((k, v) for k, v in (e.get('content') or {}).items()
 				if not k.startswith('eai:'))] for e in res.get('entry', []) or []))
 		return self._confs[name]

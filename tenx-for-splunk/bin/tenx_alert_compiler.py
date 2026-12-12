@@ -264,9 +264,10 @@ class TenxAlertCompiler:
 		except AttributeError:
 			pass
 
-	def compile(self, user_search):
+	def compile(self, user_search, app=None):
 		"""
-		Compiles user_search for use as a scheduled alert.
+		Compiles user_search for use as a scheduled alert. `app`: the app the alert lives in, whose
+		namespace the search is parsed in, so its macros are the ones the alert runs with.
 
 		Returns an AlertCompileResult. Never raises: a compiler-internal failure is reported
 		as a REJECTED result rather than propagated, so a bad single alert can't abort a
@@ -280,7 +281,7 @@ class TenxAlertCompiler:
 				reason="empty search")
 
 		try:
-			result = self.builder.build(original)
+			result = self.builder.build(original, app) if app else self.builder.build(original)
 		except Exception as e:
 			logger.warning("Alert compile failed for {!r} - {}.".format(original, e), exc_info=1)
 			return AlertCompileResult(
@@ -290,7 +291,7 @@ class TenxAlertCompiler:
 		state = result.state
 
 		if state == ResolvedState.SUCCESS:
-			if result.engaged:
+			if result.engaged or result.nested_engaged:
 				return self._compile_native(original, result)
 
 			return self._compile_passthrough(original, result)
@@ -353,26 +354,10 @@ class TenxAlertCompiler:
 				"the prefilter, so the compiled search is correct but scans wider. Compiling again "
 				"on a less busy instance may restore it")
 
-		if result.no_prefilter:
-			codes.append(REVIEW_NO_PREFILTER)
-			review_reasons.append(
-				"none of this alert's keywords restricts the compact events (each is negated, "
-				"could be text printed from a timestamp, or its template lookup was cut short), so the compiled search scans the entire "
-				"compact sourcetype on every run and applies the keywords after expansion")
-		elif not result.has_search_terms:
-			# No keyword search terms at all (a field-only search like 'status=500', or no
-			# filter beyond sourcetype) means no DML probe ever ran, so the compiled search
-			# carries no hash prefilter - it scans the entire compact sourcetype every run.
-			codes.append(REVIEW_NO_KEYWORDS)
-			review_reasons.append(
-				"this alert has no keyword search terms, so the compiled search has no hash "
-				"prefilter and scans the entire compact sourcetype on every run")
-		elif result.no_dml_results:
-			codes.append(REVIEW_NO_TEMPLATE)
-			review_reasons.append(
-				"no message type currently matches these terms; this alert will only fire "
-				"if a term appears as a variable value, not as template text. Confirm "
-				"that is the intent, or recompile once a matching template exists")
+		# The prefilter reasons are about the leading search, which runs as written when only a search nested
+		# after it reads compact events.
+		if result.engaged:
+			review_reasons.extend(self._prefilter_reasons(result, codes))
 
 		# Field conditions filter post-inflate on the fields the decoded text gets from the event's
 		# own extraction (key=value pairs and JSON) and, for XML text, from spath. That works, but
@@ -393,6 +378,31 @@ class TenxAlertCompiler:
 				needs_review=True, reason="; ".join(review_reasons), review_codes=codes)
 
 		return AlertCompileResult(AlertStrategy.NATIVE, compiled, original, result.state)
+
+	@staticmethod
+	def _prefilter_reasons(result, codes):
+		"""The review reasons about the leading search's prefilter; their codes are added to `codes`."""
+		if result.no_prefilter:
+			codes.append(REVIEW_NO_PREFILTER)
+			return ["none of this alert's keywords restricts the compact events (each is negated, "
+				"could be text printed from a timestamp, or its template lookup was cut short), so the compiled search scans the entire "
+				"compact sourcetype on every run and applies the keywords after expansion"]
+
+		if not result.has_search_terms:
+			# No keyword search terms at all (a field-only search like 'status=500', or no
+			# filter beyond sourcetype) means no DML probe ever ran, so the compiled search
+			# carries no hash prefilter - it scans the entire compact sourcetype every run.
+			codes.append(REVIEW_NO_KEYWORDS)
+			return ["this alert has no keyword search terms, so the compiled search has no hash "
+				"prefilter and scans the entire compact sourcetype on every run"]
+
+		if result.no_dml_results:
+			codes.append(REVIEW_NO_TEMPLATE)
+			return ["no message type currently matches these terms; this alert will only fire "
+				"if a term appears as a variable value, not as template text. Confirm "
+				"that is the intent, or recompile once a matching template exists"]
+
+		return []
 
 	def _compile_passthrough(self, original, result):
 		"""

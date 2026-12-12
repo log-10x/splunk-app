@@ -86,7 +86,8 @@ import tenx_util
 # Grammar for parsing a search command.
 #
 spl_grammar = Grammar(
-	# Not supported: tag=... specifiers, and a backslash inside STR_CHAR.
+	# Not supported: tag=... specifiers, and a backslash in an unquoted keyword (STR_CHAR). A backslash
+	# escapes the next character in a quoted string and in an unquoted field value (ESCAPED).
 	"""
 	search					= "search" (WS+ logical_expression)?
 
@@ -105,10 +106,10 @@ spl_grammar = Grammar(
 	field_modifier			= (field_cmp / field_in_list)
 
 	field_cmp				= field_name WS* value_cmp WS* field_value
-	field_in_list			= field_name WS+ "IN" WS+ "(" WS* field_value (WS* "," WS* field_value)* ")"
+	field_in_list			= field_name WS+ "IN" WS* "(" WS* field_value (WS* "," WS* field_value)* (WS* ",")? WS* ")"
 
 	field_name				= FIELD_CHAR+
-	field_value				= (Q_STRING / FIELD_VALUE_CHAR+)
+	field_value				= (Q_STRING / (ESCAPED / FIELD_VALUE_CHAR)+)
 
 	search_modifier			= (index_specifier / sourcetype_specifier / host_specifier / source_specifier / eventtype_specifier / eventtypetag_specifier / hosttag_specifier / time_specifier)
 	time_specifier			= ("_index_earliest" / "_index_latest" / "earliest" / "latest") value_separator term
@@ -135,10 +136,12 @@ spl_grammar = Grammar(
 	NON_ZERO_DIG		= ~"[1-9]"
 	ANY_DIG				= ~"[0-9]"
 
-	WS					= ~"[\x20\x09]+"
+	WS					= ~"[\\x20\\x09\\x0a\\x0d]+"
 
-	Q_STRING			= QOATATION_CHAR (" " / SPECIAL_CHAR / STR_CHAR)* QOATATION_CHAR
+	Q_STRING			= QOATATION_CHAR (ESCAPED / Q_CHAR)* QOATATION_CHAR
 	QOATATION_CHAR		= "\\\x22"
+	Q_CHAR				= ~r"[^\\x22\\x5c]"
+	ESCAPED				= "\\\\" ~"."s
 
 	STR_CHAR			= ("!" / ~r"[\\u0023-\\u0027]"u / ~r"[\\u002A-\\u005A]"u / ~r"[\\u005E-\\uFFFF]"u)
 	FIELD_VALUE_CHAR	= ("!" / ~r"[\\u0023-\\u0027]"u / ~r"[\\u002A-\\u002B]"u / ~r"[\\u002D-\\u005A]"u / ~r"[\\u005E-\\uFFFF]"u)
@@ -325,32 +328,18 @@ def union(specifier_lists):
 	Returns the "union" between the lists of specifiers provided.
 
 	Retains the notion that None is an "illegal state" of things, by returning None if even a single
-	list in specifier_lists is None
+	list in specifier_lists is None. An OR of an operand that names the specifier with one that does not,
+	in either order ("sourcetype=a OR index=b"), lets every value through, which is None too.
 	"""
-	result = []
-	seen_non_empty_list = False
+	if any(specifier_list is None for specifier_list in specifier_lists):
+		return None
 
-	for specifier_list in specifier_lists:
-		if specifier_list is None:
-			return None
+	named = [specifier_list for specifier_list in specifier_lists if specifier_list]
 
-		if len(specifier_list) == 0:
-			if seen_non_empty_list:
-				# We don't allow union with empty stuff, as this implies someone did some weird search like
-				# "sourcetype=my_source OR index=my_index", in which case all specifiers are actually possible.
-				#
-				return None
+	if named and len(named) != len(specifier_lists):
+		return None
 
-			continue
-
-		seen_non_empty_list = True
-
-		if result:
-			result.extend(specifier_list)
-		else:
-			result = specifier_list[:]
-
-	return list(set(result))
+	return list(set(value for specifier_list in named for value in specifier_list))
 
 
 class SpecifierFinder:
@@ -523,13 +512,18 @@ class TenxSearchAstNode(TenxAstNode):
 		"""
 		return [child for child in self.children if child.search_node_type == child_type]
 
-	def get_passing_specifiers(self, specifier):
+	def get_passing_specifiers(self, specifier, skip=()):
 		"""
-		Returns a list of the specific specifiers that the search represented by this ast might allow.
+		Returns a list of the specific specifiers that the search represented by this ast might allow,
+		read without the top-level children in `skip`.
 
 		See SpecifierFinder.process for more info.
 		"""
 		finder = SpecifierFinder(specifier)
+
+		if skip:
+			kept = [child for child in self.children if child not in skip]
+			return finder.process(TenxSearchAstNode(self.rule_type, self.text, self.start, self.end, kept, self.debug))
 
 		return finder.process(self)
 
