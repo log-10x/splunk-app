@@ -233,8 +233,10 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 				data = tenx_alert_persist.build_saved_search_data(form, result)
 
 				# Write the saved search first (a create must exist before its stanza can take the
-				# conf-only metadata keys). If THIS fails, nothing was applied.
+				# conf-only metadata keys). If THIS fails, nothing was applied. An existing shared search is
+				# written through nobody's namespace, so it changes itself and gets no private copy.
 				try:
+					owner, app = tenx_alert_recompile.saved_search_namespace(server_connection, owner, name, app)
 					write_result = self.write_saved_search(server_connection, owner, name, data, app)
 				except urllib.error.HTTPError as write_error:
 					# Splunk rejected the write (e.g. an incomplete alert spec). Surface its real
@@ -268,7 +270,7 @@ class TenxAlertHandler(PersistentServerConnectionApplication):
 
 			return {'payload': decision.payload, 'status': decision.status}
 		except Exception as e:
-			logger.error("Unexpected error in tenx alert handler - {}.".format(e), exc_info=1)
-			return {'payload': str(e), 'status': 500}
+			logger.error("Unexpected error in tenx alert handler - {!r}.".format(e), exc_info=1)
+			return {'payload': "10x: the request could not be handled. See tenx_alert_handler.log.", 'status': 500}
 		finally:
 			logger.info("Total runtime - {}ms".format(tenx_util.current_time_ms() - start_time))

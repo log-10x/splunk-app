@@ -46,7 +46,7 @@ run compiles every alert. An alert whose search does not compile keeps its last 
 form and is compiled again when one of these inputs changes. A run reads the templates once for each distinct word of the alerts,
 or takes the answer the `tx` prefilter keeps for the word where that answer is complete and
 gives what the read gives, and every alert compiles to the text a read of its own gives. For each such alert, a run writes only the saved search's `search` text and
-its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace and the alert's app, and only
+its `tenx_original_search` and `tenx_compiled_search` keys, in the alert's app and the namespace of its own scope (`nobody` for an alert shared with its app or with every app, the owner for a private one), and only
 while that text still equals the compiled form the app last wrote: it applies a new compile
 that differs from that form when the compile is clean, or when each reason it is flagged for
 was confirmed for the same search, and it removes a `search` command stored ahead of the
@@ -64,7 +64,7 @@ The same actions are available at the `/tenx-alert` REST endpoint:
 |---|---|
 | `POST search=... name=... <alert attributes>` | Compiles and saves the alert |
 | the same with `confirm=true` | Saves a result flagged for review, and stores the reasons confirmed |
-| the same with `app=... owner=...` | Reads the search's macros in that app and saves the alert there for that owner; without them, the app and owner of the request path, and this app for the caller when the path names none |
+| the same with `app=... owner=...` | Reads the search's macros in that app and saves the alert there for that owner, or, when that owner sees a saved search of that name shared with its app or every app, saves that shared search through `nobody`; without them, the app and owner of the request path, and this app for the caller when the path names none |
 | `POST action=recompile` | Recompiles every managed alert |
 
 The search as written is stored on the saved search as `tenx_original_search`.
@@ -81,6 +81,19 @@ compiles each one the app does not manage yet in the app it lives in, as the `/t
 with `app` and `owner`. It leaves alone a search that calls `tx`, `tenxsearch` or a `tenx-` macro, a
 real-time search, an accelerated report, the app's own saved searches, and a search whose
 `tenx_auto_compile` is `off`.
+
+A run compiles only a search that can read compact events. A run skips the saved searches of the apps
+that ship with Splunk for the platform's own work, such as `splunk_instrumentation`,
+`splunk_instance_monitoring` and `splunk_monitoring_console` (the list is `SPLUNK_APPS` in
+`bin/tenx_compile_pass.py`). A run also skips a search whose leading search, with its macros expanded,
+names only indexes that hold no compact events, or only sourcetypes that compact events do not have.
+Internal indexes (a name that starts with `_`), `summary` and `history` hold none. Once the field replay
+has recorded where compact events are (`tenx_replay.conf`), an index or sourcetype outside that record
+holds none when a `tstats` over all time finds no compact event in it; a sourcetype compact events are
+registered as, or an original sourcetype the record lists, can hold them. A search that names no index
+and no sourcetype, names one with a wildcard such as `index=*` or `index=m_*` or as an exclusion such as
+`index!=x` or `NOT index=x`, or holds a subsearch that reads compact events, is compiled. A skipped
+search is left as written and is not listed on the Health page.
 
 | Compile | What the run does |
 |---|---|
@@ -102,8 +115,11 @@ compact text, and is never written by a run.
 
 To write a search, a run stores `tenx_original_search`, `tenx_compiled_search`, the reasons it applied as
 `tenx_confirmed_review`, and `tenx_auto_compile = applied`, then the compiled search, through the
-`configs/conf-savedsearches` and `saved/searches` endpoints of the saved search's own app and owner, with
-the rights of the user the run runs as. When the search write fails, the four keys are emptied again.
+`configs/conf-savedsearches` and `saved/searches` endpoints of the saved search's own app, with the rights
+of the user the run runs as. A search shared with its app or with every app is written through the `nobody`
+namespace of the app that holds it, and a private search through its owner's, so a run changes the saved
+search itself; a private copy and a shared search of the same name are two searches, each written in its
+own scope. When the search write fails, the four keys are emptied again.
 **Recompile Compiled Alerts** then keeps the search current, and applies a later compile flagged only for
 the reasons a run applies. A search a person edits after a run compiled it is compiled from its new text at
 the next run.
@@ -111,7 +127,7 @@ the next run.
 A run takes the record `recompile_lock` as Recompile Compiled Alerts does, so the two never write at once,
 and stops after listing the searches when nothing it reads changed since its last full run, by the same
 test. It returns one row for each search it compiled or looked at: app, owner, name, strategy, action
-(`compiled`, `passed`, `listed`, `retry` or `error`) and reason. `| tenxcompile dry_run=true` returns the
+(`compiled`, `passed`, `skipped`, `listed`, `retry` or `error`) and reason, which for a skipped search names the rule. `| tenxcompile dry_run=true` returns the
 same rows and writes nothing. `app=<app>` and `names="<wildcard>"` limit a run to the saved searches of one
 app, or whose names match; such a run records nothing for Health or for the next scheduled run.
 

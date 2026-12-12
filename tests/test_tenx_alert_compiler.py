@@ -17,6 +17,7 @@ from tenx_alert_compiler import (
 	TenxAlertCompiler,
 	AlertStrategy,
 	AlertCompileResult,
+	COMPILE_FAILED,
 	_normalize_native,
 	_referenced_tenx_sources,
 	_specifier_values,
@@ -362,7 +363,7 @@ class TestRejected:
 		result = TenxAlertCompiler(builder).compile('anything')
 
 		assert result.strategy == AlertStrategy.REJECTED
-		assert 'boom' in result.reason
+		assert result.reason == COMPILE_FAILED and 'boom' not in result.reason
 
 
 # ---------------------------------------------------------------------------

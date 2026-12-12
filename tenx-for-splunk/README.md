@@ -383,7 +383,7 @@ API returns them, 6,161,197 bytes of it the `pattern` text.
 
 #### Background Searches
 
-Five saved searches run on a schedule, on the search head, as the app's scheduled searches. The
+Six saved searches run on a schedule, on the search head, as the app's scheduled searches. The
 "Measured" column gives the scheduler's run time per run over 24 hours on the Splunk Cloud trial of
 [Search Cost on Compact Events](#search-cost-on-compact-events) (`index=_internal sourcetype=scheduler`),
 with 604,669 compact events indexed in the previous 7 days, 5,244 templates and the compiled alerts of
@@ -395,10 +395,11 @@ that measurement: the number of runs, the median and the longest.
 | Recompile Compiled Alerts | every 15 minutes, after a Consume KV run that stores a new template, and after a field replay that changes what the search rewrite chooses for an index | Runs `tenxrecompile skip_unchanged=true`. A check first: the list of compiled alerts, three records of the KV store collection `tenx_kv_state` (the last full pass, the Consume KV checkpoint, and when Consume KV last wrote a template), and the macros, event types or tags when an alert's search can name them. When no template was written since the last full pass started, and the alerts, the app's settings and field replay units, those definitions and the app version give the digest that pass recorded, it stops there. Otherwise, and when an alert has a subsearch or the last full pass is a day old, it compiles each alert made on the Alerts page again so it picks up new templates: one search over every template record for each distinct word of the alerts, read once in the pass, except a word whose `tx` kept answer is complete, which takes that answer and the records stored in the last day, read once in the pass. Rewrites an alert only when its compiled form changed | The check: compiled alerts. A full pass: compiled alerts, their words, and stored templates | 68 full passes: 3.82 s, longest 5.07 s |
 | Rebuild Field Replay | every hour | Runs `tenxreplay`. A check first, on every run: one `tstats` by index, host, source, sourcetype and `tenx_sourcetype` over the compact events indexed in the last 7 days, of any event date; a read of the newest event of each sender; a `walklex` over the lexicons of the buckets of the compact indexes, all time (Splunk reads the lexicon of a bucket with a merged lexicon or a single tsidx file); and REST reads of the configuration and of the templates stored since the last sample. When these give the digest the last rebuild recorded, it stops there. Otherwise, and on its first run of each day, it rebuilds: a sample of up to 100,000 recent compact events of each original sourcetype and index not sampled before (or the events of the templates stored since, when they are at most 500), two `tstats dc()` over every compact event of all time per 400 indexed field names, one overall and one by `tenx_sourcetype`, one `tstats` over all time of the events of an original sourcetype the replay does not cover yet, a test of every rule on made-up events, and the writes of the replay macros. On a new install, until one rebuild over compact events of every index time completes, the check and the rebuild read compact events of every index time, not the last 7 days | The check: compact events of the last 7 days, senders, and buckets of the compact indexes. The rebuild: compact events and buckets of the compact indexes over all time | 17 runs: 15.32 s, longest 34.01 s |
 | Rebuild Field Replay When New | every 5 minutes | Runs `tenxreplay` as one `tstats` over the compact events indexed in the last ten minutes, and rebuilds only for an original sourcetype, or a sourcetype with a source, host or index, the replay does not cover yet. The rebuild reads the compact events indexed in the last 7 days, and runs the same `walklex` and two `tstats dc()` over all time as the hourly rebuild. On a new install, until one rebuild over compact events of every index time completes, each run runs that rebuild; once it has completed, a run with nothing new to cover reads only the ten minutes | Compact events of the last ten minutes; a rebuild, as the hourly one | 201 runs: 0.69 s, longest 1.84 s |
+| Template Store Integrity | daily at 04:23 | One search over every template record in `index=tenx_dml sourcetype=tenx_dml_raw_json` of all time, with every stored template appended by `inputlookup tenx-dml-lookup`; it groups the texts by template hash and returns a row for each finding listed in [Template Store Integrity](#template-store-integrity). It writes nothing to the store, and as an alert it triggers when a run returns a row | Template records in `tenx_dml`, and stored templates | Not measured |
 | Keep Template Answers | every 15 minutes | Runs `tenxdictwarm`. One search of `_audit` for the searches of the last 20 minutes whose text contains `tx`, at most 5,000 distinct texts, reads and writes of the `tenx_dict_cache` collection and of the list of words searched in the last 7 days in `tenx_dict_warm`, both of which only admin and sc_admin read. Then, for the words of those searches and the words searched in the last 7 days, at most 1,000, the most recent first, in groups of 50: a word whose kept answer had its last full read under 24 hours ago reads only the template store records Consume KV wrote in the hours since that answer, from the KV store when they are at most 5,000, otherwise with one `inputlookup` of those hours; the words without a kept answer, or whose last full read is 24 hours old, take one `\| inputlookup tenx-dml-lookup` over every stored template for each group of up to 50. Each searched word is therefore in one read of the whole template store a day | Distinct searched words, at most 1,000; stored templates for each word's daily read | Jobs per run below |
 
-Jobs per run, on Splunk Cloud Platform 10.8.0.2: each saved search dispatched
-once, the jobs it started read from `_audit`, and its runs counted from the scheduler over 7.73 hours:
+Jobs per run of the five searches that run more than once a day, on Splunk Cloud Platform 10.8.0.2:
+each saved search dispatched once, the jobs it started read from `_audit`, and its runs counted from the scheduler over 7.73 hours:
 
 | Saved search | Jobs one run started | Events scanned by those jobs | Runs per 24 hours at the measured rate |
 |---|---:|---:|---:|
@@ -411,7 +412,8 @@ once, the jobs it started read from `_audit`, and its runs counted from the sche
 The Rebuild Field Replay run rebuilt the replay. Its 23 jobs were four `tstats` counts, three of
 which scanned 2,482,402 events each; ten event searches, one of which scanned 791,659 events; a
 `walklex`; four `tstats dc()`; and three `makeresults` tests of the rules. At the rates measured over
-the 7.73 hours, the five saved searches ran 789 times a day; their schedules give 792.
+the 7.73 hours, these five saved searches ran 789 times a day; their schedules give 792, and 793 with
+the daily run of Template Store Integrity.
 
 On the Splunk Enterprise 10.6.2.5 machine of
 [Measured at 40,327,272 Events per Side](#measured-at-40327272-events-per-side-on-splunk-enterprise),
@@ -419,7 +421,7 @@ with 40,327,272 compact events in two indexes, 13,432,152 classic Windows events
 FortiGate traffic events, one Rebuild Field Replay run over compact events of every index time rebuilt
 the replay of both sourcetypes in 1,171.95 s.
 
-Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity). **Compile Scheduled Searches** ships unscheduled; once scheduled, it compiles the scheduled saved searches of every app for compact events (see [SAVE_TIME_ALERTS.md](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md#compiling-every-scheduled-search)).
+Three more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; and **Template Store Writes**, which lists who wrote to the template store. Template Store Writes and Template Store Integrity are described in [Template Store Integrity](#template-store-integrity). **Compile Scheduled Searches** ships unscheduled; once scheduled, it compiles the scheduled saved searches of every app for compact events (see [SAVE_TIME_ALERTS.md](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md#compiling-every-scheduled-search)).
 
 The Overview and Health pages and the field replay searches read the `tenx-events` macro; naming the compact index there (Installation step 6) sets what they read.
 
@@ -1120,8 +1122,8 @@ index time, host and source of every text involved and whether that text is the 
 - a stored record with no template record in the index;
 - a hash with two or more different texts in the index.
 
-The search ships unscheduled. Scheduled under Edit Schedule, it becomes an alert that triggers when
-a run returns a row.
+The saved search runs daily at 04:23 over all time, as an alert that triggers when a run returns a
+row.
 
 **The audit report.** The **Template Store Writes** saved search lists the writes to and deletions
 from the `tenx_dml` collection that splunkd's access log records
@@ -1335,6 +1337,31 @@ Windows add-on computes at search time.
 Sent with `app=search`, `owner=sc_admin` and `confirm=true`, six of the compiled detections were written as
 saved searches in the `search` app for that owner, each with the compiled search and the text sent
 stored as `tenx_original_search`.
+
+#### Detections Compiled in One Pass
+
+Measured on the same Splunk Cloud Platform 10.8.0.2 trial with app 1.3.10, the Windows add-on 12.0.0
+and CIM 8.9.0, on the same events and indexes as the table above for each field list: the 382 Windows
+Security XML events, indexed raw in one index and compact, under `XmlWinEventLog`, in another. The 87
+detections of `tests/support/escu_windows_security_87.json` were saved as written as scheduled
+searches of sc_admin in the `search` app. One run of `| tenxcompile app=search names="m_autopass_*"`,
+the command the **Compile Scheduled Searches** saved search runs, limited to those searches, took all
+87 with no step for each search. Each search was then run on the compact index as the pass left it,
+compiled or as typed, and as typed on the raw index, over all time, and the rows compared as above.
+`| tenxcompile restore=all`, limited the same way, then put back every search the pass compiled.
+
+| Field list on the Receiver | Equal to raw | Equal, compiled | Equal, left as typed | Compiled, different | Written as expected | Put back | Pass, 87 searches | Restore |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `windows-security-xml` as shipped, 42 entries | 76 of 87 | 61 | 15 | 11 | 72 of 72 | 72 of 72 | 8.728 s | 5.652 s |
+| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml), 102 entries | 86 of 87 | 71 | 15 | 1 | 72 of 72 | 72 of 72 | 7.214 s | 5.384 s |
+
+A search written as expected has the compiled search as its search and the text as typed in
+`tenx_original_search`; a search put back has the text as typed as its search. With the wide list, the
+one difference is Windows AD Short Lived Domain Account ServicePrincipalName, the search ending in
+`transaction` above: its compiled search returns the same 3 rows, which carry fields the raw rows do
+not, and every field both carry is equal with carriage returns removed. With the shipped list, 10 of
+the 11 differences are equal to raw with carriage returns removed, and the other is the same
+`transaction` search.
 
 #### Attached Fields Through the HTTP Event Collector
 
@@ -2144,8 +2171,9 @@ event and took 0.30 to 0.34 s, and for `` `tx` barney `` the search and one `tst
 
 #### Sizing a Search
 
-A search that reads compact events as indexed took 0.37 to 1.10 times the raw time in the tables
-above, and reads nothing from the template store.
+A search that reads compact events as indexed took 0.20 to 1.10 times the raw time in the tables
+above: 0.20 for `| stats count by EventCode` on the 559,673 classic Windows events, and 1.10 for
+`tstats` by `tenx_sourcetype` against `sourcetype`. It reads nothing from the template store.
 
 The time of a `tx` search is a part per search plus the events its prefilter selects times a time per
 event:

@@ -564,6 +564,11 @@ class BuildResult:
 		# replayed: every compiled search in the text runs the field replay of a covered original sourcetype
 		# (TenxSearchCommand.runs_replay).
 		self.replayed = False
+		# leading: the parsed leading search (None when the first command is another or did not parse);
+		# leading_subsearches: the BuildResults of its [subsearches]; nested: those of the searches after it.
+		self.leading = None
+		self.leading_subsearches = []
+		self.nested = []
 
 
 class TenxSplCommand:
@@ -677,6 +682,8 @@ class TenxSearchCommand(TenxSplCommand):
 		self.timestamp_text = False
 		# The top-level selector terms (see selector_terms), kept out of the base search's specifiers.
 		self.selectors = []
+		# The BuildResult of each [subsearch] of this search, None for one that raised (_resolve_subsearch).
+		self.subsearches = []
 
 		parsed_command = self._get_parsed_command()
 
@@ -964,7 +971,15 @@ class TenxSearchCommand(TenxSplCommand):
 							force_tenx=self.force_tenx,
 							debug=self.debug)
 
-			resolved_subsearch = subsearch_builder.resolve(actual_subsearch)
+			try:
+				built = subsearch_builder.build(actual_subsearch)
+			except Exception as e:
+				logger.warning("Error while resolving {} - {}.".format(actual_subsearch, e), exc_info=1)
+				built = None
+
+			self.subsearches.append(built)
+			resolved_subsearch = built.resolved if built is not None else tenx_util.splunk_message_macro(
+				"Failed building tenx search")
 
 			search_to_parse = "search [" + resolved_subsearch + "]"
 
@@ -1615,12 +1630,12 @@ class TenxSearchBuilder:
 		tenx_commands = []
 		leading_search = None
 
-		for raw_command in commands:
+		for position, raw_command in enumerate(commands):
 			tenx_command = None
 
-			if raw_command['command'] == 'search' and leading_search is None:
-				# We only need to decode the results coming from the first search.
-				# Any other chained searches are now working on decoded data and can be left as is.
+			if raw_command['command'] == 'search' and position == 0:
+				# Only a search that opens the pipeline reads events. A later search command filters the
+				# results of the commands before it (a tstats table, expanded events) and is kept as written.
 				#
 				tenx_command = TenxSearchCommand(raw_command, self.server_connection, self.tenx_config, self.search_manager, self.force_tenx, self.debug)
 				tenx_command.saved_search = self.saved_search
@@ -1630,7 +1645,7 @@ class TenxSearchBuilder:
 
 			tenx_commands.append(tenx_command)
 
-		if leading_search is not None and tenx_commands[0] is leading_search:
+		if leading_search is not None:
 			leading_search.tags_unread = tags_unread(leading_search.raw_command, tenx_commands[1:])
 
 		spl_commands = TenxSplCommands(tenx_commands, self.debug)
@@ -1677,6 +1692,9 @@ class TenxSearchBuilder:
 			sourcetypes=sourcetypes,
 			parse_error=next((r.parse_error for r in nested if r.parse_error), None))
 		result.nested_engaged = bool(nested_engaged)
+		result.leading = parsed
+		result.leading_subsearches = list(leading_search.subsearches) if leading_search is not None else []
+		result.nested = nested
 		result.prefilter = leading_search.resolved_search if leading_search is not None and engaged else None
 		compiled = ([leading_search.runs_replay()] if engaged else []) + [r.replayed for r in nested_engaged]
 		result.replayed = bool(compiled) and all(compiled)
