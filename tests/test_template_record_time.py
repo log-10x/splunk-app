@@ -77,4 +77,5 @@ class TestTemplateRecordTime:
 		assert collections.get('tenx_kv_state', 'replicate') == 'false'
 
 	def test_compact_events_keep_their_own_time_transform(self):
-		assert transforms_of('tenx_encoded') == {'TRANSFORMS-tenx_time': 'tenx-event-time'}
+		assert transforms_of('tenx_encoded') == {'TRANSFORMS-tenx_time': 'tenx-event-time',
+												 'TRANSFORMS-tenx_fields': 'tenx-windows-xml-text-fields'}

@@ -1242,9 +1242,11 @@ the two Windows Security profiles and the FortiGate profile.
 
 For Windows Security XML, this repository also carries a wide field list,
 [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml):
-the shipped profile's 42 entries and 60 more: the fields that the measured Windows Security detections
-of Splunk's security_content read, `Channel`, and `src_ip` and `object_file_path` under the Windows
-add-on's names. Mount it over the shipped profile's path and keep the same argument, as in
+the shipped profile's 42 entries and 72 more: the fields that the measured Windows Security detections
+of Splunk's security_content read, `Channel`, `object_file_path` under the Windows add-on's name, and
+the fields of event 4798 and of the network events 5152 to 5159 that the add-on reads, among them
+every field that [Fields the Add-on Reads from the XML Text](#fields-the-add-on-reads-from-the-xml-text)
+writes from. Mount it over the shipped profile's path and keep the same argument, as in
 the detection runs of [Detections on Compact Events](#detections-on-compact-events):
 
 ```
@@ -1331,7 +1333,7 @@ gives each detection's file, search and result with each field list.
 | Field list on the Receiver | How the events reached the Receiver | Equal to raw | Equal, as typed | Equal, compiled | Compiled, different |
 |---|---|---:|---:|---:|---:|
 | `windows-security-xml` as shipped, 42 entries | A file, through Fluent Bit's `tail` input | 76 of 87 | 24 | 52 | 11 |
-| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml), 102 entries | One record per event, posted to Fluent Bit's `http` input | 86 of 87 | 85 | 1 | 1 |
+| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml) without its 13 network event and 4798 fields, and with `IpAddress` also attached as `src_ip`, 102 entries | One record per event, posted to Fluent Bit's `http` input | 86 of 87 | 85 | 1 | 1 |
 
 With the shipped list, 10 of the 11 differences are carriage returns. Fluent Bit's `tail` input drops
 the carriage return before each line feed (see
@@ -1363,7 +1365,7 @@ compiled or as typed, and as typed on the raw index, over all time, and the rows
 | Field list on the Receiver | Equal to raw | Equal, compiled | Equal, left as typed | Compiled, different | Written as expected | Put back | Pass, 87 searches | Restore |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `windows-security-xml` as shipped, 42 entries | 76 of 87 | 61 | 15 | 11 | 72 of 72 | 72 of 72 | 8.728 s | 5.652 s |
-| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml), 102 entries | 86 of 87 | 71 | 15 | 1 | 72 of 72 | 72 of 72 | 7.214 s | 5.384 s |
+| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml) without its 13 network event and 4798 fields, and with `IpAddress` also attached as `src_ip`, 102 entries | 86 of 87 | 71 | 15 | 1 | 72 of 72 | 72 of 72 | 7.214 s | 5.384 s |
 
 A search written as expected has the compiled search as its search and the text as typed in
 `tenx_original_search`; a search put back has the text as typed as its search. With the wide list, the
@@ -2648,6 +2650,47 @@ rows of the Authentication, Change and Endpoint.Processes data models over each 
 `tstats summariesonly=false`, all time, with the three indexes added to the CIM index macros. Each of
 these 12 tables was reduced to its events, its distinct rows and two sums of the SHA-256 of each row,
 and all 12 are equal with and without the app. The measurement covers these sources with this add-on version.
+
+#### Fields the Add-on Reads from the XML Text
+
+The Windows add-on 12.0.0 sets six fields of Windows Security XML events with extractions that read one
+`<Data Name='...'>` element of the event text, some only on named event codes. A compact event does
+not carry that text. The app's `[tenx_encoded]` stanza runs
+`TRANSFORMS-tenx_fields = tenx-windows-xml-text-fields` while a compact event is parsed. On an event
+with the source `XmlWinEventLog:Security`, the rule writes these fields as indexed fields from the
+fields the Receiver attaches, on the events where the add-on's extraction matches the raw text:
+
+| Field | From the attached field | Events |
+|---|---|---|
+| `dest_port` | `DestPort` | Every event that carries it |
+| `src_ip` | `IpAddress`, unless it starts with `::1` or `127.0.0.1` | Every event that carries it |
+| `dest` | `TargetDomainName` | 4798 |
+| `dest`, `dest_ip` | `DestAddress` | 5156, 5157 |
+| `src_ip` | `SourceAddress` | 5156, 5157 |
+| `app` | `Application` | 5156, 5157 |
+| `rule` | `FilterRTID` | 5156, 5157 |
+
+The add-on's calculated fields `dest` and `dest_port` keep a value set before them except on event
+5154, the alias above sets `dest` only where it has none, and the add-on's `app` lookups set `app` only
+where it has none. A field whose source the Receiver does not attach is not written, and searched as
+typed, such an event of 4798, 5156 or 5157 takes `dest` from `Computer` through the alias above, and one
+of 5156 or 5157 takes `app` from the add-on's lookups. The wide list attaches every source field; the
+shipped profile attaches `IpAddress` and `TargetDomainName`. Raw events are never indexed as
+`tenx_encoded`, so the rule does not run on them. The class name sorts after
+`00_tenx_unwrap` and before `tenx_type`, so the rule reads the source the unwrap sets on the file routes
+and runs before the event takes its original sourcetype.
+
+Measured on Splunk Enterprise 10.6.2.5, one node, with the Windows add-on 12.0.0, CIM 8.8.0 and app
+1.3.13: 475 Windows Security XML events of event codes 4624, 4634, 4656, 4658, 4670, 4672, 4673,
+4688, 4689, 4690, 4703, 4798, 4957, 5152, 5156 and 5158, indexed raw and compact with the wide list
+(114 entries). Searched as typed and through `tx`, each of the 475 compact events has the same values
+as its raw event for 12 fields: `dest`, `src`, `user`, `action`, `dest_port`, `src_port`,
+`process_path`, `dest_ip`, `src_ip`, `app`, `rule` and `protocol_version`.
+`EventCode=5156 dest="10.0.1.12"` returns 58 events on the raw index and 58 on the compact index, and
+`tstats` over the indexed `dest` counts 58. The bytes `license_usage.log` records for each index equal
+the event text bytes sent: 562,876 raw, 137,026 compact and 94,651 for the template records, so the
+fields the rule writes add no licence bytes. The measurement covers these event codes with this
+add-on version.
 
 ### Field Replay
 

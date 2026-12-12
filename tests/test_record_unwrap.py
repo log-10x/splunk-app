@@ -139,7 +139,9 @@ class TestWhereTheRuleRuns:
 	def test_compact_events_outside_the_folder_are_not_touched(self):
 		props = conf('props.conf')
 		assert props.get('tenx_encoded', 'TRANSFORMS-tenx_time') == 'tenx-event-time'
-		assert [k for k, _ in props.items('tenx_encoded') if k.startswith('TRANSFORMS-')] == ['TRANSFORMS-tenx_time']
+		assert [k for k, _ in props.items('tenx_encoded') if k.startswith('TRANSFORMS-')] == \
+			['TRANSFORMS-tenx_time', 'TRANSFORMS-tenx_fields']
+		assert RULE not in props.get('tenx_encoded', 'TRANSFORMS-tenx_fields')
 
 	def test_the_class_sorts_before_event_time(self):
 		# The TRANSFORMS- classes of the source and sourcetype stanzas that match an event run in the order of their
