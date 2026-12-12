@@ -3,7 +3,9 @@
 # Windows Security events in XML (sourcetype XmlWinEventLog, source XmlWinEventLog:Security), wide field list.
 # The shipped windows-security-xml profile of log10x/edge-10x:1.1.183, followed by the fields that Windows
 # Security detections of Splunk's security_content repository (Apache License 2.0, commit 7c6daddb) read,
-# Channel, and IpAddress and ObjectName under the Windows add-on's names src_ip and object_file_path.
+# Channel, ObjectName under the Windows add-on's name object_file_path, and the fields of event 4798 and of
+# the network events 5152 to 5159 that the add-on reads, which include every field the app's index-time
+# rule [tenx-windows-xml-text-fields] (tenx-for-splunk/default/transforms.conf) reads.
 # Mounted over the shipped profile's path; see "Compact Events Under the Original Sourcetype" in
 # tenx-for-splunk/README.md.
 
@@ -117,5 +119,17 @@ compactFields:
   - 'Event.EventData.UserPrincipalName=UserPrincipalName'
   - 'Event.EventData.ServiceSid=ServiceSid'
   - 'Event.System.Channel=Channel'
-  - 'Event.EventData.IpAddress=src_ip'
   - 'Event.EventData.ObjectName=object_file_path'
+  - 'Event.EventData.DestAddress=DestAddress'
+  - 'Event.EventData.SourceAddress=SourceAddress'
+  - 'Event.EventData.SourcePort=SourcePort'
+  - 'Event.EventData.DestPort=DestPort'
+  - 'Event.EventData.Application=Application'
+  - 'Event.EventData.FilterRTID=FilterRTID'
+  - 'Event.EventData.Protocol=Protocol'
+  - 'Event.EventData.Direction=Direction'
+  - 'Event.EventData.LayerRTID=LayerRTID'
+  - 'Event.EventData.RemoteMachineID=RemoteMachineID'
+  - 'Event.EventData.RemoteUserID=RemoteUserID'
+  - 'Event.EventData.CallerProcessId=CallerProcessId'
+  - 'Event.EventData.CallerProcessName=CallerProcessName'

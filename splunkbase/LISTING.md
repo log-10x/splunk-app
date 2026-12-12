@@ -178,7 +178,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.3.12, read from the package |
+| Version | 1.3.13, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8.0 (Splunk Enterprise 10.4.3, Splunk Cloud Platform 10.7) and 8.9.0 (Splunk Cloud Platform 10.8) |
 | Log10x Receiver | 1.1.181 through 1.1.183 |
@@ -188,7 +188,7 @@ Checked on each platform line:
 | Platform | Checked |
 |---|---|
 | Splunk Enterprise 9.4.15, 10.0.12, 10.2.9, 10.4.3 and 10.6.0.5 | Fresh installs of 1.3.0 |
-| Splunk Enterprise 9.4.18 and 10.6.2.5 | Fresh installs of 1.3.2 |
+| Splunk Enterprise 9.4.18 and 10.6.2.5 | Fresh installs of 1.3.2, and 1.3.13 on 10.6.2.5; the run in the checks below |
 | Splunk Cloud Platform 10.7.0.5 | Upgrade installs of 1.3.2 over 1.3.1 and of 1.3.4 over 1.3.2; the data-model and `tx` run in the checks below |
 | Splunk Cloud Platform 10.8.0.2 | 1.3.5, 1.3.6, 1.3.8, 1.3.9, 1.3.10 and 1.3.12; the runs in the checks below |
 
@@ -198,6 +198,12 @@ Splunk Cloud Platform.
 **Release notes**
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
+
+1.3.13:
+
+> - On Windows Security XML events, the source `XmlWinEventLog:Security`, the app writes `dest`, `dest_ip`, `src_ip`, `app`, `rule` and `dest_port` as indexed fields of each compact event while it is parsed, from the fields the Receiver attaches, on the event codes where the Windows add-on reads them from the event text. Searched as typed and through `tx`, these fields of a compact event equal the raw event's when the Receiver attaches their source fields.
+> - The wide Windows Security XML field list, `profiles/windows-security-xml-wide.yaml`, attaches the 13 fields of the network events and of event 4798 that these rules read, 114 entries.
+> - The rule applies to compact events indexed after the app is upgraded.
 
 1.3.12:
 
@@ -284,13 +290,14 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 ## Checks run on this package
 
-The 1.3.12 unit tests ran on this release's code from the repository. The offline template hash check
+The 1.3.13 unit tests ran on this release's code from the repository. The offline template hash check
 ran on the 1.3.8 code, and no later release changes the files it runs. Package 1.3.12 passed AppInspect for
-Splunk Cloud when it was uploaded to Splunkbase. Each other row names the package it ran on.
+Splunk Cloud when it was uploaded to Splunkbase; 1.3.13 is that package with the changes in its release notes. Each other row names the package it ran on.
 
 | Check | Result |
 |---|---|
-| 1.3.12 unit tests | 3,371 passed |
+| 1.3.13 unit tests | 3,392 passed |
+| 1.3.13 on Splunk Enterprise 10.6.2.5, one node, with CIM 8.8.0 and the Windows add-on 12.0.0: 475 Windows Security XML events of event codes 4624, 4634, 4656, 4658, 4670, 4672, 4673, 4688, 4689, 4690, 4703, 4798, 4957, 5152, 5156 and 5158, indexed raw in one index and compact with the wide field list (114 entries) in another; each event's `dest`, `src`, `user`, `action`, `dest_port`, `src_port`, `process_path`, `dest_ip`, `src_ip`, `app`, `rule` and `protocol_version`, searched as typed and through `tx`; `EventCode=5156 dest="10.0.1.12"` and `tstats` over the indexed `dest`; the bytes `license_usage.log` records for each index | 475 of 475 compact events equal to their raw events on all 12 fields as typed, and 475 of 475 through `tx`; `EventCode=5156 dest="10.0.1.12"` returns 58 events on each index, and `tstats` counts 58; licence bytes equal the event text sent, 562,876 raw, 137,026 compact and 94,651 of template records (https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#fields-the-add-on-reads-from-the-xml-text) |
 | 1.3.12 on Splunk Cloud Platform 10.8.0.2, one node, with CIM 8.9.0 and the Windows add-on 12.0.0: three indexes of raw Windows Security events, 199,464 XML events and the 382 XML events of Splunk's attack_data samples under `XmlWinEventLog:Security` and 559,673 classic events under `WinEventLog:Security`, each read once without the app installed and once with 1.3.12: every event's `EventCode` and 15 CIM fields, and the Authentication, Change and Endpoint.Processes data models through `tstats` | 12 of 12 equal: on each index, the events, distinct rows and row digest of the fields (199,464, 382 and 559,673 events) and of each data model's rows (https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#sources-and-routes) |
 | 1.3.12 on Splunk Cloud Platform 10.8.0.2, one node, with CIM 8.9.0 and the Windows add-on 12.0.0: the 87 detections and the events of the 1.3.9 row with the wide field list, saved as scheduled searches of sc_admin shared at app level, 44 in the `search` app and 43 in `Splunk_SA_CIM`, their macros shared with every app; the Compile Scheduled Searches saved search as shipped, dispatched once through REST, then `\| tenxcompile restore=all` | the job ran as `splunk-system-user`; the pass, which decides from the compile alone, compiled the 72 detections whose leading search reads the `wineventlog_security` macro, 70 of which return the raw index's rows as typed in the 1.3.9 row, and left the 15 `tstats` detections as typed; equal to the raw index's rows: 86 of 87, 71 compiled and 15 as typed, the other the `transaction` search of the 1.3.9 row; 72 of 72 compiled searches written to the shared saved search itself with the text as typed kept, each equal to sc_admin's compile of the same detection through `/tenx-alert`; the 25 saved searches of three apps that ship with Splunk skipped, and none of the 274 saved searches sc_admin read on the stack before the run compiled or changed; the pass returned 112 rows in 6.087 s, and the restore put back 72 of 72 in 4.393 s (https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#detections-compiled-in-one-pass) |
 | 1.3.10 on Splunk Cloud Platform 10.8.0.2, one node, with CIM 8.9.0 and the Windows add-on 12.0.0: the 87 detections and the events of the 1.3.9 row, saved as scheduled searches of sc_admin in the `search` app, compiled by one run of `| tenxcompile`, the pass of Compile Scheduled Searches, limited to those searches, and put back by `| tenxcompile restore=all` | equal to the raw index's rows: 86 of 87 with the wide field list, 71 compiled and 15 as typed, and 76 of 87 with the shipped field list, 61 compiled and 15 as typed, the other 11 as in the 1.3.9 row; with the wide and the shipped list in that order, the pass took the 87 in 7.214 s and 8.728 s and wrote 72 of 72 compiled searches with the text as typed kept, and the restore put back 72 of 72 in 5.384 s and 5.652 s (https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#detections-compiled-in-one-pass) |
@@ -354,7 +361,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.12.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.13.tar.gz tenx-for-splunk
 ```
 
 ### Submitting
