@@ -121,6 +121,12 @@ search again, unless a person edited it since, the other three keys are emptied,
 set to `off`, so later runs leave it as written. Setting `tenx_auto_compile = off` on any saved search keeps runs
 away from it.
 
+Through the `/tenx-alert` endpoint, whose compile a run applies, 87 Windows Security detections of
+Splunk's security_content, sent as written over compact events indexed under their original sourcetype,
+returned the raw index's rows for 86 of 87 with the wide field list and 76 of 87 with the shipped one;
+[Detections on Compact Events](tenx-for-splunk/README.md#detections-on-compact-events) gives the stack,
+the events and each difference.
+
 ## Strategies
 
 | Strategy | When | Stored | HTTP |
