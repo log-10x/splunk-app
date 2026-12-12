@@ -1,0 +1,790 @@
+{
+ "source": "https://github.com/splunk/security_content",
+ "commit": "7c6daddb03713973fcccb614d50c1715a9fef363",
+ "license": "Apache License 2.0",
+ "detections": [
+  {
+   "n": 1,
+   "file": "detections/endpoint/detect_excessive_user_account_lockouts.yml",
+   "name": "Detect Excessive User Account Lockouts",
+   "id": "95a7f9a5-6096-437e-a19e-86f42ac609bd",
+   "search": "| tstats `security_content_summariesonly` count min(_time) as firstTime max(_time) as lastTime FROM datamodel=Change.All_Changes\n  WHERE All_Changes.result=\"*lock*\"\n  BY All_Changes.user All_Changes.result\n| `drop_dm_object_name(\"All_Changes\")`\n| `drop_dm_object_name(\"Account_Management\")`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| search count > 5\n| `detect_excessive_user_account_lockouts_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 2,
+   "file": "detections/endpoint/detect_password_spray_attack_behavior_from_source.yml",
+   "name": "Detect Password Spray Attack Behavior From Source",
+   "id": "b6391b15-e913-4c2c-8949-9eecc06efacc",
+   "search": "| tstats `security_content_summariesonly` max(_time) as lastTime, min(_time) as firstTime, values(Authentication.user_category) as user_category values(Authentication.src_category) as src_category values(Authentication.app) as app count FROM datamodel=Authentication.Authentication\n  BY Authentication.action Authentication.app Authentication.authentication_method\n     Authentication.dest Authentication.signature Authentication.signature_id\n     Authentication.src Authentication.user\n| `drop_dm_object_name(\"Authentication\")`\n| eval user=case((match(upper(user),\"[a-zA-Z0-9]{3}\")),upper(user),true(),null), src=upper(src), success=if(action=\"success\",count,0),success_user=if(action=\"success\",user,null),failure=if(action=\"failure\",count,0), failed_user=if(action=\"failure\",user,null)\n| stats count min(firstTime) as firstTime max(lastTime) as lastTime values(app) as app values(src_category) as src_category values(success_user) as user values(failed_user) as failed_user dc(success_user) as success_dc dc(failed_user) as failed_dc dc(user) as user_dc ,sum(failure) as failure,sum(success) as success\n  BY src\n| fields - _time\n| where user_dc >= 10 AND .25 > (success/failure) AND failed_dc > success_dc\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `detect_password_spray_attack_behavior_from_source_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 3,
+   "file": "detections/endpoint/windows_create_local_account.yml",
+   "name": "Windows Create Local Account",
+   "id": "3fb2e8e3-7bc0-4567-9722-c5ab9f8595eb",
+   "search": "| tstats `security_content_summariesonly`\n  values(All_Changes.result_id) as result_id\n  count min(_time) as firstTime\n        max(_time) as lastTime\nfrom datamodel=Change where\nAll_Changes.result_id=4720\nby All_Changes.user All_Changes.dest All_Changes.result All_Changes.action\n| `drop_dm_object_name(\"All_Changes\")`\n| `security_content_ctime(lastTime)`\n| `security_content_ctime(firstTime)`\n| `windows_create_local_account_filter`\n",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 4,
+   "file": "detections/endpoint/windows_firewall_rule_modification.yml",
+   "name": "Windows Firewall Rule Modification",
+   "id": "fe7efbf7-5f82-44b9-8c33-316189ab2393",
+   "search": "`wineventlog_security` EventCode=4947\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY RuleName signature subject\n       status dest ProcessID\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_firewall_rule_modification_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 5,
+   "file": "detections/endpoint/windows_putty_suite_utility_execution.yml",
+   "name": "Windows PuTTY Suite Utility Execution",
+   "id": "64d5263e-0f29-4641-81ed-03b39c27ecd4",
+   "search": "| tstats `security_content_summariesonly`\n  count min(_time) as firstTime\n        max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\n(\n    Processes.process_name IN (\n        \"putty.exe\",\n        \"pscp.exe\",\n        \"plink.exe\",\n        \"psftp.exe\",\n        \"puttygen.exe\"\n    )\n    OR\n    Processes.original_file_name IN (\n        \"PuTTY\",\n        \"PSCP\",\n        \"Plink\",\n        \"PSFTP\",\n        \"PuTTYgen\"\n    )\n)\n\nby Processes.process Processes.vendor_product Processes.user_id\n   Processes.process_hash Processes.parent_process_name\n   Processes.parent_process_exec Processes.action Processes.dest\n   Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name\n   Processes.parent_process Processes.parent_process_path\n   Processes.parent_process_guid Processes.parent_process_id\n   Processes.process_guid Processes.process_id\n   Processes.user Processes.process_name\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_putty_suite_utility_execution_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 6,
+   "file": "detections/endpoint/detect_excessive_account_lockouts_from_endpoint.yml",
+   "name": "Detect Excessive Account Lockouts From Endpoint",
+   "id": "c026e3dd-7e18-4abb-8f41-929e836efe74",
+   "search": "| tstats `security_content_summariesonly` count min(_time) as firstTime max(_time) as lastTime values(All_Changes.user) as user FROM datamodel=Change.All_Changes\n  WHERE All_Changes.result=\"*lock*\"\n  BY All_Changes.dest All_Changes.result\n| `drop_dm_object_name(\"All_Changes\")`\n| `drop_dm_object_name(\"Account_Management\")`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| search count > 5\n| `detect_excessive_account_lockouts_from_endpoint_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 7,
+   "file": "detections/endpoint/detect_password_spray_attack_behavior_on_user.yml",
+   "name": "Detect Password Spray Attack Behavior On User",
+   "id": "a7539705-7183-4a12-9b6a-b6eef645a6d7",
+   "search": "| tstats `security_content_summariesonly` max(_time) as lastTime, min(_time) as firstTime, values(Authentication.user_category) as user_category values(Authentication.src_category) as src_category values(Authentication.app) as app count FROM datamodel=Authentication.Authentication\n  BY Authentication.action Authentication.app Authentication.authentication_method\n     Authentication.dest Authentication.signature Authentication.signature_id\n     Authentication.src Authentication.user\n| `drop_dm_object_name(\"Authentication\")`\n| eval user=case((match(upper(user),\"[a-zA-Z0-9]{3}\")),upper(user),true(),null), success=if(action=\"success\",count,0), src=upper(src), success_src=if(action=\"success\",src,null), failure=if(action=\"failure\",count,0), failed_src=if(action=\"failure\",src,null)\n| stats count min(firstTime) as firstTime max(lastTime) as lastTime values(app) as app values(src_category) as src_category values(success_src) as src values(failed_src) as failed_src dc(success_src) as success_dc dc(failed_src) as failed_dc dc(src) as src_dc, sum(failure) as failure, sum(success) as success\n  BY user\n| fields - _time\n| where src_dc >= 10 AND .25 > (success/failure) AND failed_dc > success_dc\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `detect_password_spray_attack_behavior_on_user_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 8,
+   "file": "detections/endpoint/windows_ad_dsrm_password_reset.yml",
+   "name": "Windows AD DSRM Password Reset",
+   "id": "d1ab841c-36a6-46cf-b50f-b2b04b31182a",
+   "search": "| tstats `security_content_summariesonly` min(_time) as _time FROM datamodel=Change\n  WHERE All_Changes.result_id=\"4794\"\n    AND\n    All_Changes.result=\"set the Directory Services Restore Mode administrator password\"\n  BY All_Changes.action, All_Changes.dest, All_Changes.src,\n     All_Changes.user\n| `drop_dm_object_name(All_Changes)`\n| `windows_ad_dsrm_password_reset_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 9,
+   "file": "detections/endpoint/windows_steal_authentication_certificates_certificate_request.yml",
+   "name": "Windows Steal Authentication Certificates Certificate Request",
+   "id": "747d7800-2eaa-422d-b994-04d8bb9e06d0",
+   "search": "`wineventlog_security` EventCode=4886\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY dest, name, Requester,\n       action, Attributes\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_steal_authentication_certificates_certificate_request_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 10,
+   "file": "detections/endpoint/windows_guest_account_enabled_via_net_exe.yml",
+   "name": "Windows Guest Account Enabled Via Net.EXE",
+   "id": "4f8cd681-7583-47a0-9f38-6337b7adf48a",
+   "search": "| tstats `security_content_summariesonly`\n  count min(_time) as firstTime\n        max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\n`process_net`\nProcesses.process=\"*user *\"\nProcesses.process=\"*guest *\"\nProcesses.process=\"*/active:yes*\"\n\nby Processes.process Processes.vendor_product Processes.user_id Processes.process_hash\n   Processes.parent_process_name Processes.parent_process_exec Processes.action\n   Processes.dest Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name Processes.parent_process\n   Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id\n   Processes.process_guid Processes.process_id Processes.user Processes.process_name\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_guest_account_enabled_via_net_exe_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 11,
+   "file": "detections/endpoint/windows_builtin_account_name_was_changed.yml",
+   "name": "Windows Builtin Account Name Was Changed",
+   "id": "65e6e8b9-c68c-460f-beb8-48cfe91b4d21",
+   "search": "`wineventlog_security`\nEventCode=4781\nTargetSid=\"S-1-5-21-*\"\n\n| where match(TargetSid, \"S-1-5-21-.*-50[0-4]$\")\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by dest OldTargetUserName NewTargetUserName\n     TargetSid SubjectLogonId\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_builtin_account_name_was_changed_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 12,
+   "file": "detections/endpoint/windows_netspy_network_scanner_execution.yml",
+   "name": "Windows Netspy Network Scanner Execution",
+   "id": "f3ee1ff4-38ab-451e-8dfc-659dea57045f",
+   "search": "| tstats `security_content_summariesonly`\n  count min(_time) as firstTime\n        max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\nProcesses.process_name=\"netspy.exe\"\nProcesses.process IN (\n    \"*arpspy*\",\n    \"*as*\",\n    \"*icmpspy*\",\n    \"*is*\",\n    \"*pingspy*\",\n    \"*ps*\",\n    \"*tcpspy*\",\n    \"*ts*\",\n    \"*udpspy*\",\n    \"*us*\"\n)\n\nby Processes.process Processes.process_name Processes.user_id Processes.process_hash\n   Processes.parent_process_name Processes.parent_process_exec Processes.action\n   Processes.dest Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name Processes.parent_process\n   Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id\n   Processes.process_guid Processes.process_id Processes.user Processes.vendor_product\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_netspy_network_scanner_execution_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 13,
+   "file": "detections/endpoint/kerberos_service_ticket_request_using_rc4_encryption.yml",
+   "name": "Kerberos Service Ticket Request Using RC4 Encryption",
+   "id": "7d90f334-a482-11ec-908c-acde48001122",
+   "search": "`wineventlog_security` EventCode=4769 ServiceName=\"*$\" (TicketOptions=0x40810000 OR TicketOptions=0x40800000 OR TicketOptions=0x40810010) TicketEncryptionType=0x17\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY dest, service, service_id,\n       TicketEncryptionType, TicketOptions\n  | `security_content_ctime(lastTime)`\n  | `security_content_ctime(firstTime)`\n  | `kerberos_service_ticket_request_using_rc4_encryption_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 14,
+   "file": "detections/endpoint/windows_file_association_modification_via_ftype.yml",
+   "name": "Windows File Association Modification via Ftype",
+   "id": "bab530d7-f3b4-428d-a3e6-30d7d0393fc8",
+   "search": "| tstats `security_content_summariesonly`\n  count min(_time) as firstTime\n        max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\nProcesses.process=\"*ftype*=*\"\n\nby Processes.process Processes.vendor_product Processes.user_id\n   Processes.process_hash Processes.parent_process_name\n   Processes.parent_process_exec Processes.action Processes.dest\n   Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name\n   Processes.parent_process Processes.parent_process_path\n   Processes.parent_process_guid Processes.parent_process_id\n   Processes.process_guid Processes.process_id\n   Processes.user Processes.process_name\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_file_association_modification_via_ftype_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 15,
+   "file": "detections/endpoint/suspicious_kerberos_service_ticket_request.yml",
+   "name": "Suspicious Kerberos Service Ticket Request",
+   "id": "8b1297bc-6204-11ec-b7c4-acde48001122",
+   "search": "`wineventlog_security` EventCode=4769\n  | eval isSuspicious = if(lower(ServiceName) = lower(mvindex(split(TargetUserName,\"@\"),0)),1,0)\n  | where isSuspicious = 1\n  | rename Computer as dest\n  | rename TargetUserName as user\n  | table _time, dest, src_ip, user, ServiceName, Error_Code, isSuspicious\n  | `suspicious_kerberos_service_ticket_request_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 16,
+   "file": "detections/endpoint/windows_appcertdll_modification_via_command_line.yml",
+   "name": "Windows AppCertDLL Modification Via Command Line",
+   "id": "3ba73a2b-3396-47e4-bdef-c80e6a7895c0",
+   "search": "| tstats `security_content_summariesonly`\n  count min(_time) as firstTime\n        max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\nProcesses.process=\"*\\\\Control\\\\Session Manager\\\\AppCertDLLs*\"\n\nby Processes.process Processes.vendor_product Processes.user_id\n   Processes.process_hash Processes.parent_process_name\n   Processes.parent_process_exec Processes.action Processes.dest\n   Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name\n   Processes.parent_process Processes.parent_process_path\n   Processes.parent_process_guid Processes.parent_process_id\n   Processes.process_guid Processes.process_id\n   Processes.user Processes.process_name\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_appcertdll_modification_via_command_line_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 17,
+   "file": "detections/endpoint/windows_steal_authentication_certificates_certificate_issued.yml",
+   "name": "Windows Steal Authentication Certificates Certificate Issued",
+   "id": "9b1a5385-0c31-4c39-9753-dc26b8ce64c2",
+   "search": "`wineventlog_security`  EventCode=4887\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY dest, name, Requester,\n       action, Attributes, Subject\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_steal_authentication_certificates_certificate_issued_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 18,
+   "file": "detections/endpoint/windows_iobit_unlocker_extension_dll_registration_via_regsvr32.yml",
+   "name": "Windows IOBit Unlocker Extension DLL Registration via Regsvr32",
+   "id": "2ba4b456-76e2-439d-bca6-fd5ef24cc53b",
+   "search": "| tstats `security_content_summariesonly`\n  count min(_time) as firstTime\n        max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\nProcesses.process=\"*IObitUnlockerExtension.dll*\"\nProcesses.process_name=\"regsvr32.exe\"\n\nby Processes.process Processes.vendor_product Processes.user_id Processes.process_hash\n   Processes.parent_process_name Processes.parent_process_exec Processes.action\n   Processes.dest Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name Processes.parent_process\n   Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id\n   Processes.process_guid Processes.process_id Processes.user Processes.process_name\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_iobit_unlocker_extension_dll_registration_via_regsvr32_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 19,
+   "file": "detections/endpoint/kerberoasting_spn_request_with_rc4_encryption.yml",
+   "name": "Kerberoasting spn request with RC4 encryption",
+   "id": "5cc67381-44fa-4111-8a37-7a230943f027",
+   "search": "`wineventlog_security` EventCode=4769 ServiceName!=\"*$\" (TicketOptions=0x40810000 OR TicketOptions=0x40800000 OR TicketOptions=0x40810010) TicketEncryptionType=0x17\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY Computer, user, service_id,\n       service, TicketEncryptionType, TicketOptions\n  | rename Computer as dest\n  | `security_content_ctime(lastTime)`\n  | `security_content_ctime(firstTime)`\n  | `kerberoasting_spn_request_with_rc4_encryption_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 20,
+   "file": "detections/endpoint/windows_alternate_data_stream_created_over_local_share.yml",
+   "name": "Windows Alternate Data Stream Created Over Local Share",
+   "id": "e974a5c9-cbe9-4b4a-8fba-b55e7dbc8259",
+   "search": "`wineventlog_security`\nEventCode=5145\nIpAddress IN (\"127.0.0.1\", \"::1\")\nObjectType=\"File\"\n| regex RelativeTargetName=\"(?i)\\:\\w+$\"\n| fillnull\n| rename IpAddress as dest_ip\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by dest dest_ip\n     ShareName ShareLocalPath RelativeTargetName\n     AccessMask src_user\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_alternate_data_stream_created_over_local_share_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 21,
+   "file": "detections/endpoint/windows_dir_piped_to_findstr_activity.yml",
+   "name": "Windows Dir Piped to Findstr Activity",
+   "id": "43cd7a59-3d52-4969-a01a-d677630b1426",
+   "search": "| tstats `security_content_summariesonly`\n   count min(_time) as firstTime\n         max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\nProcesses.process=\"*dir *|*findstr *\"\n\nby Processes.process Processes.vendor_product Processes.user_id Processes.process_hash\n   Processes.parent_process_name Processes.parent_process_exec Processes.action\n   Processes.dest Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name\n   Processes.parent_process Processes.parent_process_path Processes.parent_process_guid\n   Processes.parent_process_id Processes.process_guid\n   Processes.process_id Processes.user Processes.process_name\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_dir_piped_to_findstr_activity_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 22,
+   "file": "detections/endpoint/petitpotam_suspicious_kerberos_tgt_request.yml",
+   "name": "PetitPotam Suspicious Kerberos TGT Request",
+   "id": "e3ef244e-0a67-11ec-abf2-acde48001122",
+   "search": "`wineventlog_security`\nEventCode=4768\nsrc!=\"::1\"\nTargetUserName=*$\nCertThumbprint!=\"\"\nPreAuthType=2\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  BY dest TargetUserName PreAuthType CertThumbprint src action\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `petitpotam_suspicious_kerberos_tgt_request_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 23,
+   "file": "detections/endpoint/windows_symboliclink_testing_tools_utility_execution.yml",
+   "name": "Windows SymbolicLink-Testing-Tools Utility Execution",
+   "id": "f1926fc8-f98d-473c-b4f4-465645b8e66a",
+   "search": "| tstats `security_content_summariesonly`\n  count min(_time) as firstTime\n        max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\nProcesses.process_name IN (\n    \"BaitAndSwitch.exe\",\n    \"CreateDosDeviceSymlink.exe\",\n    \"CreateMountPoint.exe\",\n    \"CreateNtfsSymlink.exe\",\n    \"CreateObjectDirectory.exe\",\n    \"CreateRegSymlink.exe\",\n    \"DeleteMountPoint.exe\",\n    \"DumpReparsePoint.exe\",\n    \"NativeSymlink.exe\",\n    \"SetOpLock.exe\"\n)\n\nby Processes.process Processes.vendor_product Processes.user_id Processes.process_hash\n   Processes.parent_process_name Processes.parent_process_exec Processes.action\n   Processes.dest Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name Processes.parent_process\n   Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id\n   Processes.process_guid Processes.process_id Processes.user Processes.process_name\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_symboliclink_testing_tools_utility_execution_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 24,
+   "file": "detections/endpoint/kerberos_tgt_request_using_rc4_encryption.yml",
+   "name": "Kerberos TGT Request Using RC4 Encryption",
+   "id": "18916468-9c04-11ec-bdc6-acde48001122",
+   "search": "`wineventlog_security` EventCode=4768 TicketEncryptionType=0x17 ServiceName!=*$\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY ServiceName src_ip dest\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `kerberos_tgt_request_using_rc4_encryption_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 25,
+   "file": "detections/endpoint/windows_entra_user_management_via_azure_cli.yml",
+   "name": "Windows Entra User Management Via Azure CLI",
+   "id": "f6332409-abeb-42f8-b6a7-76201bdc7a0a",
+   "search": "| tstats `security_content_summariesonly`\n  count min(_time) as firstTime\n        max(_time) as lastTime\n\nfrom datamodel=Endpoint.Processes where\n\nProcesses.process IN (\n    \"*az.cmd*\",\n    \"*azure.cli*\"\n)\nProcesses.process=\"*ad *\"\nProcesses.process=\"* user*\"\n\nby Processes.process Processes.vendor_product Processes.user_id\n   Processes.process_hash Processes.parent_process_name\n   Processes.parent_process_exec Processes.action Processes.dest\n   Processes.process_current_directory Processes.process_path\n   Processes.process_integrity_level Processes.original_file_name\n   Processes.parent_process Processes.parent_process_path\n   Processes.parent_process_guid Processes.parent_process_id\n   Processes.process_guid Processes.process_id\n   Processes.user Processes.process_name\n\n| `drop_dm_object_name(Processes)`\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_entra_user_management_via_azure_cli_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 26,
+   "file": "detections/endpoint/windows_product_key_registry_query.yml",
+   "name": "Windows Product Key Registry Query",
+   "id": "977da0c0-c7d5-45de-8b7e-f79e959ca13d",
+   "search": "`wineventlog_security`\nEventCode=4663\nobject_file_path=\"*\\\\SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\SoftwareProtectionPlatform\"\n| stats count min(_time) as firstTime max(_time) as lastTime\n    by object_file_name object_file_path process_name\n       process_path process_id EventCode dest\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_product_key_registry_query_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 27,
+   "file": "detections/endpoint/windows_firewall_rule_deletion.yml",
+   "name": "Windows Firewall Rule Deletion",
+   "id": "ca5327e1-0a91-4e23-bbd4-8901806c00e1",
+   "search": "`wineventlog_security` EventCode=4948\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY RuleName signature subject\n       status dest ProcessID\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_firewall_rule_deletion_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 28,
+   "file": "detections/endpoint/windows_ad_user_suspicious_upn_change.yml",
+   "name": "Windows AD User Suspicious UPN Change",
+   "id": "81324b8b-46c0-4ca3-b9a1-d33638f21021",
+   "search": "`wineventlog_security`\nEventCode=4738\nUserPrincipalName=\"*\"\nNOT UserPrincipalName IN (\n    \"-\",\n    \"\",\n    \"*@*\",\n    \"%%1793\"\n)\nNOT SubjectUserSid IN (\n    \"S-1-5-18\",\n    \"S-1-5-7\"\n)\nNOT SubjectUserName IN (\n    \"ANONYMOUS*\",\n    \"NT AUTHORITY*\"\n)\n\n| where SubjectUserSid=TargetSid\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n\n  by dest SubjectUserName SubjectUserSid TargetUserName TargetSid UserPrincipalName\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_ad_user_suspicious_upn_change_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 29,
+   "file": "detections/endpoint/windows_steal_authentication_certificates_cs_backup.yml",
+   "name": "Windows Steal Authentication Certificates CS Backup",
+   "id": "a2f4cc7f-6503-4078-b206-f83a29f408a7",
+   "search": "`wineventlog_security` EventCode=4876\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY dest, name, action,\n       Caller_Domain ,Caller_User_Name\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_steal_authentication_certificates_cs_backup_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 30,
+   "file": "detections/endpoint/windows_computer_account_created_by_computer_account.yml",
+   "name": "Windows Computer Account Created by Computer Account",
+   "id": "97a8dc5f-8a7c-4fed-9e3e-ec407fd0268a",
+   "search": "`wineventlog_security` EventCode=4741 user_type=computer SubjectDomainName!=\"NT AUTHORITY\" ServicePrincipalNames=*RestrictedKrbHost*\n  | stats  count min(_time) as firstTime max(_time) as lastTime\n    BY dest, subject, action\n       ,src_user, user, user_type,\n       SubjectUserName,SubjectDomainName\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_computer_account_created_by_computer_account_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 31,
+   "file": "detections/endpoint/windows_computer_account_with_spn.yml",
+   "name": "Windows Computer Account With SPN",
+   "id": "9a3e57e7-33f4-470e-b25d-165baa6e8357",
+   "search": "`wineventlog_security` EventCode=4741 NewUacValue=\"0x80\" ServicePrincipalNames IN (\"*HOST/*\",\"*RestrictedKrbHost/*\")\n  | stats count min(_time) as firstTime max(_time) as lastTime values(EventCode),values(TargetDomainName),values(PrimaryGroupId), values(OldUacValue), values(NewUacValue),values(SamAccountName),values(DnsHostName),values(ServicePrincipalNames)\n    BY dest Logon_ID subject\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_computer_account_with_spn_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 32,
+   "file": "detections/endpoint/sam_database_file_access_attempt.yml",
+   "name": "SAM Database File Access Attempt",
+   "id": "57551656-ebdb-11eb-afdf-acde48001122",
+   "search": "`wineventlog_security` (EventCode=4663)  ProcessName!=*\\\\dllhost.exe ObjectName IN (\"*\\\\Windows\\\\System32\\\\config\\\\SAM*\",\"*\\\\Windows\\\\System32\\\\config\\\\SYSTEM*\",\"*\\\\Windows\\\\System32\\\\config\\\\SECURITY*\") | stats values(AccessList) count by ProcessName ObjectName dest src_user | rename ProcessName as process_name | `sam_database_file_access_attempt_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 33,
+   "file": "detections/endpoint/windows_firewall_rule_added.yml",
+   "name": "Windows Firewall Rule Added",
+   "id": "efc25501-4e75-4075-8cc5-ac80f2847d80",
+   "search": "`wineventlog_security` EventCode=4946\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY RuleName signature subject\n       status dest ProcessID\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_firewall_rule_added_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 34,
+   "file": "detections/endpoint/windows_credentials_from_password_stores_chrome_localstate_access.yml",
+   "name": "Windows Credentials from Password Stores Chrome LocalState Access",
+   "id": "3b1d09a8-a26f-473e-a510-6c6613573657",
+   "search": "`wineventlog_security`\nEventCode=4663\nobject_file_path=\"*\\\\AppData\\\\Local\\\\Google\\\\Chrome\\\\User Data\\\\Local State\"\nNOT process_path IN (\n    \"*:\\\\Windows\\\\explorer.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome Beta\\\\Application\\\\chrome.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome Dev\\\\Application\\\\chrome.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome SxS\\\\Application\\\\chrome.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome Unstable\\\\Application\\\\chrome.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe\",\n    \"*\\\\platform_experience_helper.exe*\",\n    \"*:\\\\Program Files (x86)\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe*\"\n)\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n\n  by object_file_name object_file_path\n     process_name process_path\n     process_id EventCode dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_credentials_from_password_stores_chrome_localstate_access_filter`\n",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 35,
+   "file": "detections/endpoint/windows_edrsilencer_custom_outbound_filter_added.yml",
+   "name": "Windows EDRSilencer Custom Outbound Filter Added",
+   "id": "67fea630-445d-4c70-a7d0-584fddb93b86",
+   "search": "`wineventlog_security`\n(\n    (\n        (\n            EventCode=5447\n            ChangeType IN (\"%%16384\", \"Add\")\n        )\n        OR\n        EventCode=5441\n    )\n    Action IN (\"%%16389\", \"Block\")\n    FilterName=\"Custom Outbound Filter\"\n)\n\n| eval user=coalesce(UserName,user,\"unknown\")\n| eval filter_action=case(Action=\"%%16389\",\"Block\", true(), Action),\n       change_type=case(ChangeType=\"%%16384\",\"Add\", true(), ChangeType)\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n              values(filter_action) as filter_action\n              values(change_type) as change_type\n              values(ProviderName) as provider_name\n              values(FilterType) as filter_type\n              values(FilterId) as filter_id\n              values(FilterKey) as filter_key\n              values(LayerName) as layer_name\n              values(LayerId) as layer_id\n              values(Conditions) as conditions\n              values(CalloutName) as callout_name\n  BY dest user process_id FilterName\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_edrsilencer_custom_outbound_filter_added_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 36,
+   "file": "detections/endpoint/windows_filtering_platform_filter_added_to_block_edr_process.yml",
+   "name": "Windows Filtering Platform Filter Added To Block EDR Process",
+   "id": "8bb64b2a-299e-4ddc-a7e1-037bdc5b904a",
+   "search": "`wineventlog_security`\nEventCode=5447\nChangeType IN (\"%%16384\", \"Add\")\nAction IN (\"%%16389\", \"Block\")\nConditions=*\n\n| eval conditions_text=coalesce(Conditions,\"\")\n| rex mode=sed field=conditions_text \"s/-/ /g\"\n| rex mode=sed field=conditions_text \"s/[0-9A-Fa-f]{8}\\s+([0-9A-Fa-f]{2}\\s+){1,16}//g\"\n| eval conditions_normalized=lower(replace(conditions_text, \"[^A-Za-z0-9]\", \"\"))\n| eval edr_process=case(\n        like(conditions_normalized, \"%msmpengexe%\"), \"MsMpEng.exe\",\n        like(conditions_normalized, \"%mssenseexe%\"), \"MsSense.exe\",\n        like(conditions_normalized, \"%senseirexe%\"), \"SenseIR.exe\",\n        like(conditions_normalized, \"%sensendrexe%\"), \"SenseNdr.exe\",\n        like(conditions_normalized, \"%sensecncproxyexe%\"), \"SenseCncProxy.exe\",\n        like(conditions_normalized, \"%sensesampleuploaderexe%\"), \"SenseSampleUploader.exe\",\n        like(conditions_normalized, \"%winlogbeatexe%\"), \"winlogbeat.exe\",\n        like(conditions_normalized, \"%elasticagentexe%\"), \"elastic-agent.exe\",\n        like(conditions_normalized, \"%elasticendpointexe%\"), \"elastic-endpoint.exe\",\n        like(conditions_normalized, \"%filebeatexe%\"), \"filebeat.exe\",\n        like(conditions_normalized, \"%xagtexe%\"), \"xagt.exe\",\n        like(conditions_normalized, \"%qualysagentexe%\"), \"QualysAgent.exe\",\n        like(conditions_normalized, \"%sentinelagentexe%\"), \"SentinelAgent.exe\",\n        like(conditions_normalized, \"%sentinelagentworkerexe%\"), \"SentinelAgentWorker.exe\",\n        like(conditions_normalized, \"%sentinelservicehostexe%\"), \"SentinelServiceHost.exe\",\n        like(conditions_normalized, \"%sentinelstaticengineexe%\"), \"SentinelStaticEngine.exe\",\n        like(conditions_normalized, \"%logprocessorserviceexe%\"), \"LogProcessorService.exe\",\n        like(conditions_normalized, \"%sentinelstaticenginescannerexe%\"), \"SentinelStaticEngineScanner.exe\",\n        like(conditions_normalized, \"%sentinelhelperserviceexe%\"), \"SentinelHelperService.exe\",\n        like(conditions_normalized, \"%sentinelbrowsernativehostexe%\"), \"SentinelBrowserNativeHost.exe\",\n        like(conditions_normalized, \"%cylancesvcexe%\"), \"CylanceSvc.exe\",\n        like(conditions_normalized, \"%amsvcexe%\"), \"AmSvc.exe\",\n        like(conditions_normalized, \"%cramtrayexe%\"), \"CrAmTray.exe\",\n        like(conditions_normalized, \"%crssvcexe%\"), \"CrsSvc.exe\",\n        like(conditions_normalized, \"%executionpreventionsvcexe%\"), \"ExecutionPreventionSvc.exe\",\n        like(conditions_normalized, \"%cybereasonavexe%\"), \"CybereasonAV.exe\",\n        like(conditions_normalized, \"%cbexe%\"), \"cb.exe\",\n        like(conditions_normalized, \"%repmgrexe%\"), \"RepMgr.exe\",\n        like(conditions_normalized, \"%reputilsexe%\"), \"RepUtils.exe\",\n        like(conditions_normalized, \"%repuxexe%\"), \"RepUx.exe\",\n        like(conditions_normalized, \"%repwavexe%\"), \"RepWAV.exe\",\n        like(conditions_normalized, \"%repwscexe%\"), \"RepWSC.exe\",\n        like(conditions_normalized, \"%taniumclientexe%\"), \"TaniumClient.exe\",\n        like(conditions_normalized, \"%taniumcxexe%\"), \"TaniumCX.exe\",\n        like(conditions_normalized, \"%taniumdetectengineexe%\"), \"TaniumDetectEngine.exe\",\n        like(conditions_normalized, \"%trapsexe%\"), \"Traps.exe\",\n        like(conditions_normalized, \"%cyserverexe%\"), \"cyserver.exe\",\n        like(conditions_normalized, \"%cyveraserviceexe%\"), \"CyveraService.exe\",\n        like(conditions_normalized, \"%cyvrfsfltexe%\"), \"CyvrFsFlt.exe\",\n        like(conditions_normalized, \"%fortiedrexe%\"), \"fortiedr.exe\",\n        like(conditions_normalized, \"%sfcexe%\"), \"sfc.exe\",\n        like(conditions_normalized, \"%eiconnectorexe%\"), \"EIConnector.exe\",\n        like(conditions_normalized, \"%ekrnexe%\"), \"ekrn.exe\",\n        like(conditions_normalized, \"%hurukaiexe%\"), \"hurukai.exe\",\n        like(conditions_normalized, \"%cetasvcexe%\"), \"CETASvc.exe\",\n        like(conditions_normalized, \"%wscommunicatorexe%\"), \"WSCommunicator.exe\",\n        like(conditions_normalized, \"%endpointbasecampexe%\"), \"EndpointBasecamp.exe\",\n        like(conditions_normalized, \"%tmlistenexe%\"), \"TmListen.exe\",\n        like(conditions_normalized, \"%ntrtscanexe%\"), \"Ntrtscan.exe\",\n        like(conditions_normalized, \"%tmwscsvcexe%\"), \"TmWSCSvc.exe\",\n        like(conditions_normalized, \"%pccntmonexe%\"), \"PccNTMon.exe\",\n        like(conditions_normalized, \"%tmbmsrvexe%\"), \"TMBMSRV.exe\",\n        like(conditions_normalized, \"%cntaosmgrexe%\"), \"CNTAoSMgr.exe\",\n        like(conditions_normalized, \"%tmccsfexe%\"), \"TmCCSF.exe\"\n    )\n| where isnotnull(edr_process)\n| eval user=coalesce(UserName,user,\"unknown\")\n\n| eval filter_action=case(Action=\"%%16389\",\"Block\", true(), Action),\n        change_type=case(ChangeType=\"%%16384\",\"Add\", true(), ChangeType)\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n              values(filter_action) as filter_action\n              values(change_type) as change_type\n              values(edr_process) as edr_process\n              values(ProviderName) as provider_name\n              values(FilterType) as filter_type\n              values(FilterId) as filter_id\n              values(LayerName) as layer_name\n              values(LayerId) as layer_id\n              values(Conditions) as conditions\n              values(CalloutName) as callout_name\n\nBY dest user process_id FilterName\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_filtering_platform_filter_added_to_block_edr_process_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 37,
+   "file": "detections/endpoint/windows_non_browser_process_access_browser_cache_dir.yml",
+   "name": "Windows Non Browser Process Access Browser Cache Dir",
+   "id": "44037eba-9673-41ef-9fc6-3bec3de43d1f",
+   "search": "`wineventlog_security`\nEventCode=4663\nObjectType=\"File\"\nObjectName IN (\n    \"*\\\\Mozilla\\\\Firefox\\\\Profiles\\\\*\\\\cache2\\\\entries\\\\*\",\n    \"*\\\\User Data\\\\*\\\\Cache\\\\Cache_Data\\\\*\"\n)\nNOT ProcessName IN (\n    \"*:\\\\Program Files (x86)\\\\*\",\n    \"*:\\\\Program Files\\\\*\",\n    \"*:\\\\Users\\\\*\\\\AppData\\\\Local\\\\*\",\n)\nNOT ProcessName IN (\n        \"*\\\\360se.exe\",\n        \"*\\\\arc.exe\",\n        \"*\\\\atlas.exe\",\n        \"*\\\\avastbrowser.exe\",\n        \"*\\\\avgbrowser.exe\",\n        \"*\\\\blpbrowser.exe\",\n        \"*\\\\brave.exe\",\n        \"*\\\\braveupdate.exe\",\n        \"*\\\\browser.exe\",\n        \"*\\\\chrome.exe\",\n        \"*\\\\chromium.exe\",\n        \"*\\\\coccoc.exe\",\n        \"*\\\\comet.exe\",\n        \"*\\\\dragon.exe\",\n        \"*\\\\duckduckgo.exe\",\n        \"*\\\\firefox.exe\",\n        \"*\\\\ghost.exe\",\n        \"*\\\\iexplore.exe\",\n        \"*\\\\iridium.exe\",\n        \"*\\\\iron.exe\",\n        \"*\\\\maxthon.exe\",\n        \"*\\\\microsoftedge.exe\",\n        \"*\\\\microsoftedgeupdate.exe\",\n        \"*\\\\msedge.exe\",\n        \"*\\\\msedgewebview2.exe\",\n        \"*\\\\opera_autoupdate.exe\",\n        \"*\\\\opera.exe\",\n        \"*\\\\perplexity.exe\",\n        \"*\\\\rave.exe\",\n        \"*\\\\safari.exe\",\n        \"*\\\\shift.exe\",\n        \"*\\\\sidekick.exe\",\n        \"*\\\\thorium.exe\",\n        \"*\\\\torch.exe\",\n        \"*\\\\vivaldi.exe\",\n        \"*\\\\waterfox.exe\",\n        \"*\\\\wavebrowser.exe\",\n        \"*\\\\whale.exe\",\n        \"*\\\\zen.exe\"\n    )\n\n| eval cache_path=lower(ObjectName)\n\n| eval cache_family=case(\n    like(cache_path, \"%\\\\mozilla\\\\firefox\\\\profiles\\\\%\\\\cache2\\\\entries\\\\%\"), \"Firefox\",\n    like(cache_path, \"%\\\\google\\\\chrome\\\\user data\\\\%\\\\cache\\\\cache_data\\\\%\"), \"Chrome\",\n    like(cache_path, \"%\\\\microsoft\\\\edge\\\\user data\\\\%\\\\cache\\\\cache_data\\\\%\"), \"Edge\",\n    like(cache_path, \"%\\\\bravesoftware\\\\brave-browser\\\\user data\\\\%\\\\cache\\\\cache_data\\\\%\"), \"Brave\",\n    like(cache_path, \"%\\\\user data\\\\%\\\\cache\\\\cache_data\\\\%\"), \"Chromium\"\n)\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n              values(cache_family) as cache_family\n              values(AccessMask) as AccessMask\n\n  by ObjectName ObjectType ProcessName EventCode dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_non_browser_process_access_browser_cache_dir_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 38,
+   "file": "detections/endpoint/winevent_scheduled_task_created_to_spawn_shell.yml",
+   "name": "WinEvent Scheduled Task Created to Spawn Shell",
+   "id": "203ef0ea-9bd8-11eb-8201-acde48001122",
+   "search": "`wineventlog_security` EventCode=4698 TaskContent IN (\"*powershell.exe*\", \"*wscript.exe*\", \"*cscript.exe*\", \"*cmd.exe*\", \"*sh.exe*\", \"*ksh.exe*\", \"*zsh.exe*\", \"*bash.exe*\", \"*scrcons.exe*\", \"*pwsh.exe*\")\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY Computer, TaskName, TaskContent\n  | rename Computer as dest\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `winevent_scheduled_task_created_to_spawn_shell_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 39,
+   "file": "detections/endpoint/winevent_scheduled_task_created_within_public_path.yml",
+   "name": "WinEvent Scheduled Task Created Within Public Path",
+   "id": "5d9c6eee-988c-11eb-8253-acde48001122",
+   "search": "`wineventlog_security`\nEventCode=4698\nTaskContent IN (\n  \"*\\\\users\\\\public\\\\*\", \"*\\\\programdata\\\\*\", \"*\\\\temp\\\\*\",\n  \"*\\\\Windows\\\\Tasks\\\\*\", \"*\\\\appdata\\\\*\", \"*\\\\perflogs\\\\*\"\n  )\n| stats count min(_time) as firstTime max(_time) as lastTime\n  by Computer, TaskName, TaskContent, user\n|  rename Computer as dest\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `winevent_scheduled_task_created_within_public_path_filter`\n",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 40,
+   "file": "detections/endpoint/windows_ad_gpo_disabled.yml",
+   "name": "Windows AD GPO Disabled",
+   "id": "72793bc0-c0cd-400e-9e60-fdf36f278917",
+   "search": "`wineventlog_security` EventCode=5136 AttributeLDAPDisplayName=flags OperationType=\"%%14674\" AttributeValue!=0\n  | eval AttributeValueExp=case(AttributeValue==0,\"Enabled\",AttributeValue==1,\"User configuration settings disabled\",AttributeValue==2,\"Computer configuration settings disabled\",AttributeValue==3,\"Disabled\"), ObjectDN=upper(ObjectDN)\n  | join ObjectDN type=inner [\n  | search `admon` objectCategory=\"CN=Group-Policy-Container*\" admonEventType=Update\n  | eval ObjectDN=upper(distinguishedName)\n  | stats latest(displayName) as displayName\n    BY ObjectDN ]\n  | stats min(_time) as _time values(AttributeValue) as AttributeValue values(AttributeValueExp) as AttributeValueExp values(OpCorrelationID) as OpCorrelationID values(displayName) as policyName values(src_user) as src_user\n    BY ObjectDN SubjectLogonId dest\n  | `windows_ad_gpo_disabled_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 41,
+   "file": "detections/endpoint/windows_ad_short_lived_domain_controller_spn_attribute.yml",
+   "name": "Windows AD Short Lived Domain Controller SPN Attribute",
+   "id": "57e27f27-369c-4df8-af08-e8c7ee8373d4",
+   "search": "`wineventlog_security` EventCode=5136 AttributeLDAPDisplayName=servicePrincipalName (AttributeValue=\"GC/*\" OR AttributeValue=\"E3514235-4B06-11D1-AB04-00C04FC2DCD2/*\")\n  | stats min(_time) as _time range(_time) as duration values(OperationType) as OperationType values(user) as user values(src_ip) as src_ip values(src_nt_domain) as src_nt_domain values(src_user) as src_user values(Computer) as dest, values(ObjectDN) as ObjectDN values(action) as action values(app) as app values(authentication_method) as authentication_method values(signature) as signature values(signature_id) as signature_id values(src) as src\n    BY Logon_ID\n  | eval short_lived=case((duration<30),\"TRUE\")\n  | where short_lived=\"TRUE\" AND mvcount(OperationType)>1\n  | replace \"%%14674\" with \"Value Added\", \"%%14675\" with \"Value Deleted\" in OperationType\n  | rename Logon_ID as TargetLogonId\n  | appendpipe [\n  | map search=\"search `wineventlog_security` EventCode=4624 TargetLogonId=$TargetLogonId$\"]\n  | `windows_ad_short_lived_domain_controller_spn_attribute_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 42,
+   "file": "detections/endpoint/windows_scheduled_tasks_for_compmgmtlauncher_or_eventvwr.yml",
+   "name": "Windows Scheduled Tasks for CompMgmtLauncher or Eventvwr",
+   "id": "feb43b86-8c38-46cd-865e-20ce8a96c26c",
+   "search": "`wineventlog_security` EventCode=4698 TaskContent = \"*&lt;Command&gt;C:\\\\Windows\\\\System32\\\\CompMgmtLauncher.exe&lt;/Command&gt;*\" OR TaskContent = \"*&lt;Command&gt;C:\\\\Windows\\\\System32\\\\zh-CN\\\\eventvwr.msc&lt;/Command&gt;*\" OR TaskContent = \"*&lt;Command&gt;C:\\\\Windows\\\\System32\\\\eventvwr.msc&lt;/Command&gt;*\" | stats count min(_time) as firstTime max(_time) as lastTime by dest action EventData_Xml TaskContent TaskName | `security_content_ctime(firstTime)` | `security_content_ctime(lastTime)` | `windows_scheduled_tasks_for_compmgmtlauncher_or_eventvwr_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 43,
+   "file": "detections/endpoint/windows_ad_serviceprincipalname_added_to_domain_account.yml",
+   "name": "Windows AD ServicePrincipalName Added To Domain Account",
+   "id": "8a1259cb-0ea7-409c-8bfe-74bad89259f9",
+   "search": "`wineventlog_security` EventCode=5136 AttributeLDAPDisplayName=servicePrincipalName OperationType=\"%%14674\" ObjectClass=user | stats values(ObjectDN) as ObjectDN by _time, Computer, SubjectUserName, AttributeValue | rex field=ObjectDN \"^CN=(?P<user>[a-zA-Z0-9!#$%&'@^_{}~.-]+),\" | rename Computer as dest, SubjectUserName as src_user  | `windows_ad_serviceprincipalname_added_to_domain_account_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 44,
+   "file": "detections/endpoint/windows_ad_sid_history_attribute_modified.yml",
+   "name": "Windows AD SID History Attribute Modified",
+   "id": "1155e47d-307f-4247-beab-71071e3a458c",
+   "search": "`wineventlog_security` EventCode=5136 AttributeLDAPDisplayName=sIDHistory OperationType=\"%%14674\"\n  | stats values(ObjectDN) as ObjectDN\n    BY _time, Computer, SubjectUserName,\n       AttributeValue\n  | rename Computer as dest\n  | `windows_ad_sid_history_attribute_modified_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 45,
+   "file": "detections/endpoint/short_lived_scheduled_task.yml",
+   "name": "Short Lived Scheduled Task",
+   "id": "6fa31414-546e-11ec-adfa-acde48001122",
+   "search": "`wineventlog_security`\nEventCode IN (4698, 4699)\n| xmlkv object_attrs\n| transaction TaskName dest startswith=(EventCode=4698) endswith=(EventCode=4699) maxspan=30s\n| stats count min(_time) AS firstTime\n              max(_time) AS lastTime\n    by Command TaskName user dest RunLevel\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `short_lived_scheduled_task_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 46,
+   "file": "detections/endpoint/non_chrome_process_accessing_chrome_default_dir.yml",
+   "name": "Non Chrome Process Accessing Chrome Default Dir",
+   "id": "81263de4-160a-11ec-944f-acde48001122",
+   "search": "`wineventlog_security` EventCode=4663 NOT (ProcessName IN (\"*\\\\chrome.exe\", \"*\\\\explorer.exe\", \"*sql*\", \"*\\\\dllhost.exe\")) ObjectName=\"*\\\\Google\\\\Chrome\\\\User Data\\\\Default*\" | stats count min(_time) as firstTime max(_time) as lastTime by ObjectName ObjectType ProcessName AccessMask EventCode dest | `security_content_ctime(firstTime)` | `security_content_ctime(lastTime)` | `non_chrome_process_accessing_chrome_default_dir_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 47,
+   "file": "detections/endpoint/non_firefox_process_access_firefox_profile_dir.yml",
+   "name": "Non Firefox Process Access Firefox Profile Dir",
+   "id": "e6fc13b0-1609-11ec-b533-acde48001122",
+   "search": "`wineventlog_security` EventCode=4663 NOT (ProcessName IN (\"*\\\\firefox.exe\", \"*\\\\explorer.exe\", \"*sql*\")) ObjectName=\"*\\\\AppData\\\\Roaming\\\\Mozilla\\\\Firefox\\\\Profiles*\" | stats count min(_time) as firstTime max(_time) as lastTime by ObjectName ObjectType ProcessName AccessMask EventCode dest | `security_content_ctime(firstTime)` | `security_content_ctime(lastTime)` | `non_firefox_process_access_firefox_profile_dir_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 48,
+   "file": "detections/endpoint/windows_ad_gpo_deleted.yml",
+   "name": "Windows AD GPO Deleted",
+   "id": "0d41772b-35ab-4e1c-a2ba-d0b455481aee",
+   "search": "`wineventlog_security` EventCode=5136 AttributeLDAPDisplayName=gpLink\n  | eval  ObjectDN=upper(ObjectDN)\n  | stats min(_time) as eventTime values(eval(if(OperationType==\"%%14675\",AttributeValue,null))) as old_value values(eval(if(OperationType==\"%%14674\",AttributeValue,null))) as new_value values(OperationType) as OperationType values(src_user) as src_user values(dest) as dest\n    BY OpCorrelationID ObjectDN SubjectLogonId\n  | rex field=old_value max_match=10000 \"(?i)LDAP://(?P<old_dn>cn.*?);(?P<old_flag>\\d)\\]\"\n  | rex field=new_value max_match=10000 \"(?i)LDAP://(?P<new_dn>cn.*?);(?P<new_flag>\\d)\\]\"\n  | mvexpand old_dn\n  | where NOT old_dn IN (new_dn)\n  | eval ObjectDN=upper(old_dn)\n  | join ObjectDN type=outer [\n  | search `admon` objectCategory=\"CN=Group-Policy-Container*\" admonEventType=Update\n  | eval ObjectDN=upper(distinguishedName)\n  | stats latest(displayName) as displayName\n    BY ObjectDN ]\n  | stats min(eventTime) as _time values(OpCorrelationID) as OpCorrelationID values(displayName) as policyName values(src_user) as src_user\n    BY ObjectDN SubjectLogonId\n  | `windows_ad_gpo_deleted_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 49,
+   "file": "detections/endpoint/windows_ad_short_lived_server_object.yml",
+   "name": "Windows AD Short Lived Server Object",
+   "id": "193769d3-1e33-43a9-970e-ad4a88256cdb",
+   "search": "`wineventlog_security` EventCode=5137 OR EventCode=5141 ObjectDN=\"*CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration*\"\n  | transaction ObjectDN startswith=(EventCode=5137) endswith=(EventCode=5141)\n  | eval short_lived=case((duration<30),\"TRUE\")\n  | search short_lived = TRUE\n  | stats values(ObjectDN) values(signature) values(EventCode)\n    BY _time, Computer, SubjectUserName,\n       dest\n  | `windows_ad_short_lived_server_object_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 50,
+   "file": "detections/endpoint/windows_computer_account_changed_to_domain_controller.yml",
+   "name": "Windows Computer Account Changed to Domain Controller",
+   "id": "f9df6250-fa45-4f62-bc9a-768c60bf99b2",
+   "search": "`wineventlog_security`\nEventID=4742\nUserAccountControl=\"*%%2088*\"\n| fillnull\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by Computer TargetUserName UserAccountControl EventID\n\n| rename Computer as dest\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_computer_account_changed_to_domain_controller_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 51,
+   "file": "detections/endpoint/windows_grimresource___mmc_process_accessing_apds_dll.yml",
+   "name": "Windows GrimResource - MMC Process Accessing APDS DLL",
+   "id": "872d1651-7838-4b47-ad3e-ef5e63453a7f",
+   "search": "`wineventlog_security`\nAccessList=\"%%4416\"\nEventID=\"4663\"\nObjectName=\"*:\\\\Windows\\\\System32\\\\apds.dll\"\nProcessName=\"*:\\\\Windows\\\\System32\\\\mmc.exe\"\n| fillnull\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by Computer AccessList EventID ObjectName ProcessName\n\n| rename Computer as dest\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_grimresource___mmc_process_accessing_apds_dll_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 52,
+   "file": "detections/endpoint/windows_ad_domain_controller_promotion.yml",
+   "name": "Windows AD Domain Controller Promotion",
+   "id": "e633a0ef-2a6e-4ed7-b925-5ff999e5d1f0",
+   "search": "`wineventlog_security` EventCode=4742 ServicePrincipalNames IN (\"*E3514235-4B06-11D1-AB04-00C04FC2DCD2/*\",\"*GC/*\")\n  | stats min(_time) as _time latest(ServicePrincipalNames) as ServicePrincipalNames,values(signature) as signature, values(src_user) as src_user, values(user) as user\n    BY Logon_ID, dvc\n  | where src_user=user\n  | rename Logon_ID as TargetLogonId, user as dest\n  | appendpipe [\n  | map search=\"search `wineventlog_security` EventCode=4624 TargetLogonId=$TargetLogonId$\"\n  | fields - dest, dvc, signature]\n  | stats min(_time) as _time, values(TargetUserSid) as TargetUserSid, values(Target_Domain) as Target_Domain, values(user) as user, values(status) as status, values(src_category) as src_category, values(src_ip) as src_ip values(ServicePrincipalNames) as ServicePrincipalNames values(signature) as signature values(dest) as dest values(dvc) as dvc\n    BY TargetLogonId\n  | eval dest=trim(dest,\"$\")\n  | `windows_ad_domain_controller_promotion_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 53,
+   "file": "detections/endpoint/suspicious_ticket_granting_ticket_request.yml",
+   "name": "Suspicious Ticket Granting Ticket Request",
+   "id": "d77d349e-6269-11ec-9cfe-acde48001122",
+   "search": "`wineventlog_security` (EventCode=4781 OldTargetUserName=\"*$\" NewTargetUserName!=\"*$\") OR (EventCode=4768 TargetUserName!=\"*$\")\n  | eval RenamedComputerAccount = coalesce(NewTargetUserName, TargetUserName)\n  | transaction RenamedComputerAccount startswith=(EventCode=4781) endswith=(EventCode=4768)\n  | eval short_lived=case((duration<2),\"TRUE\")\n  | search short_lived = TRUE\n  | table _time, Computer, EventCode, TargetUserName, RenamedComputerAccount, short_lived\n  | rename Computer as dest\n  | `suspicious_ticket_granting_ticket_request_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 54,
+   "file": "detections/endpoint/executable_file_written_in_administrative_smb_share.yml",
+   "name": "Executable File Written in Administrative SMB Share",
+   "id": "f63c34fe-a435-11eb-935a-acde48001122",
+   "search": "`wineventlog_security`\nEventCode=5145\nRelativeTargetName IN (\n    \"*.cpl\",\n    \"*.dll\",\n    \"*.exe\",\n    \"*.sys\"\n)\nObjectType=File\nShareName IN (\n    \"\\\\\\\\*\\\\Admin$\",\n    \"\\\\\\\\*\\\\C$\",\n    \"\\\\\\\\*\\\\IPC$\"\n)\n\n| eval AccessMask_ = tonumber(AccessMask, 16)\n| where (bit_and(AccessMask_, 2) != 0) OR (bit_and(AccessMask_, 4) != 0)\n\n| stats min(_time) as firstTime\n        max(_time) as lastTime count\n\n  by EventCode ShareName RelativeTargetName ObjectType\n     AccessMask src_user src_port IpAddress dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `executable_file_written_in_administrative_smb_share_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 55,
+   "file": "detections/endpoint/network_share_discovery_via_dir_command.yml",
+   "name": "Network Share Discovery Via Dir Command",
+   "id": "dc1457d0-1d9b-422e-b5a7-db46c184d9aa",
+   "search": "`wineventlog_security`\nEventCode=5140\nShareName IN (\n    \"\\\\\\\\*\\\\Admin$\",\n    \"\\\\\\\\*\\\\C$\",\n    \"\\\\\\\\*\\\\IPC$\"\n)\n\n\n```\nWe select only read-related operations:\n    0x1 = ReadData (or ListDirectory)\n```\n\n| eval AccessMask_ = tonumber(AccessMask, 16)\n| where (bit_and(AccessMask_, 1) != 0)\n\n| stats min(_time) as firstTime\n        max(_time) as lastTime\n        count\n\nby ShareName IpAddress ObjectType SubjectUserName\n   SubjectDomainName IpPort AccessMask Computer\n\n| rename Computer as dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `network_share_discovery_via_dir_command_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 56,
+   "file": "detections/endpoint/windows_ad_computer_spn_modified_by_user_account.yml",
+   "name": "Windows AD Computer SPN Modified By User Account",
+   "id": "dbe30a35-b56d-4a7a-82c4-2433da06b342",
+   "search": "`wineventlog_security`\nEventCode=5136\nAttributeLDAPDisplayName=servicePrincipalName\nObjectClass=computer\nNOT SubjectUserName=\"*$\"\nNOT SubjectUserSid IN (\n    \"S-1-5-18\",\n    \"S-1-5-19\",\n    \"S-1-5-20\"\n)\nNOT SubjectUserName IN (\n    \"*ANONYMOUS*\",\n    \"*NT AUTHORITY*\",\n    \"*SYSTEM\"\n)\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n              values(AttributeValue) as spn_values\n              values(OperationType) as operation_types\n  by Computer SubjectUserName SubjectDomainName SubjectUserSid ObjectDN\n\n| eval operation_types=mvmap(operation_types, case(operation_types=\"%%14675\", \"Deleted\", operation_types=\"%%14674\", \"Added\", true(), operation_types))\n\n| rename Computer as dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_ad_computer_spn_modified_by_user_account_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 57,
+   "file": "detections/endpoint/windows_ad_spn_unicode_collision_injection.yml",
+   "name": "Windows AD SPN Unicode Collision Injection",
+   "id": "d2d2c043-57a6-4aca-be43-ebb402dbb9e5",
+   "search": "`wineventlog_security`\nEventCode=5136\nAttributeValue=*\nAttributeLDAPDisplayName=servicePrincipalName\nOperationType IN (\n    \"%%14674\",\n    \"%%14675\"\n)\n\n| regex AttributeValue=\"[\\x{034F}\\x{200B}-\\x{200F}\\x{00AD}\\x{1806}\\x{FEFF}\\x{FFFC}\\x{2060}\\x{206A}-\\x{206F}\\x{180B}-\\x{180D}\\x{FE00}-\\x{FE0F}]\"\n\n| eval matched_invisible_chars=mvappend(\n    if(match(AttributeValue, \"\\x{034F}\"), \"U+034F (Combining Grapheme Joiner)\", null()),\n    if(match(AttributeValue, \"\\x{200B}\"), \"U+200B (Zero Width Space)\", null()),\n    if(match(AttributeValue, \"\\x{200C}\"), \"U+200C (Zero Width Non-Joiner)\", null()),\n    if(match(AttributeValue, \"\\x{200D}\"), \"U+200D (Zero Width Joiner)\", null()),\n    if(match(AttributeValue, \"\\x{200E}\"), \"U+200E (Left-to-Right Mark)\", null()),\n    if(match(AttributeValue, \"\\x{200F}\"), \"U+200F (Right-to-Left Mark)\", null()),\n    if(match(AttributeValue, \"\\x{00AD}\"), \"U+00AD (Soft Hyphen)\", null()),\n    if(match(AttributeValue, \"\\x{1806}\"), \"U+1806 (Mongolian Todo Soft Hyphen)\", null()),\n    if(match(AttributeValue, \"\\x{FEFF}\"), \"U+FEFF (Zero Width No-Break Space)\", null()),\n    if(match(AttributeValue, \"\\x{FFFC}\"), \"U+FFFC (Object Replacement Character)\", null()),\n    if(match(AttributeValue, \"\\x{2060}\"), \"U+2060 (Word Joiner)\", null()),\n    if(match(AttributeValue, \"[\\x{206A}-\\x{206F}]\"), \"U+206A-206F (Deprecated Format Characters)\", null()),\n    if(match(AttributeValue, \"[\\x{180B}-\\x{180D}]\"), \"U+180B-180D (Variation Selectors)\", null()),\n    if(match(AttributeValue, \"[\\x{FE00}-\\x{FE0F}]\"), \"U+FE00-FE0F (Variation Selectors)\", null()))\n\n| where isnotnull(matched_invisible_chars)\n| rename Computer as dest\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n              values(matched_invisible_chars) as matched_invisible_chars\n    by dest SubjectUserName SubjectDomainName ObjectDN ObjectClass AttributeValue\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_ad_spn_unicode_collision_injection_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 58,
+   "file": "detections/endpoint/windows_unusual_filezilla_xml_config_access.yml",
+   "name": "Windows Unusual FileZilla XML Config Access",
+   "id": "47dc0426-cbe4-4253-8b86-1a983c3f9951",
+   "search": "`wineventlog_security`\nEventCode=4663\nfile_path IN (\n    \"*FileZilla\\\\recentservers.xml*\",\n    \"*FileZilla\\\\sitemanager.xml*\"\n)\nNOT ProcessName IN (\n    \"C:\\\\Program Files (x86)\\\\FileZilla FTP Client\\\\filezilla.exe\",\n    \"C:\\\\Program Files (x86)\\\\Microsoft OneDrive\\\\OneDrive.exe\",\n    \"C:\\\\Program Files\\\\FileZilla FTP Client\\\\filezilla.exe\",\n    \"C:\\\\Program Files\\\\Microsoft OneDrive\\\\OneDrive.exe\"\n)\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n\n  by ObjectName file_path ObjectType ProcessName AccessMask\n     process_id EventCode Computer Caller_User_Name\n\n| rename Computer as dest,\n         Caller_User_Name as user\n         ProcessName as process_name\n\n|  `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_unusual_filezilla_xml_config_access_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 59,
+   "file": "detections/endpoint/windows_winscp_configuration_security_access.yml",
+   "name": "Windows WinSCP Configuration Security Access",
+   "id": "90013cc4-585b-4437-a95f-099933974f3e",
+   "search": "`wineventlog_security`\nEventCode=4663\nobject_file_path=\"*\\\\Martin Prikryl\\\\WinSCP 2\\\\Configuration\\\\Security*\"\nNOT process_path IN (\"*:\\\\Program Files (x86)\\\\WinSCP\\\\WinSCP.exe\")\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by object_file_name object_file_path\n     process_name process_path process_id\n     EventCode dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_winscp_configuration_security_access_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 60,
+   "file": "detections/endpoint/windows_ad_short_lived_domain_account_serviceprincipalname.yml",
+   "name": "Windows AD Short Lived Domain Account ServicePrincipalName",
+   "id": "b681977c-d90c-4efc-81a5-c58f945fb541",
+   "search": "`wineventlog_security` EventCode=5136 AttributeLDAPDisplayName=servicePrincipalName\n  | transaction ObjectDN AttributeValue startswith=(EventCode=5136 OperationType=\"%%14674\") endswith=(EventCode=5136 OperationType=\"%%14675\")\n  | eval short_lived=case((duration<300),\"TRUE\")\n  | search short_lived = TRUE\n  | rename ObjectDN as user\n  | rename Computer as dest\n  | `windows_ad_short_lived_domain_account_serviceprincipalname_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "compiled, differs"
+  },
+  {
+   "n": 61,
+   "file": "detections/endpoint/windows_process_accessing_windows_recall_directory.yml",
+   "name": "Windows Process Accessing Windows Recall Directory",
+   "id": "d1d7048e-d095-4fb5-b43b-e570d574a1aa",
+   "search": "`wineventlog_security`\nAccessList=\"%%4416\"\nEventID=\"4663\"\nObjectName=\"*CoreAIPlatform.00\\\\UKP*\"\nNOT (\n    ProcessName IN (\n        \"*aixhost.exe\",\n        \"*aihost.exe\"\n    )\n)\n| fillnull\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by Computer EventID AccessList ObjectName ProcessName\n\n| rename Computer as dest\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_process_accessing_windows_recall_directory_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 62,
+   "file": "detections/endpoint/windows_unusual_intelliform_storage_registry_access.yml",
+   "name": "Windows Unusual Intelliform Storage Registry Access",
+   "id": "99d69078-7dae-4ffe-9f3d-063242772f5a",
+   "search": "`wineventlog_security` EventCode=4663  NOT (ProcessName IN(\"C:\\\\Program Files\\\\Internet Explorer\\\\iexplore.exe\", \"C:\\\\Windows\\\\System32\\\\dllhost.exe\", \"C:\\\\Windows\\\\SysWow64\\\\dllhost.exe\")) ObjectName IN (\"*Software\\\\microsoft\\\\Internet Explorer\\\\Intelliforms\\\\storage2*\") | stats count min(_time) as firstTime max(_time) as lastTime by  ObjectName ObjectType ProcessName AccessMask process_id EventCode Computer Caller_User_Name | rename Computer as dest Caller_User_Name as user ProcessName as process_name |  `security_content_ctime(firstTime)` | `security_content_ctime(lastTime)` | `windows_unusual_intelliform_storage_registry_access_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 63,
+   "file": "detections/endpoint/windows_admin_password_changed_by_non_admin.yml",
+   "name": "Windows Admin Password Changed by Non-Admin",
+   "id": "6d4c4d88-cd60-43a1-8c70-c74a9614f724",
+   "search": "`wineventlog_security`\nEventCode=4723\nTargetSid IN (\n    \"*500*\",\n    \"*512*\",\n    \"*513*\",\n    \"*518*\",\n    \"*519*\",\n    \"*520*\"\n)\n\n| rex field=TargetSid \"-(?<target_rid>\\d+)$\"\n| rex field=SubjectUserSid \"-(?<subject_rid>\\d+)$\"\n\n| where tonumber(target_rid)=500 OR tonumber(target_rid) IN (512,513,518,519,520)\n| where tonumber(subject_rid) >= 1000\n| where subject_rid != target_rid\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n\n  by dest TargetSid EventCode SubjectUserSid src_user TargetUserName\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_admin_password_changed_by_non_admin_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 64,
+   "file": "detections/endpoint/windows_suspicious_burst_of_password_changes.yml",
+   "name": "Windows Suspicious Burst of Password Changes",
+   "id": "0dcfcab9-e936-43bc-8203-005e17dc0744",
+   "search": "`wineventlog_security`\n(\n    EventCode=4723\n    OR\n    EventCode=4724\n)\n| eval log_time = strptime(SystemTime, \"%Y-%m-%dT%H:%M:%S.%6NZ\")\n| eval log_time = coalesce(log_time, _time)\n| eval time_bucket = floor(log_time / 2) * 2\n| eval SubjectRID = tonumber(replace(SubjectUserSid, \".*-(\\d+)$\", \"\\1\"))\n| where SubjectRID >= 1000\n| stats count AS EventsForAccount\n        min(log_time) AS firstTime\n        max(log_time) AS lastTime\n  by Computer TargetUserName SubjectUserName time_bucket\n\n| where EventsForAccount >= 4\n| eval DurationSecs = round(lastTime - firstTime, 3), DurationSecs = if(DurationSecs = 0, 0.001, DurationSecs), ChangeRatePerSec = round(EventsForAccount / DurationSecs, 2)\n| rename Computer as dest\n\n| stats dc(TargetUserName) AS AffectedAccounts\n        values(TargetUserName) AS Accounts\n        values(SubjectUserName) AS InitiatingAccounts\n        sum(EventsForAccount) AS TotalEvents\n        max(ChangeRatePerSec) AS PeakChangeRatePerSec\n        min(DurationSecs) AS FastestBurstSecs\n        min(firstTime) AS firstTime\n        max(lastTime) AS lastTime\n  by dest time_bucket\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_suspicious_burst_of_password_changes_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 65,
+   "file": "detections/endpoint/windows_hidden_schedule_task_settings.yml",
+   "name": "Windows Hidden Schedule Task Settings",
+   "id": "0b730470-5fe8-4b13-93a7-fe0ad014d0cc",
+   "search": "`wineventlog_security`\nEventCode=4698\nTaskContent = \"*&lt;Hidden&gt;true&lt;/Hidden&gt;*\"\n| stats count min(_time) as firstTime max(_time) as lastTime\n  by TaskName TaskContent action signature status dest\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_hidden_schedule_task_settings_filter`\n",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 66,
+   "file": "detections/endpoint/windows_query_registry_browser_list_application.yml",
+   "name": "Windows Query Registry Browser List Application",
+   "id": "45ebd21c-f4bf-4ced-bd49-d25b6526cebb",
+   "search": "`wineventlog_security` EventCode=4663 object_file_path IN (\"*\\\\SOFTWARE\\\\Clients\\\\StartMenuInternet\\\\*\", \"*\\\\SOFTWARE\\\\Clients\\\\StartMenuInternet\\\\*\") AND NOT process_path IN (\"*:\\\\Windows\\\\System32\\\\*\", \"*:\\\\Windows\\\\SysWow64\\\\*\", *:\\\\Windows\\\\WinSxS\\\\*, \"*:\\\\Program Files\\\\*\", \"*:\\\\Program Files (x86)\\\\*\") | stats count min(_time) as firstTime max(_time) as lastTime by object_file_name object_file_path process_name process_path  process_id EventCode dest | `security_content_ctime(firstTime)` | `security_content_ctime(lastTime)` | `windows_query_registry_browser_list_application_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 67,
+   "file": "detections/endpoint/connectwise_screenconnect_path_traversal_windows_sacl.yml",
+   "name": "ConnectWise ScreenConnect Path Traversal Windows SACL",
+   "id": "4e127857-1fc9-4c95-9d69-ba24c91d52d7",
+   "search": "`wineventlog_security` EventCode=4663  ProcessName=*\\\\ScreenConnect.Service.exe file_path IN (\"*\\\\ScreenConnect\\\\App_Extensions\\\\*\") file_name IN (\"*.aspx\",\"*.ashx\") | stats count min(_time) as firstTime max(_time) as lastTime by  ObjectName ObjectType ProcessName AccessMask process_id EventCode Computer Caller_User_Name | rename Computer as dest Caller_User_Name as user ProcessName as process_name |  `security_content_ctime(firstTime)` | `security_content_ctime(lastTime)` | `connectwise_screenconnect_path_traversal_windows_sacl_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "compiled, equal"
+  },
+  {
+   "n": 68,
+   "file": "detections/endpoint/windows_event_logging_service_has_shutdown.yml",
+   "name": "Windows Event Logging Service Has Shutdown",
+   "id": "d696f622-6b08-4336-b456-696cb5b43ba0",
+   "search": "`wineventlog_security` EventCode=1100\n  | stats count min(_time) as firstTime max(_time) as lastTime\n    BY action app change_type\n       dest dvc name\n       object_attrs object_category service\n       service_name signature signature_id\n       status subject vendor_product\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_event_logging_service_has_shutdown_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 69,
+   "file": "detections/endpoint/windows_level_rmm_watchdog_task_created.yml",
+   "name": "Windows Level RMM Watchdog Task Created",
+   "id": "c4abe40f-91fb-42c0-bcc1-74ada766d0d8",
+   "search": "`wineventlog_security`\nEventID=\"4698\"\nTaskName=\"\\\\Level\\\\Level Watchdog\"\n| fillnull\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by EventID TaskName Computer\n\n| rename Computer as dest\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_level_rmm_watchdog_task_created_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 70,
+   "file": "detections/endpoint/windows_ad_replication_request_initiated_from_unsanctioned_location.yml",
+   "name": "Windows AD Replication Request Initiated from Unsanctioned Location",
+   "id": "50998483-bb15-457b-a870-965080d9e3d3",
+   "search": "`wineventlog_security` EventCode=4662 ObjectType IN (\"%{19195a5b-6da0-11d0-afd3-00c04fd930c9}\",\n  \"domainDNS\") AND Properties IN (\"*Replicating Directory Changes All*\",\"*Manage Replication Topology*\",\"*Remove Replica In Domain*\",\"*{1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}*\",\"*{9923a32a-3607-11d2-b9be-0000f87a36b2}*\",\"*{1131f6ac-9c07-11d1-f79f-00c04fc2dcd2}*\")\n  AND AccessMask=\"0x100\" AND (SubjectUserSid=\"NT AUT*\" OR SubjectUserSid=\"S-1-5-18\"\n  OR SubjectDomainName=\"Window Manager\" OR SubjectUserName=\"*$\")\n| stats min(_time)\n    as attack_time, count by SubjectDomainName, SubjectUserName, Computer, Logon_ID, ObjectName, ObjectServer, ObjectType, OperationType, status\n| rename SubjectDomainName\n    as Target_Domain, SubjectUserName as user, Logon_ID as TargetLogonId\n| appendpipe\n    [| map search=\"search `wineventlog_security` EventCode=4624 TargetLogonId=$TargetLogonId$\"]\n| stats min(attack_time) as _time, values(TargetUserSid)\n    as TargetUserSid, values(Target_Domain) as Target_Domain, values(user) as user,\n    values(Computer) as Computer, values(status) as status, values(src_category) as\n    src_category, values(src_ip) as src_ip values(action) as action values(authentication_method) as authentication_method values(dest) as dest values(signature) as signature values(signature_id) as signature_id by TargetLogonId\n| search NOT src_category=\"domain_controller\"\n| `windows_ad_replication_request_initiated_from_unsanctioned_location_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 71,
+   "file": "detections/endpoint/windows_privileged_group_modification.yml",
+   "name": "Windows Privileged Group Modification",
+   "id": "b8cbef2c-2cc3-4550-b0fc-9715b7852df9",
+   "search": "`wineventlog_security`\nEventCode IN (\n        4727,\n        4731,\n        4744,\n        4749,\n        4754,\n        4756,\n        4759,\n        4783,\n        4790\n    )\nTargetUserName IN (\n        \"Account Operators\",\n        \"Administrators\",\n        \"Admins DNS\",\n        \"Backup Operators\",\n        \"DnsAdmins\",\n        \"Domain Admins\",\n        \"Enterprise Admins\",\n        \"Enterprise Key Admins\",\n        \"ESX Admins\",\n        \"ESXi Admins\",\n        \"Group Policy Creator Owners\",\n        \"Hyper-V Administrators\",\n        \"Key Admins\",\n        \"Print Operators\",\n        \"Remote Desktop Users\",\n        \"Remote Management Users\",\n        \"Replicators\",\n        \"Schema Admins\",\n        \"Server Operators\"\n    )\n| eval object_category=case(\n        EventCode=\"4727\", \"Global Group (Security)\",\n        EventCode=\"4731\", \"Local Group (Security)\",\n        EventCode=\"4744\", \"Local Group (Distribution)\",\n        EventCode=\"4749\", \"Global Group (Distribution)\",\n        EventCode=\"4754\", \"Universal Group (Security)\",\n        EventCode=\"4756\", \"Universal Group (Security)\",\n        EventCode=\"4759\", \"Universal Group (Distribution)\",\n        EventCode=\"4783\", \"Basic Application Group\",\n        EventCode=\"4790\", \"LDAP Query Group\"\n    )\n\n| rename Computer as dest\n         result as change_type\n         TargetUserName as object\n         TargetSid as object_path\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n    BY EventCode src_user object_category\n       object object_path dest\n       change_type status\n| `windows_privileged_group_modification_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 72,
+   "file": "detections/endpoint/windows_cloud_sensitive_file_read_access_by_uncommon_process.yml",
+   "name": "Windows Cloud Sensitive File Read Access By Uncommon Process",
+   "id": "313e4f5c-add3-4b4d-8348-6a009ce5fe40",
+   "search": "`wineventlog_security`\nEventCode=4663\nObjectType=\"File\"\nNOT process_path IN (\n    \"*:\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\*\\\\python.exe\",\n    \"*:\\\\AppData\\\\Local\\\\Python\\\\bin\\\\python.exe\",\n    \"*:\\\\AppData\\\\Local\\\\Python\\\\pythoncore-*\\\\python.exe\",\n    \"*:\\\\Program Files\\\\Azure Dev CLI\\\\azd.exe\",\n    \"*:\\\\Program Files\\\\Microsoft SDKs\\\\Azure\\\\CLI2\\\\python.exe\",\n    \"*:\\\\Program Files\\\\Microsoft VS Code\\\\Code.exe\",\n    \"*:\\\\Program Files\\\\nodejs\\\\node.exe\",\n    \"*:\\\\Program Files\\\\PowerShell\\\\7-preview\\\\pwsh.exe\",\n    \"*:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\",\n    \"*:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\",\n    \"*:\\\\Windows\\\\SysWOW64\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\",\n    \"*\\\\.azd\\\\bin\\\\azd.exe\",\n    \"*\\\\AppData\\\\Local\\\\Microsoft\\\\powershell\\\\pwsh.exe\",\n    \"*\\\\AppData\\\\Local\\\\Programs\\\\Azure Dev CLI\\\\azd.exe\",\n    \"*\\\\AppData\\\\Local\\\\Programs\\\\Microsoft VS Code\\\\Code.exe\"\n)\nObjectName IN (\n    \"*\\\\.azure\\\\accessTokens.json\",\n    \"*\\\\.azure\\\\azureProfile.json\",\n    \"*\\\\.azure\\\\msal_token_cache.json\",\n    \"*\\\\.azure\\\\TokenCache.dat\",\n    \"*\\\\Windows Azure Powershell\\\\TokenCache.dat\"\n)\n\n```\nWe select only read-related operations:\n    0x1 = ReadData (or ListDirectory)\n```\n\n| eval AccessMask_ = tonumber(AccessMask, 16)\n| where (bit_and(AccessMask_, 1) != 0)\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by signature_id signature\n     ObjectType file_path file_name\n     process_path process_name process_id\n     AccessMask src_user dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_cloud_sensitive_file_read_access_by_uncommon_process_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 73,
+   "file": "detections/endpoint/windows_scheduled_task_created_in_a_group_policy_object.yml",
+   "name": "Windows Scheduled Task Created in a Group Policy Object",
+   "id": "350032cd-3d3f-4278-afc8-e01cf5c33524",
+   "search": "`wineventlog_security`\nEventID=5145\nShareName=\"\\\\*\\\\SYSVOL\"\nRelativeTargetName=\"*\\\\ScheduledTasks\\\\ScheduledTasks.xml\"\nRelativeTargetName=\"*\\\\Policies\\\\*\"\nAccessList IN (\n    \"*%%4417*\",\n    \"*%%4418*\"\n)\n| fillnull\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n  by Computer ShareName RelativeTargetName AccessList\n\n| rename Computer as dest\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_scheduled_task_created_in_a_group_policy_object_filter`",
+   "shipped_list": "compiled, differs",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 74,
+   "file": "detections/endpoint/windows_ad_cross_domain_sid_history_addition.yml",
+   "name": "Windows AD Cross Domain SID History Addition",
+   "id": "41bbb371-28ba-439c-bb5c-d9930c28365d",
+   "search": "`wineventlog_security` (EventCode=4742 OR EventCode=4738) NOT SidHistory IN (\"%%1793\", -) | rex field=SidHistory \"(^%{|^)(?P<SidHistoryMatch>.*)(\\-|\\\\\\)\" | rex field=TargetSid \"^(?P<TargetSidmatch>.*)(\\-|\\\\\\)\" | where SidHistoryMatch!=TargetSidmatch AND SidHistoryMatch!=TargetDomainName | rename TargetSid as userSid | table _time action status host user userSid SidHistory Logon_ID src_user dest | `windows_ad_cross_domain_sid_history_addition_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 75,
+   "file": "detections/endpoint/windows_ad_same_domain_sid_history_addition.yml",
+   "name": "Windows AD Same Domain SID History Addition",
+   "id": "5fde0b7c-df7a-40b1-9b3a-294c00f0289d",
+   "search": "`wineventlog_security` (EventCode=4742 OR EventCode=4738) NOT SidHistory IN (\"%%1793\", -) | rex field=SidHistory \"(^%{|^)(?P<SidHistoryMatch>.*)(\\-|\\\\\\)\" | rex field=TargetSid \"^(?P<TargetSidmatch>.*)(\\-|\\\\\\)\" | where SidHistoryMatch=TargetSidmatch OR SidHistoryMatch=TargetDomainName | rename TargetSid as userSid, TargetDomainName as userDomainName | table _time action status host user userSid userDomainName SidHistory Logon_ID src_user dest | `windows_ad_same_domain_sid_history_addition_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 76,
+   "file": "detections/endpoint/windows_steal_authentication_certificates___esc1_abuse.yml",
+   "name": "Windows Steal Authentication Certificates - ESC1 Abuse",
+   "id": "cbe761fc-d945-4c8c-a71d-e26d12255d32",
+   "search": "`wineventlog_security` EventCode IN (4886,4887) Attributes=\"*SAN:*upn*\" Attributes=\"*CertificateTemplate:*\" | stats count min(_time) as firstTime max(_time) as lastTime values(name) as name values(status) as status values(Subject) as ssl_subject values(SubjectKeyIdentifier) as ssl_hash by Computer, EventCode, Requester, Attributes, RequestId | `security_content_ctime(firstTime)`  | `security_content_ctime(lastTime)`| fillnull | rex field=Attributes \"(?i)CertificateTemplate:(?<object>[^\\r\\n]+)\" | rex field=Attributes \"(?i)ccm:(?<req_src>[^\\r\\n]+)\" | rex max_match=10 field=Attributes \"(?i)(upn=(?<req_user_1>[^\\r\\n&]+))\" | rex max_match=10 field=Attributes \"(?i)(dns=(?<req_dest_1>[^\\r\\n&]+))\" | rex field=Requester \"(.+\\\\\\\\)?(?<src_user>[^\\r\\n]+)\" | eval flavor_text = case(EventCode==\"4886\",\"A suspicious certificate was requested using request ID: \".'RequestId',EventCode==\"4887\", \"A suspicious certificate was issued using request ID: \".'RequestId'.\". To revoke this certifacte use this request ID or the SSL fingerprint [\".'ssl_hash'.\"]\"), dest = upper(coalesce(req_dest_1,req_dest_2)), src = upper(coalesce(req_src,Computer)) | fields - req_* | rename Attributes as object_attrs, EventCode as signature_id, name as signature, RequestId as ssl_serial, Requester as ssl_subject_common_name| `windows_steal_authentication_certificates___esc1_abuse_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 77,
+   "file": "detections/endpoint/windows_steal_authentication_certificates___esc1_authentication.yml",
+   "name": "Windows Steal Authentication Certificates - ESC1 Authentication",
+   "id": "f0306acf-a6ab-437a-bbc6-8628f8d5c97e",
+   "search": "`wineventlog_security`\nEventCode IN (4887)\nAttributes=\"*SAN:*upn*\"\nAttributes=\"*CertificateTemplate:*\"\n| stats\n    count\n    min(_time) as firstTime\n    max(_time) as lastTime\n    values(name) as name\n    values(status) as status\n    values(Subject) as ssl_subject\n    values(SubjectKeyIdentifier) as ssl_hash\n    by Computer, EventCode, Requester, Attributes, RequestId\n| rex field=Attributes \"(?i)CertificateTemplate:(?<object>[^\\r\\n]+)\"\n| rex field=Attributes \"(?i)ccm:(?<req_src>[^\\r\\n]+)\"\n| rex max_match=10 field=Attributes \"(?i)(upn=(?<req_user_1>[^\\r\\n&]+))\"\n| rex max_match=10 field=Attributes \"(?i)(dns=(?<req_dest_1>[^\\r\\n&]+))\"\n| rex field=Requester \"(.+\\\\\\\\)?(?<src_user>[^\\r\\n]+)\"\n| rename\n    Attributes as object_attrs\n    EventCode as signature_id\n    name as signature\n    RequestId as ssl_serial\n    Requester as ssl_subject_common_name\n| eval user = lower(coalesce(req_user_1, req_user_2))\n| join user [\n    search `wineventlog_security`\n    EventCode=4768\n    CertThumbprint=*\n    | rename\n        TargetUserName as user\n        Computer as auth_dest\n        IpAddress as auth_src\n    | fields auth_src, auth_dest, user\n]\n| eval\n    src = upper(coalesce(auth_src, req_src)),\n    dest = upper(coalesce(auth_dest, req_dest_1, req_dest_2)),\n    risk_score = 50\n| eval flavor_text = case(\n    signature_id==\"4887\",\n    \"User account [\" . user . \"] authenticated after a suspicious certificate was issued for it by [\" . src_user . \"] using certificate request ID: \" . ssl_serial\n)\n| fields - req_* auth_*\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_steal_authentication_certificates___esc1_authentication_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 78,
+   "file": "detections/endpoint/windows_kerberos_coercion_via_dns.yml",
+   "name": "Windows Kerberos Coercion via DNS",
+   "id": "9029b575-6f6b-4ab1-b660-67b24b7e9c3d",
+   "search": "`wineventlog_security`  (((EventCode=\"5136\" OR EventCode=\"5137\") ObjectClass=\"dnsNode\" ObjectDN=\"*1UWhRCA*\" ObjectDN=\"*AAAAA*\" ObjectDN=\"*YBAAAA*\") OR (EventCode=\"4662\" AdditionalInfo=\"*1UWhRCA*\" AdditionalInfo=\"*AAAAA*\" AdditionalInfo=\"*YBAAAA*\"))\n  | eval Object=coalesce(lower(ObjectGUID), trim(AdditionalInfo2, \"%{}\"))\n  | eval user=coalesce(SubjectUserName, Caller_User_Name)\n  | stats min(_time) as firstTime, max(_time) as lastTime values(EventCode) as event_codes values(ObjectDN) as dns_record values(user) as user values(Computer) as dest\n    BY Object\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_kerberos_coercion_via_dns_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 79,
+   "file": "detections/endpoint/windows_short_lived_dns_record.yml",
+   "name": "Windows Short Lived DNS Record",
+   "id": "d585e253-1859-4170-977d-09376c731f74",
+   "search": "`wineventlog_security` ((EventCode=5137  ObjectClass=\"dnsNode\") OR (EventCode=5136 ObjectClass=\"dnsNode\" AttributeLDAPDisplayName=\"dNSTombstoned\" AttributeValue=\"TRUE\"))\n  | stats min(_time) as firstTime max(_time) as lastTime values(EventCode) as event_codes values(ObjectDN) as dns_record values(SubjectUserName) as user values(Computer) as dest\n    BY ObjectGUID\n  | where mvcount(event_codes)=2\n  | eval time_diff=lastTime - firstTime\n  | where time_diff <= 300\n  | table firstTime, lastTime, dns_record, user, dest, time_diff, ObjectGUID\n  | `security_content_ctime(firstTime)`\n  | `security_content_ctime(lastTime)`\n  | `windows_short_lived_dns_record_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 80,
+   "file": "detections/endpoint/detect_computer_changed_with_anonymous_account.yml",
+   "name": "Detect Computer Changed with Anonymous Account",
+   "id": "1400624a-d42d-484d-8843-e6753e6e3645",
+   "search": "`wineventlog_security`\nEventCode=4742\nSubjectUserName=\"ANONYMOUS LOGON\"\nPasswordLastSet=\"*\"\n| stats count min(_time) as firstTime max(_time) as lastTime\n    BY action app dest ProcessID PasswordLastSet\n       signature signature_id src_user status\n       SubjectDomainName user user_group vendor_product\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `detect_computer_changed_with_anonymous_account_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 81,
+   "file": "detections/endpoint/windows_ad_replication_request_initiated_by_user_account.yml",
+   "name": "Windows AD Replication Request Initiated by User Account",
+   "id": "51307514-1236-49f6-8686-d46d93cc2821",
+   "search": "`wineventlog_security` EventCode=4662 ObjectType IN (\"%{19195a5b-6da0-11d0-afd3-00c04fd930c9}\",\"domainDNS\")\n  AND Properties IN (\"*Replicating Directory Changes All*\",\"*Manage Replication Topology*\",\"*Remove Replica In Domain*\",\"*{1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}*\",\"*{9923a32a-3607-11d2-b9be-0000f87a36b2}*\",\"*{1131f6ac-9c07-11d1-f79f-00c04fc2dcd2}*\")\n  AND AccessMask=\"0x100\" AND NOT (SubjectUserSid=\"NT AUT*\" OR SubjectUserSid=\"S-1-5-18\" OR SubjectDomainName=\"Window Manager\" OR SubjectUserName=\"*$\")\n| stats min(_time) as _time, count by SubjectDomainName, SubjectUserName, Computer, Logon_ID, ObjectName, ObjectServer, ObjectType, OperationType, status dest\n| rename SubjectDomainName as Target_Domain, SubjectUserName as user, Logon_ID as TargetLogonId, _time as attack_time\n| appendpipe\n    [| map search=\"search `wineventlog_security` EventCode=4624 TargetLogonId=$TargetLogonId$\"\n    | fields - status]\n| stats min(attack_time) as _time values(TargetUserSid) as TargetUserSid, values(Target_Domain) as Target_Domain, values(user) as user, values(Computer) as Computer, values(status) as status, values(src_category) as\n    src_category, values(src_ip) as src_ip values(action) as action values(authentication_method) as authentication_method values(dest) as dest values(signature) as signature values(signature_id) as signature_id by TargetLogonId\n| `windows_ad_replication_request_initiated_by_user_account_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 82,
+   "file": "detections/endpoint/windows_credentials_from_password_stores_chrome_extension_access.yml",
+   "name": "Windows Credentials from Password Stores Chrome Extension Access",
+   "id": "2e65afe0-9a75-4487-bd87-ada9a9f1b9af",
+   "search": "`wineventlog_security`\nEventCode=4663\nobject_file_path=\"*\\\\AppData\\\\Local\\\\Google\\\\Chrome\\\\User Data\\\\Default\\\\Local Extension Settings\\\\*\"\nNOT process_path IN (\n    \"*:\\\\Windows\\\\explorer.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome Beta\\\\Application\\\\chrome.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome Dev\\\\Application\\\\chrome.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome SxS\\\\Application\\\\chrome.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome Unstable\\\\Application\\\\chrome.exe\",\n    \"*\\\\AppData\\\\Local\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe\"\n)\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n\n  by object_file_name object_file_path\n     process_name process_path\n     process_id EventCode dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_credentials_from_password_stores_chrome_extension_access_filter`\n",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 83,
+   "file": "detections/endpoint/windows_identify_powershell_web_access_iis_pool.yml",
+   "name": "Windows Identify PowerShell Web Access IIS Pool",
+   "id": "d8419343-f0f8-4d8e-91cc-18bb531df87d",
+   "search": "`wineventlog_security` (EventCode=4648 OR EventCode=4624 OR EventCode=4625) SubjectUserName=\"pswa_pool\" | fields EventCode, SubjectUserName, TargetUserName, Computer, TargetDomainName, ProcessName, LogonType | rename Computer as dest | stats count(eval(EventCode=4648)) as \"Connection Attempts\", count(eval(EventCode=4624)) as \"Successful Logons\", count(eval(EventCode=4625)) as \"Unsuccessful Logons\", dc(TargetUserName) as \"Unique Target Accounts\", values(dest) as \"PSWA Host\", dc(TargetDomainName) as \"Unique Target Domains\", values(ProcessName) as \"PSWA Process\", values(TargetUserName) as \"Target Users List\", values(TargetServerName) as \"Target Servers List\", values(LogonType) as \"Logon Types\" | eval PSWA_Running = \"Yes\", \"PSWA Process\" = mvindex(split(mvindex(\"PSWA Process\", 0), \"\\\\\"), -1) | fields PSWA_Running, \"PSWA Host\", \"PSWA Process\", \"Connection Attempts\", \"Successful Logons\",\"Unsuccessful Logons\", \"Unique Target Accounts\", \"Unique Target Domains\", \"Target Users List\",\"Target Servers List\", \"Logon Types\" | `security_content_ctime(firstTime)` |`security_content_ctime(lastTime)` | `windows_identify_powershell_web_access_iis_pool_filter`",
+   "shipped_list": "as typed",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 84,
+   "file": "detections/endpoint/kerberos_user_enumeration.yml",
+   "name": "Kerberos User Enumeration",
+   "id": "d82d4af4-a0bd-11ec-9445-3e22fbd008af",
+   "search": "`wineventlog_security` EventCode=4768 Status=0x6 TargetUserName!=\"*$\"\n  | bucket span=2m _time\n  | stats dc(TargetUserName) AS unique_accounts values(TargetUserName) as tried_accounts values(dest) as dest\n    BY _time, src_ip\n  | eventstats avg(unique_accounts) as comp_avg , stdev(unique_accounts) as comp_std\n    BY src_ip\n  | eval upperBound=(comp_avg+comp_std*3)\n  | eval isOutlier=if(unique_accounts > 10 and unique_accounts >= upperBound, 1, 0)\n  | search isOutlier=1\n  | `kerberos_user_enumeration_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 85,
+   "file": "detections/endpoint/windows_ad_suspicious_attribute_modification.yml",
+   "name": "Windows AD Suspicious Attribute Modification",
+   "id": "5682052e-ce55-4f9f-8d28-59191420b7e0",
+   "search": "`wineventlog_security` EventCode=5136 AttributeLDAPDisplayName IN (\"msDS-AllowedToDelegateTo\",\"msDS-AllowedToActOnBehalfOfOtherIdentity\",\"scriptPath\",\"msTSInitialProgram\") OperationType=%%14674  ```Changes to the attribute \"msDS-KeyCredentialLink\" are also worth moniroting, however tuning will need to be applied```\n  | table _time ObjectClass ObjectDN OpCorrelationID src_user SubjectLogonId DSName AttributeValue AttributeLDAPDisplayName\n  | rename SubjectLogonId as TargetLogonId, src_user as initiator, _time as eventTime\n  | appendpipe [\n  | map search=\"search `wineventlog_security` EventCode=4624 TargetLogonId=$TargetLogonId$\"]\n  | stats min(eventTime) as _time values(initiator) as src_user, values(DSName) as targetDomain, values(ObjectDN) as ObjectDN, values(ObjectClass) as ObjectClass, values(src_category) as src_category, values(src_ip) as src_ip values(LogonType) as LogonType values(AttributeValue) as AttributeValue values(AttributeLDAPDisplayName) as AttributeLDAPDisplayName\n    BY TargetLogonId\n  | rex field=ObjectDN \"^CN=(?P<cn>.*?),[A-Z]{2}\\=\"\n  | eval dest=if(ObjectClass=\"computer\",cn,null), user=if(ObjectClass=\"user\",cn,null)\n  | fields - cn\n  | `windows_ad_suspicious_attribute_modification_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 86,
+   "file": "detections/endpoint/windows_non_discord_app_access_discord_leveldb.yml",
+   "name": "Windows Non Discord App Access Discord LevelDB",
+   "id": "1166360c-d495-45ac-87a6-8948aac1fa07",
+   "search": "`wineventlog_security` EventCode=4663 object_file_path IN (\"*\\\\discord\\\\Local Storage\\\\leveldb*\") AND process_name != *\\\\discord.exe AND NOT (process_path IN (\"*:\\\\Windows\\\\System32\\\\*\", \"*:\\\\Windows\\\\SysWow64\\\\*\", \"*:\\\\Program Files*\", \"*:\\\\Windows\\\\*\")) | stats count min(_time) as firstTime max(_time) as lastTime by object_file_name object_file_path process_name process_path  process_id EventCode dest | `security_content_ctime(firstTime)` | `security_content_ctime(lastTime)` | `windows_non_discord_app_access_discord_leveldb_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  },
+  {
+   "n": 87,
+   "file": "detections/endpoint/windows_unsecured_outlook_credentials_access_in_registry.yml",
+   "name": "Windows Unsecured Outlook Credentials Access In Registry",
+   "id": "36334123-077d-47a2-b70c-6c7b3cc85049",
+   "search": "`wineventlog_security`\nEventCode=4663\nobject_file_path IN (\n    \"*\\\\Profiles\\\\Outlook\\\\9375CFF0413111d3B88A00104B2A6676*\",\n    \"*\\\\Windows Messaging Subsystem\\\\Profiles\\\\9375CFF0413111d3B88A00104B2A6676*\"\n)\nNOT process_name IN (\n        \"*\\\\HxOutlook.exe\",\n        \"*\\\\Outlook.exe\"\n    )\n\n| stats count min(_time) as firstTime\n              max(_time) as lastTime\n\n  by EventCode object_file_name object_file_path\n     process_name process_path process_id dest\n\n| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| `windows_unsecured_outlook_credentials_access_in_registry_filter`",
+   "shipped_list": "compiled, equal",
+   "wide_list": "as typed"
+  }
+ ]
+}
