@@ -99,6 +99,7 @@ def list_managed_savedsearches(server_connection, owner):
 			tenx_alert_persist.ORIGINAL_SEARCH_KEY: content.get(tenx_alert_persist.ORIGINAL_SEARCH_KEY, ''),
 			tenx_alert_persist.COMPILED_SEARCH_KEY: content.get(tenx_alert_persist.COMPILED_SEARCH_KEY, ''),
 			tenx_alert_persist.CONFIRMED_REVIEW_KEY: content.get(tenx_alert_persist.CONFIRMED_REVIEW_KEY, ''),
+			tenx_alert_persist.AUTO_COMPILE_KEY: content.get(tenx_alert_persist.AUTO_COMPILE_KEY, ''),
 		})
 
 	return stanzas
@@ -109,8 +110,9 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 	"""
 	Recompiles every managed saved search visible to `owner` from its search as written,
 	applying only results whose compiled form changed and that are clean, or need only the review
-	its owner confirmed for the same search (tenx_alert_persist.CONFIRMED_REVIEW_KEY). A result with
-	a review reason not confirmed is counted `needs_review` and not applied; one to retry (`skipped`) or
+	its owner confirmed for the same search (tenx_alert_persist.CONFIRMED_REVIEW_KEY), or, on a search the
+	Compile Scheduled Searches pass compiled, only the review that pass applies (tenx_alert_persist.auto_applicable).
+	A result with a review reason not confirmed is counted `needs_review` and not applied; one to retry (`skipped`) or
 	rejected (`rejected`) is not touched, nor an alert a person has edited by hand (counted as `drifted`).
 
 	migrate_legacy=False leaves `| tenxsearch` saved searches alone: the scheduled pass only
@@ -223,7 +225,10 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 			result = compiler.compile(source, app=stanza_app)
 			confirmed = tenx_alert_persist.confirmed_codes(
 				stanza.get(tenx_alert_persist.CONFIRMED_REVIEW_KEY), source)
-			decision = tenx_alert_persist.decide(result, confirmed=confirmed)
+			# A search the Compile Scheduled Searches pass compiled takes the review that pass applies.
+			auto = (stanza.get(tenx_alert_persist.AUTO_COMPILE_KEY) == tenx_alert_persist.AUTO_APPLIED
+				and tenx_alert_persist.auto_applicable(result))
+			decision = tenx_alert_persist.decide(result, confirm=auto, confirmed=confirmed)
 
 			if decision.action != tenx_alert_persist.APPLY:
 				summary[{tenx_alert_persist.REVIEW: 'needs_review', tenx_alert_persist.REJECT: 'rejected'}.get(
@@ -240,7 +245,7 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 			# The metadata first: for a legacy alert the search as written lives only in the
 			# body about to be replaced, so a failed search write must not lose it.
 			write_tenx_metadata(server_connection, stanza_owner, name, result.original_search, result.compiled_search,
-				app=stanza_app)
+				(tenx_alert_persist.confirmation(result) if result.needs_review else '') if auto else None, app=stanza_app)
 			write_saved_search(server_connection, stanza_owner, name, {'search': result.compiled_search}, stanza_app)
 
 			summary['migrated' if is_legacy else 'recompiled'] += 1

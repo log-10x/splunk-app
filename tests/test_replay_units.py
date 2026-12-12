@@ -50,7 +50,7 @@ TX_DEFINITION = ('((`tenx-events`) OR (`tenx-raw-events`)) [| tenxprefilter] | e
 				 'tenx_passed=if(match(_raw, "^~") OR isnotnull(tenx_sourcetype), null(), 1) | `tenx-inflate` | fields - _kv | '
 				 '`tenx-whole-hide` | `tenx-replay-plan` | eval tenx_hide_others=1 | `tenx-replay` | fields - tenx_hide_others'
 				 + HIDE_REPLAYED + ' | `tenx-extract`' + RESTORE_REPLAYED + ' | `tenx-whole-restore` | '
-				 'fields - tenx_h_*, tenx_compact_raw, tenx_rst, tenx_asis, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*'
+				 'fields - tenx_h_*, tenx_compact_raw, tenx_rst, tenx_asis, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*, tenx_hint'
 				 + REFUSED_STEP + WILD_STEP + ' | search *')
 # The macro `tx` calls in place of `extract`, shipped as `extract` (test_original_sourcetype.py).
 EXTRACT_CALL = '`tenx-extract`'
@@ -61,7 +61,7 @@ GUARD_CALLS = (' | `tenx-whole-hide`', ' | `tenx-whole-restore`',
 
 
 def without_guard(definition):
-	for call in GUARD_CALLS:
+	for call in GUARD_CALLS + (', tenx_hint',):
 		definition = definition.replace(call, '')
 	return definition.replace(EXTRACT_CALL, 'extract')
 

@@ -95,7 +95,7 @@ CONSUME_FIELDS = ('version_since', 'dict_reset')
 PARSE_INPUTS = (('macros', re.compile(r'`')), ('eventtypes', re.compile(r'eventtype', re.I)),
 	('tags', re.compile(r'tag', re.I)))
 STANZA_FIELDS = ('name', 'owner', 'app', 'search', tenx_alert_persist.ORIGINAL_SEARCH_KEY,
-	tenx_alert_persist.COMPILED_SEARCH_KEY, tenx_alert_persist.CONFIRMED_REVIEW_KEY)
+	tenx_alert_persist.COMPILED_SEARCH_KEY, tenx_alert_persist.CONFIRMED_REVIEW_KEY, tenx_alert_persist.AUTO_COMPILE_KEY)
 
 
 def digest(value):
@@ -133,8 +133,11 @@ def sources(stanzas):
 class LastPass:
 	"""The record of the last pass that completed, and whether anything it read changed since (see above)."""
 
-	def __init__(self, server_connection, tenx_config, started=None, version=None):
+	def __init__(self, server_connection, tenx_config, started=None, version=None, record_key=RECORD_KEY, listed=None):
+		"""record_key: the tenx_kv_state record; listed: stanzas -> (rows, searches as written) of the stanzas the pass compiles."""
 		self.server_connection = server_connection
+		self.record_key = record_key
+		self.listed = listed or (lambda stanzas: (managed(stanzas), sources(stanzas)))
 		self.tenx_config = tenx_config
 		self.started = time.time() if started is None else started
 		self.version = app_version() if version is None else version
@@ -156,15 +159,15 @@ class LastPass:
 
 	def key(self, stanzas):
 		"""The digest of what the pass reads besides the template store; raises when a conf cannot be read."""
-		texts = sources(stanzas)
+		rows, texts = self.listed(stanzas)
 		confs = [[name, self._conf(name)] for name, mark in PARSE_INPUTS if any(mark.search(t) for t in texts)]
 		consume = [self.consume.get(k) for k in CONSUME_FIELDS]
-		return digest([self.version, self.tenx_config, managed(stanzas), confs, consume])
+		return digest([self.version, self.tenx_config, rows, confs, consume])
 
 	def unchanged(self, stanzas):
 		"""True when the scheduled pass has nothing to do; self.why says why it runs otherwise."""
 		try:
-			last = self.state.get_record(RECORD_KEY) or {}
+			last = self.state.get_record(self.record_key) or {}
 			self.consume = self.state.get_record(CONSUME_KEY) or {}
 			stored = self.state.get_record(STORED_KEY) or {}
 			key = self.key(stanzas)
@@ -178,7 +181,7 @@ class LastPass:
 			return False
 		if not 0 <= self.started - started < FULL_PASS_SECONDS:
 			self.why = 'the last full pass started more than {} s ago'.format(FULL_PASS_SECONDS)
-		elif any('[' in source for source in sources(stanzas)):
+		elif any('[' in source for source in self.listed(stanzas)[1]):
 			self.why = 'an alert has a subsearch'
 		elif last.get('key') != key:
 			self.why = 'an alert, the configuration, the field replay, a macro, event type or tag, or the app changed'
@@ -193,7 +196,7 @@ class LastPass:
 	def record(self, stanzas):
 		"""Records this pass as completed; a failure is logged, and the next pass runs in full."""
 		try:
-			if not self.state.save_batch([{self.state.KV_KEY: RECORD_KEY, 'started': int(self.started),
+			if not self.state.save_batch([{self.state.KV_KEY: self.record_key, 'started': int(self.started),
 					'key': self.key(stanzas)}]):
 				raise RuntimeError('the KV store did not take the record')
 		except Exception as e:

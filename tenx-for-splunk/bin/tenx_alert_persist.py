@@ -33,7 +33,8 @@ See Also
 import hashlib
 import re
 
-from tenx_alert_compiler import AlertStrategy
+from tenx_alert_compiler import (AlertStrategy, REVIEW_NOT, REVIEW_LOOKUP_CUT, REVIEW_NO_PREFILTER, REVIEW_NO_KEYWORDS,
+	REVIEW_NO_TEMPLATE, REVIEW_FIELD_CONDITION)
 
 
 # A saved search that decodes at runtime through one of the app's generating commands:
@@ -86,6 +87,34 @@ COMPILED_SEARCH_KEY = 'tenx_compiled_search'
 # codes of that compile (confirmation). A recompile of the same search whose review codes are among
 # them is applied; a new code waits for the owner to confirm again.
 CONFIRMED_REVIEW_KEY = 'tenx_confirmed_review'
+
+# Set on a saved search by the Compile Scheduled Searches pass (tenx_compile_pass): AUTO_APPLIED when the pass
+# compiled it, AUTO_OFF when the pass leaves it as written (set by its restore, or by a person).
+AUTO_COMPILE_KEY = 'tenx_auto_compile'
+AUTO_APPLIED = 'applied'
+AUTO_OFF = 'off'
+
+# The review codes the pass applies without a person. Each names a cost of a compile that returns the events
+# the search returns: an exclusion, a cut lookup or a missing keyword makes the compiled search read more compact
+# events, and a word no template carries is matched as a variable value until a template carries it.
+AUTO_CODES = frozenset([REVIEW_NOT, REVIEW_LOOKUP_CUT, REVIEW_NO_PREFILTER, REVIEW_NO_KEYWORDS, REVIEW_NO_TEMPLATE])
+# A field condition depends on the expanded event carrying the field. The pass applies it only where the compiled
+# search runs the field replay, which gives the expanded event the extractions, aliases, calculated fields and
+# lookups of its original sourcetype; without it, a field only those rules give is absent and the search finds
+# nothing. A PASSTHROUGH that names or reads compact events (names_compact, reads_compact) would run on the
+# compact text, and is never applied by the pass.
+AUTO_REPLAYED_CODES = frozenset([REVIEW_FIELD_CONDITION])
+
+
+def auto_applicable(result):
+	"""Whether the Compile Scheduled Searches pass may apply a storable result without a person (see AUTO_CODES)."""
+	if not result.storable:
+		return False
+	if not result.needs_review:
+		return True
+	codes = set(result.review_codes)
+	allowed = AUTO_CODES | (AUTO_REPLAYED_CODES if getattr(result, 'replayed', False) else frozenset())
+	return bool(codes) and codes <= allowed
 
 
 # Action constants (plain strings so payloads/logs are readable and tests are obvious).
@@ -220,18 +249,20 @@ def build_saved_search_data(form, result):
 	return data
 
 
-def build_tenx_metadata(original_search, compiled_search, confirmed=None):
+def build_tenx_metadata(original_search, compiled_search, confirmed=None, auto=None):
 	"""
 	The payload that stashes the alert's 10x metadata: the human-authored original (for
 	recompilation and UI display) and a fingerprint of the compiled SPL we wrote (for drift
 	detection). Written via configs/conf-savedsearches - a raw conf write that accepts arbitrary
 	stanza keys, because the saved/searches EAI endpoint rejects unknown arguments. Both keys
 	read back on the saved-search content, so the recompile pass can recover them. confirmed, when
-	given, is written as CONFIRMED_REVIEW_KEY ('' clears it).
+	given, is written as CONFIRMED_REVIEW_KEY ('' clears it), and auto as AUTO_COMPILE_KEY.
 	"""
 	data = {ORIGINAL_SEARCH_KEY: original_search, COMPILED_SEARCH_KEY: compiled_search}
 	if confirmed is not None:
 		data[CONFIRMED_REVIEW_KEY] = confirmed
+	if auto is not None:
+		data[AUTO_COMPILE_KEY] = auto
 	return data
 
 

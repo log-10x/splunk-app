@@ -391,7 +391,7 @@ which scanned 2,482,402 events each; ten event searches, one of which scanned 79
 `walklex`; four `tstats dc()`; and three `makeresults` tests of the rules. At the rates measured over
 the 7.73 hours, the five saved searches ran 789 times a day; their schedules give 792.
 
-Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity).
+Four more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; **Template Store Integrity**, which compares the stored templates with the indexed template records; and **Template Store Writes**, which lists who wrote to the template store. The last two are described in [Template Store Integrity](#template-store-integrity). **Compile Scheduled Searches** ships unscheduled; once scheduled, it compiles the scheduled saved searches of every app for compact events (see [SAVE_TIME_ALERTS.md](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md#compiling-every-scheduled-search)).
 
 The Overview and Health pages and the field replay searches read the `tenx-events` macro; naming the compact index there (Installation step 6) sets what they read.
 
@@ -406,6 +406,7 @@ The Overview and Health pages and the field replay searches read the `tenx-event
 | `tx.py` | The `tx` generating command |
 | `tenxrecompile.py` | The `tenxrecompile` command, run every 15 minutes by the Recompile Compiled Alerts saved search |
 | `tenx_alert_recompile.py` | Recompiles managed alerts, each written back to its owner |
+| `tenxcompile.py`, `tenx_compile_pass.py` | The `tenxcompile` command, run by the Compile Scheduled Searches saved search once it is scheduled: compiles the scheduled saved searches of every app, and puts them back |
 | `tenx_search_builder.py` | Compiles a user search into a search over compact events |
 | `tenx_spl_parser.py` | Grammar and AST for the search terms the builder rewrites |
 | `tenx_search_manager.py` | Search jobs and the template dictionary lookups |
@@ -960,13 +961,13 @@ tenx-for-splunk/
 │   ├── alert_actions.conf       # Alert action definition
 │   ├── app.conf                 # App metadata
 │   ├── collections.conf         # KV store schema
-│   ├── commands.conf            # The tenxprefilter, tenxjobfield, tx, tenxsearch, tenxrecompile, tenxreplay and tenxdictwarm commands
+│   ├── commands.conf            # The tenxprefilter, tenxjobfield, tx, tenxsearch, tenxrecompile, tenxcompile, tenxreplay and tenxdictwarm commands
 │   ├── macros.conf              # SPL macros, including tx
 │   ├── props.conf               # Sourcetype definitions
 │   ├── restmap.conf, web.conf   # The /tenx-search and /tenx-alert endpoints
 │   ├── savedsearches.conf       # Consume KV, Backfill KV, Template Store Gap, Template Store Integrity,
-│   │                            # Template Store Writes, Recompile Compiled Alerts, Rebuild Field Replay,
-│   │                            # Rebuild Field Replay When New, Keep Template Answers
+│   │                            # Template Store Writes, Recompile Compiled Alerts, Compile Scheduled Searches,
+│   │                            # Rebuild Field Replay, Rebuild Field Replay When New, Keep Template Answers
 │   ├── searchbnf.conf, server.conf  # Command help; tenx_config and tenx_replay replicated in a search head cluster
 │   ├── tenx_config.conf         # App configuration
 │   ├── transforms.conf          # Field extractions and lookups

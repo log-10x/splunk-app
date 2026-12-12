@@ -294,6 +294,10 @@ index=tenx_dml sourcetype=tenx_dml_raw_json | head 10
 index=your_logs_index `tx` | head 10
 ```
 
+### Step 8: Compile Scheduled Searches
+
+A scheduled saved search of another app, such as a detection, runs its search as written. To compile every scheduled search for compact events in the app it lives in, with no step for each search, schedule the **Compile Scheduled Searches** saved search of the Log10x App: **Settings > Searches, reports, and alerts**, then **Edit Schedule** on that search. It ships unscheduled. Its results list each search and what the run did with it, and Health lists the searches it leaves for a person. `| tenxcompile restore=all` puts every search it compiled back as written. A compiled search is the local copy of that saved search in its app, so a later version of the app's own search takes effect after a restore. See [Compiling Every Scheduled Search](SAVE_TIME_ALERTS.md#compiling-every-scheduled-search).
+
 ## Security Sources
 
 In compact mode the Receiver sends every event of a source to Splunk, and Splunk indexes all of them: the compact events and the events the Receiver sends as their own text.
@@ -350,6 +354,7 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 | **tenxprefilter Command** | Run once per search by the `tx` macro; reads the search, looks up the templates that carry its words, and selects the compact events to expand |
 | **tx and tenxsearch Commands** | `\| tx <search>` and `\| tenxsearch searchstring="..."`: generating commands that write every event out through Python, kept so saved searches written with them keep working |
 | **tenxrecompile Command** | Recompiles every compiled alert so it picks up new templates |
+| **tenxcompile Command** | Compiles the scheduled saved searches of every app for compact events, in the app each lives in, and puts them back with `restore` |
 | **Alert Compiler** | `/tenx-alert` REST endpoint compiling a search into a native scheduled alert at save time (with a recompile/migrate pass) |
 | **Alerts Page** | Compiles, reviews and recompiles save-time alerts |
 | **Template Store** | The templates searches use to expand events, in the `tenx_dml` KV store collection |
@@ -359,6 +364,7 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 | **Keep Template Answers Search** | Runs `tenxdictwarm` every 15 minutes, keeping the `tx` prefilter's template answers for the words any role searched |
 | **Template Store Integrity and Template Store Writes** | Reports run by hand: the template store against the template index, and the writes to the store |
 | **Recompile Compiled Alerts Search** | Runs `tenxrecompile` every 15 minutes, and after a Consume KV run that stores a new template |
+| **Compile Scheduled Searches Search** | Runs `tenxcompile` every 15 minutes once it is scheduled; ships unscheduled |
 | **Rebuild Field Replay Searches** | Run `tenxreplay` every hour, and every five minutes for sourcetypes not yet covered |
 | **Overview Page** | Compact events, volume saved and reduction per source |
 | **Health Page** | Checks that events arrive, templates are stored and the latest 2,000 compact events expand |

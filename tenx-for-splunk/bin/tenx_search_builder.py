@@ -124,13 +124,14 @@ class ResolvedState(Enum):
 # JSON), and let spath read only text that starts with "<" (XML path fields). The same steps with
 # and without a field replay. An event the sender passed whole (WHOLE_MARK) is hidden from that
 # extract, as the `tx` macro hides it (macros.conf tenx-whole-hide): Splunk extracted its fields
-# when it read it, and extract would give each JSON field a second value.
-WHOLE_MARK = 'tenx_passed=if(match(_raw, "^~"), null(), 1)'
+# when it read it, and extract would give each JSON field a second value. The last step also removes
+# tenx_hint (props.conf [source::...]), so an expanded event carries no field its raw event lacks.
+WHOLE_MARK ='tenx_passed=if(match(_raw, "^~"), null(), 1)'
 # With a field replay, only the whole events without tenx_sourcetype: the replay reads the others.
 WHOLE_MARK_REPLAY = 'tenx_passed=if(match(_raw, "^~") OR isnotnull(tenx_sourcetype), null(), 1)'
 XML_AND_KV_STEPS = (' | `tenx-whole-hide` | fields - _kv | extract | `tenx-whole-restore`'
 					' | eval tenx_xml=if(match(_raw, "^\\s*<"), _raw, null())'
-					' | spath input=tenx_xml | fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars')
+					' | spath input=tenx_xml | fields - tenx_xml, tenx_hash, tenx_var_0, tenx_vars, tenx_hint')
 # The events kept from those steps when the search replays: the replayed ones (tenx_rst), and the
 # ones that arrived whole and that Splunk read under the sourcetype whose rules they need, which
 # the replay leaves as read (tenx_replay_builder.AS_IS). Those steps on such an event added every
@@ -560,6 +561,9 @@ class BuildResult:
 		# (TenxSearchBuilder.compile_nested); prefilter: the leading search's prefilter, when it compiled.
 		self.nested_engaged = False
 		self.prefilter = None
+		# replayed: every compiled search in the text runs the field replay of a covered original sourcetype
+		# (TenxSearchCommand.runs_replay).
+		self.replayed = False
 
 
 class TenxSplCommand:
@@ -1248,6 +1252,14 @@ class TenxSearchCommand(TenxSplCommand):
 		indexes = self.parsed_command.get_passing_specifiers('index_specifier')
 		return tenx_replay_builder.rewrite_replay(covered, indexes, tags=not self.tags_unread)
 
+	def runs_replay(self):
+		"""
+		Whether the compiled text runs the field replay of original sourcetypes tenx_replay.conf records: the
+		coverage was read and replay_steps() chose replay steps. False where the coverage could not be read.
+		"""
+		covered = self.tenx_config.get(tenx_util.REPLAY_COVERAGE) if self.tenx_config else None
+		return bool(self.engaged_tenx() and covered is not None and self.replay_steps() is not None)
+
 	def replay_restore(self):
 		"""Gives a replayed event back its text, sourcetype, source and host (see inflate_suffix)."""
 		return (" | eval _raw=coalesce(tenx_h_raw, _raw), sourcetype=coalesce(tenx_h_st, sourcetype),"
@@ -1666,6 +1678,8 @@ class TenxSearchBuilder:
 			parse_error=next((r.parse_error for r in nested if r.parse_error), None))
 		result.nested_engaged = bool(nested_engaged)
 		result.prefilter = leading_search.resolved_search if leading_search is not None and engaged else None
+		compiled = ([leading_search.runs_replay()] if engaged else []) + [r.replayed for r in nested_engaged]
+		result.replayed = bool(compiled) and all(compiled)
 		return result
 
 	def resolve(self, base_search):
