@@ -12,8 +12,9 @@ It is used by the /tenx-alert endpoint (the Compile Alert view's "Recompile all 
 alerts") for the calling user's alerts, and by the `tenxrecompile` command, which the
 "Recompile Compiled Alerts" saved search runs on a schedule for every user's alerts.
 
-Every write goes to the alert's own owner and app namespace, so a private alert stays private to the
-user who created it, and an alert in another app keeps that app's macros.
+Every write goes to the namespace of the alert's own scope (namespace_owner): its owner's for a private alert,
+so it stays private to the user who created it, and nobody's for one shared with its app or with every app, in
+the app that holds it, so the shared alert itself changes; an alert in another app keeps that app's macros.
 """
 
 import logging
@@ -29,6 +30,34 @@ APP_NAME = 'tenx-for-splunk'
 
 # Owner value that lists every user's objects the caller can see.
 ALL_OWNERS = '-'
+
+
+# The acl.sharing values of a saved search shared with its app or with every app.
+SHARED = ('app', 'global')
+
+
+def namespace_owner(owner, sharing):
+	"""The owner of the namespace a saved search is written through: nobody when it is shared, else its owner."""
+	return 'nobody' if str(sharing or '').strip().lower() in SHARED else owner
+
+
+def saved_search_namespace(server_connection, owner, name, app=APP_NAME):
+	"""
+	(owner, app) of the namespace the saved search `name` that `owner` sees in `app` is written through: nobody's
+	and the app that holds it for a shared one, else (owner, app), which is also where a new one is created.
+	"""
+	try:
+		res = server_connection.get(saved_searches_base_url(owner, app) + '/' + urllib.parse.quote(name, safe=''))
+	except urllib.error.HTTPError as e:
+		if e.code == 404:
+			return owner, app
+		raise
+	for entry in (res or {}).get('entry', []) or []:
+		if entry.get('name') == name:
+			acl = entry.get('acl', {}) or {}
+			if namespace_owner(owner, acl.get('sharing')) != owner:
+				return 'nobody', acl.get('app') or app
+	return owner, app
 
 
 def saved_searches_base_url(owner, app=APP_NAME):
@@ -94,6 +123,7 @@ def list_managed_savedsearches(server_connection, owner):
 		stanzas.append({
 			'name': entry.get('name'),
 			'owner': acl.get('owner') or owner,
+			'sharing': acl.get('sharing') or '',
 			'app': app,
 			'search': content.get('search', ''),
 			tenx_alert_persist.ORIGINAL_SEARCH_KEY: content.get(tenx_alert_persist.ORIGINAL_SEARCH_KEY, ''),
@@ -199,6 +229,7 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 		name = stanza['name']
 		stanza_owner = stanza['owner']
 		stanza_app = stanza.get('app') or APP_NAME
+		ns_owner = namespace_owner(stanza_owner, stanza.get('sharing'))
 
 		if tenx_alert_persist.is_drifted(stanza):
 			summary['drifted'] += 1
@@ -210,8 +241,8 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 			if lock is not None:
 				lock.renew()
 			try:
-				write_tenx_metadata(server_connection, stanza_owner, name, source, repaired, app=stanza_app)
-				write_saved_search(server_connection, stanza_owner, name, {'search': repaired}, stanza_app)
+				write_tenx_metadata(server_connection, ns_owner, name, source, repaired, app=stanza_app)
+				write_saved_search(server_connection, ns_owner, name, {'search': repaired}, stanza_app)
 			except Exception as e:
 				logger.warning("Repair failed for {} ({}) - {}".format(name, stanza_owner, e))
 				summary['errors'] += 1
@@ -244,9 +275,9 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 				lock.renew()
 			# The metadata first: for a legacy alert the search as written lives only in the
 			# body about to be replaced, so a failed search write must not lose it.
-			write_tenx_metadata(server_connection, stanza_owner, name, result.original_search, result.compiled_search,
+			write_tenx_metadata(server_connection, ns_owner, name, result.original_search, result.compiled_search,
 				(tenx_alert_persist.confirmation(result) if result.needs_review else '') if auto else None, app=stanza_app)
-			write_saved_search(server_connection, stanza_owner, name, {'search': result.compiled_search}, stanza_app)
+			write_saved_search(server_connection, ns_owner, name, {'search': result.compiled_search}, stanza_app)
 
 			summary['migrated' if is_legacy else 'recompiled'] += 1
 			if name not in summary['updated']:

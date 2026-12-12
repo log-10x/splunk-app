@@ -12,11 +12,18 @@ does not manage yet (no tenx_original_search), whose search calls no `tx`, `tenx
 that is not real-time, an accelerated report, one of this app's own searches (OWN_SEARCHES) or marked
 tenx_auto_compile = off. A search the pass compiled and a person edited since is compiled again from its new text.
 
-Each is compiled as the /tenx-alert endpoint compiles it (tenx_alert_compiler, in the search's app), and:
+The pass compiles only a search that can read compact events, and skips (row SKIPPED, the rule in its reason):
+- a search of an app that ships with Splunk (splunk_app()), which it does not compile;
+- after the compile, a NATIVE, REJECTED or RETRYABLE search whose leading search, with its macros expanded,
+  names only indexes that hold no compact events, or only sourcetypes compact events do not have (Scope).
+A skipped search is left as written and not listed on Health.
+
+Each other search is compiled as the /tenx-alert endpoint compiles it (tenx_alert_compiler, in the search's app), and:
 - NATIVE, clean or flagged only for review codes the pass applies (tenx_alert_persist.auto_applicable): its
   tenx_original_search, tenx_compiled_search, tenx_confirmed_review and tenx_auto_compile = applied are written
-  first, then its search, through the REST endpoints of the saved search's app and owner. The Recompile Compiled
-  Alerts pass keeps it current from then on. When the search write fails, the four keys are cleared again.
+  first, then its search, through the REST endpoints of the saved search's app, in the namespace of its own scope
+  (nobody's for a search shared with its app or every app, its owner's for a private one; a private copy and a
+  shared search of one name are two searches). The Recompile Compiled Alerts pass keeps it current from then on. When the search write fails, the four keys are cleared again.
 - PASSTHROUGH without a review: left as written (passed).
 - NATIVE with another review code, PASSTHROUGH that names or reads compact events, and REJECTED: left as written
   and listed, with the reason, in the record LISTED_KEY of tenx_kv_state, which Health shows.
@@ -40,7 +47,10 @@ import tenx_alert_persist as persist
 import tenx_alert_recompile
 import tenx_kv_intf
 import tenx_recompile_pass
-from tenx_alert_compiler import AlertStrategy
+import tenx_replay_builder
+import tenx_util
+from tenx_alert_compiler import AlertStrategy, COMPILE_FAILED
+from tenx_search_builder import ResolvedState, _spl_value
 
 logger = logging.getLogger(__name__)
 
@@ -55,11 +65,33 @@ OWN_SEARCHES = frozenset(['Consume KV', 'Backfill KV', 'Template Store Gap', 'Te
 	'Rebuild Field Replay When New', 'Keep Template Answers'])
 # A call of `tx` or a tenx- macro, or of the tx or a tenx command.
 CALLS_TENX = re.compile(r'`\s*(?:tx|tenx-[\w-]+)\s*(?:\([^`]*\))?`|(?:^|[|\[])\s*(?:tx|tenx\w*)\b', re.I)
+# The apps that ship with Splunk Enterprise or Splunk Cloud Platform for the platform's own work (monitoring,
+# telemetry, diagnostics, agent and data management), whose saved searches the pass skips. The apps where a
+# person writes searches (search, launcher) and the content apps (Splunk_SA_CIM, Enterprise Security) are not
+# here. The Cloud names include those a Splunk Cloud Platform 10.8.0.2 trial lists.
+SPLUNK_APPS = frozenset([
+	# Splunk Enterprise
+	'dmc', 'introspection_generator_addon', 'learned', 'python_upgrade_readiness_app', 'splunk-dashboard-studio',
+	'splunk_archiver', 'splunk_httpinput', 'splunk_instrumentation', 'splunk_internal_metrics',
+	'splunk_metrics_workspace', 'splunk_monitoring_console', 'splunk_rapid_diag', 'splunk_secure_gateway',
+	'SplunkDeploymentServerConfig',
+	# Splunk Cloud Platform
+	'audit_trail', 'cloud_administration', 'splunk-data-management', 'splunk-unified-dataset-management',
+	'splunk_ingest_actions', 'splunk_instance_monitoring', 'splunkclouduf', 'zzz_cloud_build_defaults'])
+# Splunk Cloud Platform installs its managed apps under names with this prefix.
+SPLUNK_APP_PREFIXES = ('100-',)
+# Indexes no compact event is in, besides the internal ones (a name starting with _).
+NO_COMPACT_INDEXES = frozenset(['summary', 'history'])
+# Why the pass skipped a search (the reason of a SKIPPED row).
+SKIP_APP = 'an app that ships with Splunk'
+SKIP_INDEX = 'names only indexes that hold no compact events ({})'
+SKIP_SOURCETYPE = 'names only sourcetypes that compact events do not have ({})'
 
 # What the pass did with a search (the `action` of its row).
 COMPILED = 'compiled'
 WOULD_COMPILE = 'would compile'
 PASSED = 'passed'
+SKIPPED = 'skipped'
 LISTED = 'listed'
 RETRY = 'retry'
 ERROR = 'error'
@@ -89,7 +121,7 @@ def list_savedsearches(server_connection):
 		acl = entry.get('acl', {}) or {}
 		content = entry.get('content', {}) or {}
 		stanza = {'name': entry.get('name'), 'owner': acl.get('owner') or 'nobody', 'app': acl.get('app') or APP_NAME,
-			'search': content.get('search', '') or ''}
+			'sharing': acl.get('sharing') or '', 'search': content.get('search', '') or ''}
 		for key in LISTED_FIELDS + METADATA_KEYS:
 			stanza[key] = content.get(key, '') or ''
 		stanzas.append(stanza)
@@ -123,11 +155,116 @@ def picker(app=None, names=None):
 	return lambda s: (not app or s.get('app') == app) and (not names or fnmatch.fnmatchcase(s.get('name') or '', names))
 
 
+def splunk_app(app):
+	"""Whether `app` is one of the apps that ship with Splunk (SPLUNK_APPS, SPLUNK_APP_PREFIXES)."""
+	app = app or ''
+	return app in SPLUNK_APPS or app.startswith(SPLUNK_APP_PREFIXES)
+
+
+def static_index(name):
+	"""Whether an index value (a wildcard allowed) matches only indexes no compact event is in."""
+	return name.startswith('_') or name in NO_COMPACT_INDEXES
+
+
+def named(parsed, specifier, field):
+	"""
+	The lower-case values a parsed search names for a field, as field=x, field::x or field IN (...): [] for none,
+	None when that cannot be told (a negation, field!=x, an OR with a term that does not name it).
+	"""
+	a, b = parsed.get_passing_specifiers(specifier), parsed.get_passing_values(field)
+	if a is None or b is None:
+		return None
+	return sorted(set(str(v).lower() for v in a + b if str(v)))
+
+
+def left_as_written(build):
+	"""Whether the compile leaves a search nested in another as written: it built, and reads no compact events."""
+	return (build is not None and build.state == ResolvedState.SUCCESS and not build.engaged
+		and not getattr(build, 'nested_engaged', False))
+
+
+class Scope:
+	"""
+	Whether a search can read compact events, from the indexes and sourcetypes its leading search names once the
+	compile expanded its macros (BuildResult.leading). An internal index (a name starting with _), summary and
+	history hold none. Where the field replay has a record (tenx_replay.conf, in the config as
+	tenx_util.REPLAY_COVERAGE), an index it lists for compact events, a registered compact sourcetype
+	(tenx_source_types, and tenx_encoded) and an original sourcetype it lists can hold them, and for any other
+	index or sourcetype a search names one tstats over all time looks for compact events there (once a pass). The
+	record's list of indexes whose compact events carry no tenx_sourcetype covers only the rebuild's time range;
+	the tstats finds older ones. Without a record, only the internal indexes, summary and history count.
+	A search stays in scope when it names no index and no sourcetype, names a wildcard (other than _*), a negation,
+	tenx_sourcetype or a name the parser cannot read, when a compact source is registered (sourcetypes only), when
+	the tstats does not finish, and when a search nested in it is one the compile changes.
+	"""
+
+	def __init__(self, tenx_config, manager=None):
+		config = tenx_config or {}
+		coverage = config.get(tenx_util.REPLAY_COVERAGE)
+		self.recorded = isinstance(coverage, dict) and bool(coverage)
+		self.indexes, self.sourcetypes = set(), set()
+		for name, stanza in (coverage.items() if self.recorded else ()):
+			usable = tenx_replay_builder.usable_sourcetype(name)
+			if usable:
+				self.sourcetypes.add(name.lower())
+			if usable or name == tenx_replay_builder.NOCARRIER_STANZA:
+				listed = tenx_replay_builder.parse_listed((stanza or {}).get('indexes', '') if isinstance(stanza, dict) else '')
+				if listed is not tenx_replay_builder.ALL:
+					self.indexes |= set(ix.lower() for ix in listed)
+		compact = set(t for t in config.get('tenx_source_types') or [] if t) | {'tenx_encoded'}
+		self.sourcetypes |= set(t.lower() for t in compact)
+		self.sources = [s for s in config.get('tenx_sources') or [] if s]
+		# Compact events in a tstats where clause; one indexed under its original sourcetype carries tenx_sourcetype.
+		renamed = set(config.get(tenx_util.RENAMED_SOURCE_TYPES) or [])
+		self.compact = ' OR '.join(['sourcetype=%s' % _spl_value(t) for t in sorted(compact - renamed)]
+			+ ['source=%s' % _spl_value(s) for s in self.sources] + ['tenx_sourcetype=*'])
+		self.manager = manager
+		self.found = {}
+
+	def holds_compact(self, field, values):
+		"""Whether compact events of any date are in the indexes or sourcetypes `values`; None when not told."""
+		where = ' OR '.join('%s=%s' % (field, _spl_value(v)) for v in values)
+		probe = '| tstats count where %s(%s) (%s) by %s' % ('' if field == 'index' else 'index=* ', where, self.compact, field)
+		if probe not in self.found:
+			run = getattr(self.manager, 'run_probe', None)
+			rows = run(probe, '0', 'now') if run is not None else None
+			self.found[probe] = None if rows is None else bool(rows)
+		return self.found[probe]
+
+	def none_compact(self, field, values, static=lambda value: False):
+		"""Whether no value of `values` (index or sourcetype, lower case) can hold compact events."""
+		rest = [v for v in values if not static(v)]
+		if not rest:
+			return True
+		known = self.indexes if field == 'index' else self.sourcetypes
+		if not self.recorded or any('*' in v or v in known for v in rest):
+			return False
+		return self.holds_compact(field, rest) is False
+
+	def skip_reason(self, build):
+		"""The reason a search is out of scope (SKIP_INDEX, SKIP_SOURCETYPE), or '' when it can read compact events."""
+		parsed = getattr(build, 'leading', None)
+		if parsed is None:
+			return ''
+		if not all(left_as_written(b) for b in list(build.leading_subsearches) + list(build.nested)):
+			return ''
+		indexes = named(parsed, 'index_specifier', 'index')
+		if indexes and self.none_compact('index', indexes, static_index):
+			return SKIP_INDEX.format(', '.join(indexes))
+		if self.sources or parsed.get_passing_values('tenx_sourcetype') != []:
+			return ''
+		sourcetypes = named(parsed, 'sourcetype_specifier', 'sourcetype')
+		if sourcetypes and self.none_compact('sourcetype', sourcetypes):
+			return SKIP_SOURCETYPE.format(', '.join(sourcetypes))
+		return ''
+
+
 def listed(stanzas):
 	"""(rows, searches) of the stanzas the pass compiles: what LastPass digests."""
-	picked = [(s, source_of(s)) for s in stanzas]
+	picked = [(s, source_of(s)) for s in stanzas if not splunk_app(s.get('app'))]
 	picked = [(s, src) for s, src in picked if src is not None]
-	rows = sorted([str(s.get(k, '') or '') for k in ('name', 'owner', 'app', 'search') + METADATA_KEYS] for s, _ in picked)
+	rows = sorted([str(s.get(k, '') or '') for k in ('name', 'owner', 'sharing', 'app', 'search') + METADATA_KEYS]
+		for s, _ in picked)
 	return rows, [src for _, src in picked]
 
 
@@ -141,13 +278,18 @@ def _cleared(auto=''):
 	return dict([(k, '') for k in METADATA_KEYS[:-1]] + [(persist.AUTO_COMPILE_KEY, auto)])
 
 
+def _namespace(stanza):
+	"""The owner of the namespace of the stanza's own scope: nobody for a shared search, its owner for a private one."""
+	return tenx_alert_recompile.namespace_owner(stanza['owner'], stanza.get('sharing'))
+
+
 def _search_url(stanza):
-	return tenx_alert_recompile.saved_searches_base_url(stanza['owner'], stanza['app']) + '/' + urllib.parse.quote(
+	return tenx_alert_recompile.saved_searches_base_url(_namespace(stanza), stanza['app']) + '/' + urllib.parse.quote(
 		stanza['name'], safe='')
 
 
 def _conf_url(stanza):
-	return tenx_alert_recompile.conf_savedsearches_url(stanza['owner'], stanza['name'], stanza['app'])
+	return tenx_alert_recompile.conf_savedsearches_url(_namespace(stanza), stanza['name'], stanza['app'])
 
 
 def write_compiled(server_connection, stanza, result):
@@ -168,17 +310,25 @@ def write_compiled(server_connection, stanza, result):
 
 def row(stanza, action, strategy='', reason='', codes=()):
 	"""One result row of the pass."""
-	return {'app': stanza.get('app', ''), 'owner': stanza.get('owner', ''), 'name': stanza.get('name', ''),
-		'strategy': strategy, 'action': action, 'reason': reason or '', 'review_codes': ','.join(codes)}
+	return {'app': stanza.get('app', ''), 'owner': stanza.get('owner', ''), 'sharing': stanza.get('sharing', ''),
+		'name': stanza.get('name', ''), 'strategy': strategy, 'action': action, 'reason': reason or '', 'review_codes': ','.join(codes)}
 
 
-def compile_one(server_connection, compiler, stanza, source, dry_run=False, lock=None):
-	"""Compiles one search and acts on the result (see above); returns its row. Raises LockLost from lock.renew()."""
+def compile_one(server_connection, compiler, stanza, source, dry_run=False, lock=None, scope=None):
+	"""
+	Compiles one search and acts on the result (see above); returns its row. scope (Scope) skips a search that cannot
+	read compact events. Raises LockLost from lock.renew().
+	"""
 	try:
 		result = compiler.compile(source, app=stanza['app'])
 	except Exception as e:
-		return row(stanza, ERROR, reason=str(e))
+		logger.warning("Compile Scheduled Searches: {} ({}, {}) not compiled - {!r}".format(
+			stanza['name'], stanza['app'], stanza['owner'], e), exc_info=1)
+		return row(stanza, ERROR, reason=COMPILE_FAILED)
 	strategy, codes = result.strategy.name, result.review_codes
+	skip = scope.skip_reason(getattr(result, 'build', None)) if scope is not None and result.strategy != AlertStrategy.PASSTHROUGH else ''
+	if skip:
+		return row(stanza, SKIPPED, strategy, skip)
 	if result.strategy == AlertStrategy.RETRYABLE:
 		return row(stanza, RETRY, strategy, result.reason, codes)
 	if result.strategy == AlertStrategy.PASSTHROUGH and not result.needs_review:
@@ -232,12 +382,17 @@ def compile_scheduled(server_connection, compiler, last=None, lock=None, dry_run
 		probes = tenx_recompile_pass.PassProbes(manager, share=True) if manager is not None else None
 		if probes is not None:
 			builder.search_manager = probes
+		scope = Scope(getattr(builder, 'tenx_config', None), getattr(builder, 'search_manager', None))
 		try:
 			for stanza in stanzas:
 				source = source_of(stanza)
-				if source is not None:
-					rows.append(compile_one(server_connection, compiler, stanza, source, dry_run,
-						None if dry_run else lock))
+				if source is None:
+					continue
+				if splunk_app(stanza.get('app')):
+					rows.append(row(stanza, SKIPPED, reason=SKIP_APP))
+					continue
+				rows.append(compile_one(server_connection, compiler, stanza, source, dry_run,
+					None if dry_run else lock, scope))
 		except tenx_recompile_pass.LockLost as e:
 			summary['pass'], summary['note'] = 'stopped', str(e)
 			return summary, rows

@@ -249,3 +249,14 @@ class TestDetectionNamespace(object):
 	def test_no_namespace_is_this_app_for_the_caller(self, monkeypatch):
 		out, conn, compiler = self._handle(monkeypatch, [])
 		assert conn.posts_to(SAVED)[0][1] == '/servicesNS/admin/tenx-for-splunk/saved/searches/n'
+
+
+def test_an_unexpected_error_is_answered_with_a_plain_sentence(monkeypatch):
+	def unreadable(**kwargs):
+		raise KeyError(slice(None, None, None))
+	monkeypatch.setattr(tenx_alert_handler.tenx_util, 'get_tenx_config', unreadable)
+
+	out = _handler().handle(TestApplyPartialFailure()._in_string([('search', 'index=main error'), ('name', 'n')]))
+
+	assert out['status'] == 500
+	assert out['payload'] == "10x: the request could not be handled. See tenx_alert_handler.log."

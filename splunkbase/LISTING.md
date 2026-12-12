@@ -94,7 +94,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - **For data models.** The Receiver's field list for the source, one `props.conf` line, and the compact index in the CIM index macros.
 > - **Versions.** Splunk Enterprise 9.4 through 10.6. Splunk Cloud Platform, checked on 10.7 and 10.8.
 > - **Index-time masking.** SEDCMD and other index-time masks do not act on compact events. A source that needs one runs its Receiver beside a heavy forwarder, which masks first.
-> - **New kinds of lines.** The first events of a line not seen before show in short form for about five minutes, a minute more in a distributed deployment, until its template is stored.
+> - **New kinds of lines.** The template of a line not seen before is stored by the next Consume KV run, every five minutes, and reaches the indexers of a distributed deployment about a minute later. Until it is stored, its events stay compact and its words do not select them. The Consume KV run that stores it starts the recompile of compiled alerts, which find its events from their first run after that recompile and the knowledge bundle, or after the next scheduled recompile, within 15 minutes, when that start fails. A compiled alert whose time range is at most its schedule interval can run before the template is stored and miss that template's events in its range. With the Receiver's `templateCreateAfter` option, an event whose template the Receiver has not made yet arrives as its own text, and compiled alerts find it by its words.
 >
 > **Price and removal**
 >
@@ -178,7 +178,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.3.10, read from the package |
+| Version | 1.3.11, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8.0 (Splunk Enterprise 10.4.3, Splunk Cloud Platform 10.7) and 8.9.0 (Splunk Cloud Platform 10.8) |
 | Log10x Receiver | 1.1.181 through 1.1.183 |
@@ -190,7 +190,7 @@ Checked on each platform line:
 | Splunk Enterprise 9.4.15, 10.0.12, 10.2.9, 10.4.3 and 10.6.0.5 | Fresh installs of 1.3.0 |
 | Splunk Enterprise 9.4.18 and 10.6.2.5 | Fresh installs of 1.3.2 |
 | Splunk Cloud Platform 10.7.0.5 | Upgrade installs of 1.3.2 over 1.3.1 and of 1.3.4 over 1.3.2; the data-model and `tx` run in the checks below |
-| Splunk Cloud Platform 10.8.0.2 | 1.3.5 and 1.3.6; the runs in the checks below |
+| Splunk Cloud Platform 10.8.0.2 | 1.3.5, 1.3.6, 1.3.8, 1.3.9 and 1.3.10; the runs in the checks below |
 
 Splunk ships on-premises releases every other minor; the odd minors, such as 10.7, run only on
 Splunk Cloud Platform.
@@ -198,6 +198,14 @@ Splunk Cloud Platform.
 **Release notes**
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
+
+1.3.11:
+
+> - Compile Scheduled Searches compiles a search only when it can read compact events. A run skips the saved searches of the apps that ship with Splunk, and a search that names only indexes or sourcetypes without compact events, such as `index=_internal`. The row of a skipped search names the rule, and Health does not list it.
+> - A saved search shared with its app or with every app is compiled, restored and recompiled as that shared search, and a private search as its owner's.
+> - A search that opens with a generating command, such as `tstats`, and filters with `search` later in its pipeline is left as written.
+> - The saved search Template Store Integrity runs daily at 04:23 over all time, as an alert that triggers when a run returns a row.
+> - A compile that cannot complete shows one sentence, and the detail is in the app's log.
 
 1.3.10:
 
@@ -275,13 +283,15 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 ## Checks run on this package
 
-The 1.3.10 unit tests ran on this release's code from the repository. The offline template hash check
-ran on the 1.3.8 code, and no later release changes the files it runs. Package 1.3.9 passed AppInspect when
-it was uploaded to Splunkbase; 1.3.10 is that package with the changes in its release notes. Each other row names the package it ran on.
+The 1.3.11 unit tests ran on this release's code from the repository. The offline template hash check
+ran on the 1.3.8 code, and no later release changes the files it runs. Package 1.3.10 passed AppInspect when
+it was uploaded to Splunkbase; 1.3.11 is that package with the changes in its release notes. Each other row names the package it ran on.
 
 | Check | Result |
 |---|---|
-| 1.3.10 unit tests | 3,243 passed |
+| 1.3.11 unit tests | 3,371 passed |
+| 1.3.10 on Splunk Cloud Platform 10.8.0.2, one node, with CIM 8.9.0 and the Windows add-on 12.0.0: the 87 detections and the events of the 1.3.9 row, saved as scheduled searches of sc_admin in the `search` app, compiled by one run of `| tenxcompile`, the pass of Compile Scheduled Searches, limited to those searches, and put back by `| tenxcompile restore=all` | equal to the raw index's rows: 86 of 87 with the wide field list, 71 compiled and 15 as typed, and 76 of 87 with the shipped field list, 61 compiled and 15 as typed, the other 11 as in the 1.3.9 row; with the wide and the shipped list in that order, the pass took the 87 in 7.214 s and 8.728 s and wrote 72 of 72 compiled searches with the text as typed kept, and the restore put back 72 of 72 in 5.384 s and 5.652 s (https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#detections-compiled-in-one-pass) |
+| 1.3.9 on Splunk Cloud Platform 10.8.0.2, one node, with CIM 8.9.0 and the Windows add-on 12.0.0: 87 Windows Security detections of Splunk's security_content, each sent as written to `/tenx-alert`, over the 382 Windows Security XML events of Splunk's attack_data samples, indexed raw in one index and compact under `XmlWinEventLog` in another | equal to the raw index's rows: 86 of 87 with the wide field list, 85 as typed and 1 compiled, and 76 of 87 with the shipped field list, 24 as typed and 52 compiled; 10 of the other 11 with the shipped list differ only by the carriage returns Fluent Bit's `tail` input removed, and the one other difference with each list is a search ending in `transaction`, whose compiled search returns the same 3 rows with fields the raw rows do not carry (https://github.com/log-10x/splunk-app/blob/main/tenx-for-splunk/README.md#detections-on-compact-events) |
 | 1.3.8 as packaged on Splunk Cloud Platform 10.8.0.2, one node, installed on a stack whose indexes held the sets below and whose template store was empty | installed version 1.3.8; every shipped setting, view and access rule read back through REST equals the package, with the template answer cache readable by admin and sc_admin only; the first Consume KV run after the install read the 14,743 template records in the index and stored 7,325 templates in 9.7 s; the template hash check passes on 500 of 500 sampled stored records; Template Store Integrity returns no row; on each of the 10 indexes holding compact events, over its latest 20,000 events or fewer (468 to 24,688), `tx` returns as many events as the typed search and leaves none compact; of two Recompile Compiled Alerts runs started at once, one compiled and one ended as busy; no ERROR line in the app's logs, or in `splunkd.log` naming the app, after the install |
 | 1.3.5 with Receiver 1.1.183 on Splunk Cloud Platform 10.8.0.2, one node: 8,311 Windows Security events in XML and 197,430 OpenTelemetry demo lines, each sent raw and compact through the HTTP Event Collector, and 199,464 Windows events made of the 8,311 copied 24 times, compact under `XmlWinEventLog` with the Receiver's Windows XML field profile | every event indexed on each side (8,311, 197,430 and 199,464); 5,244 of 5,244 templates stored; through `tx`, every compact event expanded, none refused; the 199,464 profile events indexed as `XmlWinEventLog` with `EventCode` indexed on every one |
 | 1.3.5 licence bytes with Receiver 1.1.183, from the event text sent to the HTTP Event Collector, template records counted | Windows Security in XML, 8,311 events: 10,744,067 bytes raw against 1,983,272 compact plus 2,404,772 of template records, 59.2% less; OpenTelemetry demo, 197,430 events: 214,841,731 against 74,802,265 plus 2,889,931, 63.8% less |
@@ -341,7 +351,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.10.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.3.11.tar.gz tenx-for-splunk
 ```
 
 ### Submitting

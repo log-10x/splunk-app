@@ -1,7 +1,7 @@
 """
 Template Store Integrity compares the template store with the template records in the index, which
-Splunk only appends to. Health runs the same search; the saved search ships unscheduled with an alert
-condition, so scheduling it makes it an alert.
+Splunk only appends to. Health runs the same search; the saved search runs daily over all time as an
+alert that triggers on any row.
 """
 import configparser
 import os
@@ -20,11 +20,11 @@ def integrity():
 	return saved().get('Template Store Integrity', 'search')
 
 
-def test_it_ships_unscheduled_and_alerts_on_any_row_once_scheduled():
+def test_it_runs_daily_and_alerts_on_any_row():
 	conf = saved()
 	name = 'Template Store Integrity'
-	assert conf.get(name, 'enableSched') == '0'
-	assert conf.get(name, 'cron_schedule')
+	assert conf.get(name, 'enableSched') == '1'
+	assert conf.get(name, 'cron_schedule') == '23 4 * * *'
 	assert (conf.get(name, 'counttype'), conf.get(name, 'relation'), conf.get(name, 'quantity')) == (
 		'number of events', 'greater than', '0')
 	assert conf.get(name, 'alert.track') == '1'

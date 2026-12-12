@@ -91,6 +91,9 @@ REVIEW_FIELD_CONDITION = 'field_condition'
 REVIEW_NAMES_COMPACT = 'names_compact'
 REVIEW_READS_COMPACT = 'reads_compact'
 
+# The reason given when the compile raised; the exception goes to the log only.
+COMPILE_FAILED = "the search could not be compiled; the detail is in the app's log"
+
 
 # Strategies whose compiled_search is safe to persist into savedsearches.conf.
 # RETRYABLE and REJECTED are NOT storable: RETRYABLE means "keep the existing alert and retry
@@ -135,6 +138,8 @@ class AlertCompileResult:
 		self.reason = reason
 		self.review_codes = tuple(sorted(set(review_codes)))
 		self.replayed = replayed
+		# build: the builder's BuildResult it was classified from, None when the builder did not return one.
+		self.build = None
 
 	@property
 	def storable(self):
@@ -287,11 +292,15 @@ class TenxAlertCompiler:
 		try:
 			result = self.builder.build(original, app) if app else self.builder.build(original)
 		except Exception as e:
-			logger.warning("Alert compile failed for {!r} - {}.".format(original, e), exc_info=1)
-			return AlertCompileResult(
-				AlertStrategy.REJECTED, None, original,
-				reason="compiler error: {}".format(e))
+			logger.warning("Alert compile failed for {!r} - {!r}.".format(original, e), exc_info=1)
+			return AlertCompileResult(AlertStrategy.REJECTED, None, original, reason=COMPILE_FAILED)
 
+		compiled = self._classify(original, result)
+		compiled.build = result
+		return compiled
+
+	def _classify(self, original, result):
+		"""The AlertCompileResult of a search the builder built (see compile)."""
 		state = result.state
 
 		if state == ResolvedState.SUCCESS:

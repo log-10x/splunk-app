@@ -273,3 +273,32 @@ class TestUnion:
 		assert tenx_spl_parser.union([[], ['a']]) is None
 		assert sorted(tenx_spl_parser.union([['a'], ['b']])) == ['a', 'b']
 		assert tenx_spl_parser.union([[], []]) == []
+
+
+SET_87 = json.load(open(os.path.join(os.path.dirname(__file__), 'support', 'escu_windows_security_87.json')))['detections']
+TSTATS = [d for d in SET_87 if d['search'].lstrip().startswith('| tstats')]
+
+
+class TestDataModelSearches:
+	"""A tstats search on a data model reads indexed fields and runs as typed, whatever commands follow it."""
+
+	@pytest.mark.parametrize('n', (1, 6))
+	def test_tstats_followed_by_a_search_command_passes_through(self, n):
+		# 1 Detect Excessive User Account Lockouts, 6 Detect Excessive Account Lockouts From Endpoint:
+		# `... WHERE All_Changes.result="*lock*" ... | search count > 5 | ...`
+		search = next(d['search'] for d in SET_87 if d['n'] == n)
+		assert '| search count > 5' in search
+		result = compiler().compile(search)
+		assert result.strategy == AlertStrategy.PASSTHROUGH and not result.needs_review, result.reason
+		assert result.compiled_search == search.strip()
+
+	@pytest.mark.parametrize('n', [d['n'] for d in TSTATS])
+	def test_every_tstats_detection_of_the_set_passes_through(self, n):
+		search = next(d['search'] for d in TSTATS if d['n'] == n)
+		result = compiler().compile(search)
+		assert result.strategy == AlertStrategy.PASSTHROUGH and not result.needs_review, result.reason
+
+	def test_a_search_command_after_the_first_is_kept_as_written(self):
+		build = compiler().builder.build('| tstats count FROM datamodel=Change WHERE x="*lock*" BY user | search count > 5')
+		assert build.state == tenx_search_builder.ResolvedState.SUCCESS and not build.engaged
+		assert build.resolved.rstrip().endswith('| search count > 5')

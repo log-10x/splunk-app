@@ -15,7 +15,7 @@ import tenx_alert_persist as persist
 import tenx_alert_recompile
 import tenx_compile_pass as cp
 import tenx_search_builder
-from tenx_alert_compiler import TenxAlertCompiler
+from tenx_alert_compiler import COMPILE_FAILED, TenxAlertCompiler
 from support.local_search_manager import CsvTemplateStore, LocalSearchManager
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk'))
@@ -58,8 +58,10 @@ class Splunk:
 		self.fail_search_write = fail_search_write
 
 	def find(self, url):
+		# A shared stanza is found through nobody's namespace only, a private one through its owner's only.
 		for s in self.stanzas:
-			ns = '/servicesNS/%s/%s/' % (urllib.parse.quote(s['owner'], safe=''), urllib.parse.quote(s['app'], safe=''))
+			owner = tenx_alert_recompile.namespace_owner(s['owner'], s.get('sharing'))
+			ns = '/servicesNS/%s/%s/' % (urllib.parse.quote(owner, safe=''), urllib.parse.quote(s['app'], safe=''))
 			name = urllib.parse.quote(s['name'], safe='')
 			if url.startswith(ns) and (url.endswith('/saved/searches/' + name) or url.endswith('/conf-savedsearches/' + name)):
 				return s
@@ -72,8 +74,9 @@ class Splunk:
 				raise urllib.error.HTTPError(url, 404, 'Not Found', {}, None)
 			return dict(self.kv[key])
 		if url.endswith('/configs/conf-savedsearches'):
-			return {'entry': [{'name': s['name'], 'acl': {'owner': s['owner'], 'app': s['app']},
-				'content': dict((k, v) for k, v in s.items() if k not in ('name', 'owner', 'app'))} for s in self.stanzas]}
+			return {'entry': [{'name': s['name'], 'acl': {'owner': s['owner'], 'app': s['app'], 'sharing': s.get('sharing', '')},
+				'content': dict((k, v) for k, v in s.items() if k not in ('name', 'owner', 'app', 'sharing'))}
+				for s in self.stanzas]}
 		return {'entry': []}
 
 	def post(self, url, data):
@@ -351,3 +354,36 @@ def test_the_review_codes_the_pass_applies(codes, replayed, applied):
 	from tenx_alert_compiler import AlertCompileResult, AlertStrategy
 	result = AlertCompileResult(AlertStrategy.NATIVE, 'x', 'y', needs_review=True, review_codes=codes, replayed=replayed)
 	assert persist.auto_applicable(result) is applied
+
+
+def test_a_tstats_detection_ending_in_a_search_command_is_passed():
+	# Detect Excessive User Account Lockouts (security_content), as scheduled.
+	search = ('| tstats `security_content_summariesonly` count min(_time) as firstTime max(_time) as lastTime '
+		'FROM datamodel=Change.All_Changes\n  WHERE All_Changes.result="*lock*"\n  BY All_Changes.user All_Changes.result\n'
+		'| `drop_dm_object_name("All_Changes")`\n| `drop_dm_object_name("Account_Management")`\n'
+		'| `security_content_ctime(firstTime)`\n| `security_content_ctime(lastTime)`\n| search count > 5\n'
+		'| `detect_excessive_user_account_lockouts_filter`')
+	splunk = Splunk([stanza('Lockouts', search)])
+
+	_, rows = run(splunk)
+
+	assert rows['Lockouts']['action'] == cp.PASSED and rows['Lockouts']['strategy'] == 'PASSTHROUGH'
+	assert splunk.posts == [] and splunk.kv[cp.LISTED_KEY]['records'] == 0
+
+
+class Raising:
+	"""A compiler, or the builder under one, that raises."""
+	def compile(self, source, app=None):
+		raise KeyError(slice(None, None, None))
+
+	build = compile
+
+
+@pytest.mark.parametrize('compiler', [Raising(), TenxAlertCompiler(Raising())], ids=['pass', 'compiler'])
+def test_an_exception_in_the_compile_is_shown_as_a_plain_sentence(compiler):
+	splunk = Splunk([stanza('Lockouts', PLAIN)])
+
+	_, rows = cp.compile_scheduled(splunk, compiler, now=1797000000)
+
+	assert rows[0]['reason'] == COMPILE_FAILED
+	assert 'slice' not in json.dumps(splunk.kv)
