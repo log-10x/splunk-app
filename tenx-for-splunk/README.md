@@ -1098,6 +1098,53 @@ audit period, within the retention of those two indexes.
 [Keeping History Readable](#keeping-history-readable), and the `tenx_dml` and `tenx_dml_refused`
 KV store collections.
 
+### Who Reads the Templates
+
+As shipped, every role can read the template text (`metadata/default.meta`): the `tenx_dml` collection
+and its lookup `tenx-dml-lookup`, and the `tenx_dml_refused` collection and its lookup
+`tenx-dml-refused-lookup`, which keeps the first 2,000 characters of each text Consume KV left out.
+The two lookups are shared with every app, and `tenx_dml` reaches the indexers in the knowledge
+bundle (`default/collections.conf`). A template record does not name the index of its compact
+events, so a role that reads the collection reads the templates of every compact index, those of
+indexes the role cannot search included. The template records in the `tenx_dml` index carry the same
+text and are read by the roles that search that index.
+
+`tx`, the search rewrite and the Health page read the templates with the rights of the user who runs
+them, so a role needs read access to `tenx_dml` and `tenx-dml-lookup` to expand compact events. To keep the
+templates to named roles, add these stanzas to `metadata/local.meta` of the app on each search head
+(through the deployer for a search head cluster), with the roles that search every compact index in
+place of `<role>`, and restart Splunk:
+
+```ini
+[collections/tenx_dml]
+access = read : [ admin, sc_admin, <role> ], write : [ admin, sc_admin ]
+export = system
+
+[transforms/tenx-dml-lookup]
+access = read : [ admin, sc_admin, <role> ], write : [ admin, sc_admin ]
+export = system
+
+[collections/tenx_dml_refused]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+
+[transforms/tenx-dml-refused-lookup]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+```
+
+Through the REST API, as a user with the admin or sc_admin role, the same permissions are a POST to
+the `acl` path of each object with `owner=nobody`, `perms.read`, `perms.write=admin,sc_admin`, and
+`sharing=app` for a collection
+(`/servicesNS/nobody/tenx-for-splunk/storage/collections/config/tenx_dml/acl`) or `sharing=global`
+for a lookup (`/servicesNS/nobody/tenx-for-splunk/data/transforms/lookups/tenx-dml-lookup/acl`).
+
+On Splunk Cloud Platform 10.8.0.2, with the access as shipped, a user with only the `user` role read
+all 7,325 stored templates through `| inputlookup tenx-dml-lookup` while a search of the compact index
+returned that user no event. With read on `tenx_dml` and `tenx-dml-lookup` limited to admin and
+sc_admin through the REST path, the same user's `| inputlookup tenx-dml-lookup` and `tx` search each
+ended with an error (`Could not construct lookup 'tenx-dml-lookup ...'` for `tx`), and the `tx` search
+of sc_admin returned the same count as before.
+
 ### Adding Custom Sourcetypes for Compact Events
 
 To use 10x with custom sourcetypes, add to `props.conf`:

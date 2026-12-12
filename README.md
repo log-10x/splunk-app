@@ -273,6 +273,8 @@ The **Consume KV** saved search stores new templates every five minutes, and its
 
 The app's **Backfill KV** saved search carries the same search; the **Run** button does not fire its alert action, so run the search above. See [Loading Templates Indexed Earlier](tenx-for-splunk/README.md#loading-templates-indexed-earlier).
 
+As shipped, every role can read the stored template text, the constant text of the log lines of every compact index. To keep it to the roles that search every compact index, follow [Who Reads the Templates](tenx-for-splunk/README.md#who-reads-the-templates).
+
 ### Step 7: Verify End-to-End
 
 Run these SPL queries to confirm everything is working:
