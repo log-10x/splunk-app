@@ -80,7 +80,10 @@ A run lists the scheduled, enabled saved searches of every app that the user it 
 compiles each one the app does not manage yet in the app it lives in, as the `/tenx-alert` endpoint does
 with `app` and `owner`. It leaves alone a search that calls `tx`, `tenxsearch` or a `tenx-` macro, a
 real-time search, an accelerated report, the app's own saved searches, and a search whose
-`tenx_auto_compile` is `off`.
+`tenx_auto_compile` is `off`. Dispatched through the REST API on Splunk Cloud Platform 10.8.0.2, the
+saved search as shipped ran as `splunk-system-user`, and compiled detections of two apps whose macros
+were shared with every app (see
+[Detections Compiled in One Pass](tenx-for-splunk/README.md#detections-compiled-in-one-pass)).
 
 A run compiles only a search that can read compact events. A run skips the saved searches of the apps
 that ship with Splunk for the platform's own work, such as `splunk_instrumentation`,

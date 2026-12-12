@@ -1364,6 +1364,21 @@ not, and every field both carry is equal with carriage returns removed. With the
 the 11 differences are equal to raw with carriage returns removed, and the other is the same
 `transaction` search.
 
+With app 1.3.12 on the same stack and events and the wide list, the 87 detections were saved as
+scheduled searches of sc_admin shared with their app, alternately in the `search` app (44) and in
+`Splunk_SA_CIM` (43), with their macros shared with every app for the run. The **Compile Scheduled
+Searches** saved search as shipped was dispatched once through the REST API, and Splunk ran the job as
+`splunk-system-user`. The pass returned 112 rows in 6.087 s: 72 searches compiled, 15 left as typed,
+and the 25 scheduled searches of `splunk_instance_monitoring`, `splunk_instrumentation` and
+`splunk_rapid_diag`, apps that ship with Splunk, skipped. Of the 87 detections, 86 returned the raw
+index's rows, 71 compiled and 15 as typed, and the other is the same `transaction` search, whose rows
+differ as above. The pass wrote each of the 72 compiled searches to the shared saved search itself,
+with the text as typed in `tenx_original_search` and no other copy of its name, 72 of 72, and each
+compiled search equals the one sc_admin gets for the same detection from `/tenx-alert` in the `search`
+app, 72 of 72. `| tenxcompile restore=all` returned 72 rows in 4.393 s and put back 72 of 72. The pass
+compiled none of the 274 saved searches sc_admin read on the stack before the run, and after the restore
+none of them differed from that read in its search or its `tenx_` keys.
+
 #### Attached Fields Through the HTTP Event Collector
 
 On the route of [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver), give the Receiver the
@@ -2605,6 +2620,18 @@ aliases, then calculated fields):
 | `source::stream:*` | `FIELDALIAS-tenx_src_dest = src_ip ASNEW src dest_ip ASNEW dest` | Runs after every extraction. Sets `src` to `src_ip` and `dest` to `dest_ip`, each only when that field has no value |
 
 Every transform these settings name is defined in this app's `transforms.conf`.
+
+Measured on a Splunk Cloud Platform 10.8.0.2 trial with the Windows add-on 12.0.0 and CIM 8.9.0, three
+indexes of raw Windows Security events were read once without the app installed and once with app
+1.3.12: 199,464 Windows Security XML events and the 382 XML events of Splunk's attack_data samples,
+each under source `XmlWinEventLog:Security`, and 559,673 classic Windows Security events under
+`WinEventLog:Security`. Each read took every event's `EventCode` and 15 CIM fields (`dest`, `src`,
+`src_nt_domain`, `src_subject_security_id`, `vendor_privilege`, `user`, `src_user`, `action`,
+`signature_id`, `dvc`, `dest_nt_domain`, `status`, `object_category`, `tag` and `eventtype`), and the
+rows of the Authentication, Change and Endpoint.Processes data models over each index through
+`tstats summariesonly=false`, all time, with the three indexes added to the CIM index macros. Each of
+these 12 tables was reduced to its events, its distinct rows and two sums of the SHA-256 of each row,
+and all 12 are equal with and without the app. The measurement covers these sources with this add-on version.
 
 ### Field Replay
 
