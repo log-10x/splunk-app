@@ -556,6 +556,10 @@ class BuildResult:
 		self.no_dml_results = no_dml_results
 		self.dml_truncated = dml_truncated
 		self.no_prefilter = no_prefilter
+		# nested_engaged: a search nested after the leading one reads compact events and was compiled
+		# (TenxSearchBuilder.compile_nested); prefilter: the leading search's prefilter, when it compiled.
+		self.nested_engaged = False
+		self.prefilter = None
 
 
 class TenxSplCommand:
@@ -569,6 +573,8 @@ class TenxSplCommand:
 	def __init__(self, raw_command, tenx_config, debug=False):
 		self.raw_command = raw_command
 		self.tenx_config = tenx_config
+		# The command with its subsearches and map search compiled (TenxSearchBuilder.compile_nested).
+		self.nested_resolved = None
 
 		self.debug = debug
 
@@ -604,9 +610,10 @@ class TenxSplCommand:
 		"""
 		Returns the proper resolved value of the commands, adapted to 10x encoded Data.
 
-		For simple commands (any non-search ones), this is identical to simple_resolved.
+		For simple commands (any non-search ones), this is identical to simple_resolved, with the
+		searches nested in it compiled.
 		"""
-		return self.simple_resolved()
+		return self.nested_resolved or self.simple_resolved()
 
 	def command_name(self):
 		"""
@@ -664,6 +671,8 @@ class TenxSearchCommand(TenxSplCommand):
 		self._timestamp_patterns = None
 		self._timestamp_patterns_read = False
 		self.timestamp_text = False
+		# The top-level selector terms (see selector_terms), kept out of the base search's specifiers.
+		self.selectors = []
 
 		parsed_command = self._get_parsed_command()
 
@@ -671,8 +680,10 @@ class TenxSearchCommand(TenxSplCommand):
 			return
 
 		self.parsed_command = parsed_command
+		self.selectors = selector_terms(self.parsed_command)
 
-		self.too_complex = len(self.parsed_command.get_typed_children(tenx_spl_parser.SearchNodeType.COMPLEX)) > 0
+		complex_children = self.parsed_command.get_typed_children(tenx_spl_parser.SearchNodeType.COMPLEX)
+		self.too_complex = any(child not in self.selectors for child in complex_children)
 
 		if self.too_complex:
 			logger.info("search '{}' deemed too complex.".format(self.simple_resolved()))
@@ -683,8 +694,14 @@ class TenxSearchCommand(TenxSplCommand):
 		if not self.needs_tenx:
 			return
 
+		if any(reads_event_types(child) for child in self.selectors) and self.replay_steps() is None:
+			# With no replay step, nothing gives an expanded event the event types of its text.
+			logger.info("search '{}' reads event types and nothing replays them.".format(self.simple_resolved()))
+			self.too_complex = True
+			return
+
 		self.user_search_terms = self.parsed_command.get_typed_children(tenx_spl_parser.SearchNodeType.INDEX)
-		self.user_field_terms = self.parsed_command.get_typed_children(tenx_spl_parser.SearchNodeType.FIELD)
+		self.user_field_terms = self.parsed_command.get_typed_children(tenx_spl_parser.SearchNodeType.FIELD) + self.selectors
 
 		# The prefilter is a superset, so the user's own terms are always re-applied to the
 		# expanded events (see original_search_terms). The name is kept for its callers.
@@ -907,6 +924,10 @@ class TenxSearchCommand(TenxSplCommand):
 
 				search_string += arg_to_append
 
+		# A ``` comment is not part of the search; the rewrite is built from the parsed terms, so it is dropped.
+		import tenx_search_report
+		search_string = tenx_search_report.strip_comments(search_string)
+
 		try:
 			node = tenx_spl_parser.spl_grammar.parse(search_string.strip())
 			return tenx_spl_parser.TenxSearchAstNodeFactory().build(node)
@@ -1035,10 +1056,22 @@ class TenxSearchCommand(TenxSplCommand):
 		if self.too_complex:
 			return False
 
+		# A selector term can hold for an expanded compact event of any sourcetype, so a search with one that
+		# does not restrict the sourcetype reads the compact ones.
+		if self.selectors and self.compact_branch() and \
+				self.parsed_command.get_passing_specifiers('sourcetype_specifier', self.selectors) == []:
+			return True
+
 		return self.force_tenx
 
+	def compact_branch(self):
+		"""The compact sourcetypes and sources as one OR, or '' when none is configured."""
+		names = ['sourcetype=' + _spl_value(name) for name in self.tenx_config.get('tenx_source_types') or [] if name]
+		names += ['source=' + _spl_value(name) for name in self.tenx_config.get('tenx_sources') or [] if name]
+		return ' OR '.join(names)
+
 	def _check_needs_tenx(self, specifier, config_key_name, logging_str):
-		passing_specifiers = self.parsed_command.get_passing_specifiers(specifier)
+		passing_specifiers = self.parsed_command.get_passing_specifiers(specifier, self.selectors)
 
 		if passing_specifiers is None:
 			logger.info("Too complex {}s for {}.".format(logging_str, self.parsed_command.text))
@@ -1133,7 +1166,13 @@ class TenxSearchCommand(TenxSplCommand):
 		result = ""
 
 		for modifier in self.parsed_command.get_typed_children(tenx_spl_parser.SearchNodeType.MODIFIER):
-			result += ' ' + modifier.text
+			if modifier not in self.selectors:
+				result += ' ' + modifier.text
+
+		# A selector term selects the other events as typed, and every compact event: it is applied to
+		# those after expansion (field_search), where their text and event types are back.
+		for selector in self.selectors:
+			result += ' (' + selector.text + ' OR ' + self.compact_branch() + ')'
 
 		return result
 
@@ -1319,6 +1358,44 @@ class TenxSearchCommand(TenxSplCommand):
 		return result
 
 
+# Modifiers Splunk decides at search time from an event's text: on a compact event they do not say what they say
+# on the expanded one.
+SEARCH_TIME_SPECIFIERS = ('eventtype_specifier', 'eventtypetag_specifier', 'hosttag_specifier')
+
+
+def _typed_nodes(node):
+	"""The field conditions, modifiers and keywords under a node."""
+	if node.rule_type in ('field_modifier', 'search_modifier', 'index_expression'):
+		return [node]
+	return [found for child in node.children for found in _typed_nodes(child)]
+
+
+def reads_event_types(node):
+	"""Whether a node holds an eventtype, eventtypetag or hosttag modifier."""
+	return any(n.rule_type == 'search_modifier' and n.children and n.children[0].rule_type in SEARCH_TIME_SPECIFIERS
+		for n in _typed_nodes(node))
+
+
+def selector_terms(parsed):
+	"""
+	The top-level terms of a search that choose events by modifiers and field conditions together, or by an
+	event type: a source macro written out, such as (eventtype=wineventlog_security OR Channel=security OR
+	source="XmlWinEventLog:Security"). They hold no keyword.
+	"""
+	found = []
+
+	for child in parsed.children:
+		kinds = set(n.search_node_type for n in _typed_nodes(child))
+
+		if tenx_spl_parser.SearchNodeType.INDEX in kinds or not kinds:
+			continue
+
+		if child.search_node_type == tenx_spl_parser.SearchNodeType.COMPLEX or reads_event_types(child):
+			found.append(child)
+
+	return found
+
+
 class TenxSplCommands:
 	"""
 	Class representing a chain of SPL commands
@@ -1402,9 +1479,10 @@ class TenxSearchBuilder:
 		# True when what it builds is stored as a saved search (set by TenxAlertCompiler).
 		self.saved_search = False
 
-	def get_search_commands(self, search):
+	def get_search_commands(self, search, app=None):
 		"""
-		Returns a list of commands parsed by Splunks parser endpoint for a given search.
+		Returns a list of commands parsed by Splunks parser endpoint for a given search, in the namespace
+		of `app` when given, where the endpoint expands the macros the search calls.
 
 		Explicitly ask for a parse_only from the endpoint, as we manually resolve subsearches
 		in SplSearchCommand._resolve_subsearch
@@ -1415,7 +1493,10 @@ class TenxSearchBuilder:
 			search = "search " + search
 
 		try:
-			parsed_result = self.search_manager.parse_search_string(search, parse_only=True)
+			if app:
+				parsed_result = self.search_manager.parse_search_string(search, parse_only=True, app=app)
+			else:
+				parsed_result = self.search_manager.parse_search_string(search, parse_only=True)
 		except urllib.error.HTTPError as e:
 			logger.warning("Failed parsing search - {} - {}.".format(search, e), exc_info=1)
 			return None
@@ -1435,7 +1516,59 @@ class TenxSearchBuilder:
 
 		return commands
 
-	def build(self, base_search):
+	def compile_nested(self, command, app=None):
+		"""
+		Compiles the searches nested in a command after the leading search, each the way build() compiles a
+		search: its [subsearches], and the search="..." of a map command. A nested search that reads compact
+		events gets its compiled text; one that does not is left as written. Returns the BuildResults of the
+		nested searches.
+		"""
+		import tenx_search_report
+		text = command.simple_resolved()
+		spans = [(start, end, False) for start, end in subsearch_spans(text)]
+
+		if tenx_search_report.command_name(text) == 'map':
+			spans += [(m.start(1), m.end(1), True) for m in MAP_SEARCH.finditer(text)
+				if not any(a <= m.start() < b for a, b, _ in spans)]
+
+		results, out, last = [], [], 0
+
+		for start, end, quoted in sorted(spans):
+			inner = text[start:end]
+			search = re.sub(r'\\(.)', r'\1', inner) if quoted else inner
+			nested = TenxSearchBuilder(self.server_connection, self.tenx_config, self.search_manager, debug=self.debug)
+			nested.saved_search = self.saved_search
+			result = nested.build(search.strip(), app)
+
+			if quoted and '$' in (result.prefilter or ''):
+				# map reads $name$ in its search as a field of the row; a template hash holds a `$`.
+				result.state = ResolvedState.COMPLEX
+
+			results.append(result)
+			out.append(text[last:start])
+
+			if result.state == ResolvedState.SUCCESS and (result.engaged or result.nested_engaged):
+				compiled = result.resolved.strip()
+
+				if compiled.startswith('|') and not search.lstrip().startswith('|'):
+					compiled = compiled[1:].lstrip()
+
+				if quoted:
+					# Back into the quoted option: line breaks as spaces, then backslashes and quotes escaped.
+					compiled = re.sub(r'[\r\n\t]+', ' ', compiled).replace('\\', '\\\\').replace('"', '\\"')
+
+				out.append(compiled if quoted else ' ' + compiled + ' ')
+			else:
+				out.append(inner)
+
+			last = end
+
+		if any(r.state == ResolvedState.SUCCESS and (r.engaged or r.nested_engaged) for r in results):
+			command.nested_resolved = ''.join(out) + text[last:]
+
+		return results
+
+	def build(self, base_search, app=None):
 		"""
 		Core resolution shared by resolve() (the interactive path) and the save-time
 		alert compiler (see tenx_alert_compiler.py).
@@ -1453,7 +1586,10 @@ class TenxSearchBuilder:
 		explicit failure handling (the compiler) can catch them; resolve() keeps its own
 		catch-all for the interactive path.
 		"""
-		commands = self.get_search_commands(base_search.strip())
+		# Only the first command goes to the parser, which expands the macros it calls (a source macro
+		# such as `wineventlog_security`); the commands after it are kept as written, macros included.
+		lead, rest = split_leading(base_search.strip())
+		commands = self.get_search_commands(lead, app)
 
 		if commands is None:
 			# Logging already happens inside get_search_commands. An unparseable search is a
@@ -1461,6 +1597,8 @@ class TenxSearchBuilder:
 			#
 			return BuildResult(ResolvedState.FAILURE, base_search,
 							   parse_error=getattr(self.search_manager, 'last_parse_error', None))
+
+		commands = list(commands) + [written_command(segment) for segment in rest]
 
 		tenx_commands = []
 		leading_search = None
@@ -1486,6 +1624,13 @@ class TenxSearchBuilder:
 		spl_commands = TenxSplCommands(tenx_commands, self.debug)
 		spl_commands.resolve()
 
+		nested = []
+		for command in tenx_commands:
+			if command is not leading_search:
+				nested += self.compile_nested(command, app)
+		nested_state = next((r.state for r in nested if r.state != ResolvedState.SUCCESS), None)
+		nested_engaged = [r for r in nested if r.state == ResolvedState.SUCCESS and (r.engaged or r.nested_engaged)]
+
 		engaged = leading_search.engaged_tenx() if leading_search is not None else False
 		field_terms = [term.text for term in leading_search.user_field_terms] if leading_search is not None else []
 		retryable = bool(leading_search is not None and leading_search.dml_search_failed)
@@ -1502,19 +1647,26 @@ class TenxSearchBuilder:
 			names += [parsed.get_passing_values(f) for f in ('sourcetype', 'source', 'tenx_sourcetype')]
 			names_source = any(n is None or len(n) > 0 for n in names)
 
-		return BuildResult(
-			spl_commands.resolved_state(),
+		state = spl_commands.resolved_state()
+		if state == ResolvedState.SUCCESS and nested_state is not None:
+			state = nested_state
+		result = BuildResult(
+			state,
 			spl_commands.resolved(),
 			engaged=engaged,
-			field_terms=field_terms,
-			retryable=retryable,
+			field_terms=field_terms + [t for r in nested_engaged for t in r.field_terms],
+			retryable=retryable or any(r.retryable for r in nested),
 			has_search_terms=has_search_terms,
 			no_dml_results=no_dml_results,
-			dml_truncated=dml_truncated,
+			dml_truncated=dml_truncated or any(r.dml_truncated for r in nested_engaged),
 			no_prefilter=no_prefilter,
 			indexes=indexes,
 			names_source=names_source,
-			sourcetypes=sourcetypes)
+			sourcetypes=sourcetypes,
+			parse_error=next((r.parse_error for r in nested if r.parse_error), None))
+		result.nested_engaged = bool(nested_engaged)
+		result.prefilter = leading_search.resolved_search if leading_search is not None and engaged else None
+		return result
 
 	def resolve(self, base_search):
 		"""
@@ -1529,6 +1681,61 @@ class TenxSearchBuilder:
 		except Exception as e:
 			logger.warning("Error while resolving {} - {}.".format(base_search, e), exc_info=1)
 			return tenx_util.splunk_message_macro("Failed building tenx search")
+
+
+# The search="..." option of a map command.
+MAP_SEARCH = re.compile(r'(?<![A-Za-z0-9_])search\s*=\s*"((?:\\.|[^"\\])*)"')
+
+
+def split_leading(search):
+	"""(the first command, the commands after it as written). A search that starts with a pipe keeps it."""
+	import tenx_search_report
+	parts = tenx_search_report.split_commands(search)
+
+	if len(parts) > 1 and parts[0] == '':
+		return '| ' + parts[1], [p for p in parts[2:] if p]
+
+	return parts[0], [p for p in parts[1:] if p]
+
+
+def written_command(segment):
+	"""A command as written, shaped as the parser returns one: its name as typed, or the whole text for a macro call."""
+	m = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)', segment)
+
+	if not m:
+		return {'command': segment.strip(), 'rawargs': '', 'args': {}}
+
+	return {'command': m.group(1), 'rawargs': segment[m.end():].strip(), 'args': {}}
+
+
+def subsearch_spans(text):
+	"""(start, end) of the text inside each top-level [subsearch] of a command, outside quotes and macro calls."""
+	spans, depth, start, i, n, quoted, tick = [], 0, 0, 0, len(text), False, False
+
+	while i < n:
+		c = text[i]
+		if quoted:
+			if c == '\\':
+				i += 2
+				continue
+			quoted = c != '"'
+		elif tick:
+			tick = c != '`'
+		elif c == '"':
+			quoted = True
+		elif c == '`':
+			tick = True
+		elif c == '[':
+			if depth == 0:
+				start = i + 1
+			depth += 1
+		elif c == ']' and depth > 0:
+			depth -= 1
+			if depth == 0:
+				spans.append((start, i))
+		i += 1
+
+	return spans
 
 
 def _spl_value(value):

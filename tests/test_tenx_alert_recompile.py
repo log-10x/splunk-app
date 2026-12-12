@@ -62,7 +62,7 @@ def test_every_owner_is_listed_and_each_alert_is_written_back_to_its_owner():
 
 	summary = tenx_alert_recompile.recompile_all(conn, tenx_alert_recompile.ALL_OWNERS, compiler_for(newer))
 
-	assert conn.list_url.startswith('/servicesNS/-/tenx-for-splunk/')
+	assert conn.list_url == '/servicesNS/-/-/configs/conf-savedsearches'
 	assert summary['recompiled'] == 1 and summary['updated'] == ['Cart alerts']
 	assert all('/servicesNS/alice/tenx-for-splunk/' in url for url, _ in conn.posts)
 
@@ -88,12 +88,29 @@ def test_nothing_is_written_when_no_template_changed():
 
 
 def test_other_apps_saved_searches_are_left_alone():
-	conn = Conn([{'name': 'Theirs', 'owner': 'bob', 'app': 'search', 'search': 'x', 'original': SEARCH}])
+	conn = Conn([{'name': 'Theirs', 'owner': 'bob', 'app': 'search', 'search': '| tx sourcetype=tenx_encoded x'}])
 
 	summary = tenx_alert_recompile.recompile_all(conn, tenx_alert_recompile.ALL_OWNERS,
 		compiler_for(TEMPLATES + [('h_cart2', 'cartstore quota exceeded for $')]))
 
 	assert summary['examined'] == 0 and conn.posts == []
+
+
+def test_an_alert_compiled_in_another_app_is_compiled_and_written_there():
+	# A detection compiled where it lives keeps that app's macros: it is parsed in that app and written back to it.
+	old = compiled(TEMPLATES, SEARCH)
+	conn = Conn([{'name': 'Cart detection', 'owner': 'nobody', 'app': 'DA-ESS-ContentUpdate', 'search': old,
+		'original': SEARCH}])
+	compiler = compiler_for(TEMPLATES + [('h_cart2', 'cartstore quota exceeded for $')])
+	parsed_in = []
+	parse = compiler.builder.search_manager.parse_search_string
+	compiler.builder.search_manager.parse_search_string = lambda s, parse_only=False, app=None: (
+		parsed_in.append(app) or parse(s, parse_only, app))
+
+	summary = tenx_alert_recompile.recompile_all(conn, tenx_alert_recompile.ALL_OWNERS, compiler)
+
+	assert summary['recompiled'] == 1 and parsed_in == ['DA-ESS-ContentUpdate']
+	assert conn.posts and all('/servicesNS/nobody/DA-ESS-ContentUpdate/' in url for url, _ in conn.posts)
 
 
 def test_a_hand_edited_alert_is_not_overwritten():

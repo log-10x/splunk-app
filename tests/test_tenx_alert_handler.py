@@ -50,7 +50,8 @@ class FakeCompiler:
 	def __init__(self, result):
 		self._result = result
 
-	def compile(self, source):
+	def compile(self, source, app=None):
+		self.app = app
 		return self._result
 
 
@@ -210,3 +211,41 @@ class TestConfirmationIsRecorded(object):
 									needs_review=True, reason='NOT', review_codes=('not',))
 		out, conn = self._handle(monkeypatch, result, confirm=False)
 		assert out['payload']['applied'] is False and conn.calls == []
+
+
+class TestDetectionNamespace(object):
+	"""The compiled search is written to the saved search in the detection's own app, parsed there."""
+
+	def _handle(self, monkeypatch, form, ns=None):
+		result = AlertCompileResult(AlertStrategy.NATIVE, 'NATIVE', 'sourcetype=tenx_encoded x')
+		compiler = FakeCompiler(result)
+		monkeypatch.setattr(tenx_alert_compiler_module(), 'TenxAlertCompiler', lambda builder: compiler)
+		monkeypatch.setattr(tenx_alert_handler.tenx_util, 'get_tenx_config', lambda **k: {})
+		conn = MockConn()
+		monkeypatch.setattr(tenx_alert_handler.tenx_util, 'ServerConnection', lambda **k: conn)
+		request = json.loads(TestApplyPartialFailure()._in_string([('search', result.original_search), ('name', 'n')] + form))
+		if ns is not None:
+			request['ns'] = ns
+		out = _handler().handle(json.dumps(request))
+		return out, conn, compiler
+
+	def test_explicit_app_and_owner(self, monkeypatch):
+		out, conn, compiler = self._handle(monkeypatch, [('app', 'DA-ESS-ContentUpdate'), ('owner', 'nobody')])
+		assert out['payload']['applied'] is True and compiler.app == 'DA-ESS-ContentUpdate'
+		assert conn.posts_to(SAVED)[0][1] == '/servicesNS/nobody/DA-ESS-ContentUpdate/saved/searches/n'
+		assert conn.posts_to(CONF)[0][1] == '/servicesNS/nobody/DA-ESS-ContentUpdate/configs/conf-savedsearches/n'
+		assert 'app' not in conn.posts_to(SAVED)[0][2] and 'owner' not in conn.posts_to(SAVED)[0][2]
+
+	def test_request_path_namespace(self, monkeypatch):
+		out, conn, compiler = self._handle(monkeypatch, [], ns={'app': 'search', 'user': 'sc_admin'})
+		assert compiler.app == 'search'
+		assert conn.posts_to(SAVED)[0][1] == '/servicesNS/sc_admin/search/saved/searches/n'
+
+	def test_path_naming_nobody_writes_for_the_caller(self, monkeypatch):
+		# the Alerts page posts app-shared, to /servicesNS/nobody/tenx-for-splunk/tenx-alert
+		out, conn, compiler = self._handle(monkeypatch, [], ns={'app': 'tenx-for-splunk', 'user': 'nobody'})
+		assert conn.posts_to(SAVED)[0][1] == '/servicesNS/admin/tenx-for-splunk/saved/searches/n'
+
+	def test_no_namespace_is_this_app_for_the_caller(self, monkeypatch):
+		out, conn, compiler = self._handle(monkeypatch, [])
+		assert conn.posts_to(SAVED)[0][1] == '/servicesNS/admin/tenx-for-splunk/saved/searches/n'

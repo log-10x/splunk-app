@@ -153,6 +153,12 @@ def test_jobs_are_created_in_the_callers_app():
 	assert manager.parse_search_string_url() == '/servicesNS/admin/ops_app/search/parser'
 
 
+def test_a_search_is_parsed_in_the_app_asked_for():
+	# The parser expands the macros the app it is called in can see: a detection's source macro.
+	manager = TenxSearchManager(RecordingConnection(), dict(CONFIG), app='tenx-for-splunk')
+	assert manager.parse_search_string_url('DA-ESS-ContentUpdate') == '/servicesNS/admin/DA-ESS-ContentUpdate/search/parser'
+
+
 def test_jobs_default_to_the_search_app():
 	assert TenxSearchManager(RecordingConnection(), dict(CONFIG)).create_search_job_url() \
 		== '/servicesNS/admin/search/search/jobs/'

@@ -12,8 +12,8 @@ It is used by the /tenx-alert endpoint (the Compile Alert view's "Recompile all 
 alerts") for the calling user's alerts, and by the `tenxrecompile` command, which the
 "Recompile Compiled Alerts" saved search runs on a schedule for every user's alerts.
 
-Every write goes to the alert's own owner namespace, so a private alert stays private to the
-user who created it.
+Every write goes to the alert's own owner and app namespace, so a private alert stays private to the
+user who created it, and an alert in another app keeps that app's macros.
 """
 
 import logging
@@ -31,33 +31,33 @@ APP_NAME = 'tenx-for-splunk'
 ALL_OWNERS = '-'
 
 
-def saved_searches_base_url(owner):
-	"""The saved/searches collection in this app's namespace for the given owner."""
-	return '/servicesNS/' + owner + '/' + APP_NAME + '/saved/searches'
+def saved_searches_base_url(owner, app=APP_NAME):
+	"""The saved/searches collection in an app's namespace for the given owner."""
+	return '/servicesNS/' + urllib.parse.quote(owner, safe='') + '/' + urllib.parse.quote(app, safe='') + '/saved/searches'
 
 
-def conf_savedsearches_url(owner, name):
+def conf_savedsearches_url(owner, name, app=APP_NAME):
 	"""
 	The raw conf-editing endpoint for one savedsearches stanza. Unlike saved/searches, it
 	accepts arbitrary keys, which is how the search as written is stored.
 	"""
-	return ('/servicesNS/' + owner + '/' + APP_NAME +
+	return ('/servicesNS/' + urllib.parse.quote(owner, safe='') + '/' + urllib.parse.quote(app, safe='') +
 		'/configs/conf-savedsearches/' + urllib.parse.quote(name, safe=''))
 
 
-def write_tenx_metadata(server_connection, owner, name, original_search, compiled_search, confirmed=None):
+def write_tenx_metadata(server_connection, owner, name, original_search, compiled_search, confirmed=None, app=APP_NAME):
 	"""Stores the search as written, the compiled fingerprint and, when given, the confirmed review on an existing stanza."""
 	server_connection.post(
-		conf_savedsearches_url(owner, name),
+		conf_savedsearches_url(owner, name, app),
 		tenx_alert_persist.build_tenx_metadata(original_search, compiled_search, confirmed))
 
 
-def write_saved_search(server_connection, owner, name, data):
+def write_saved_search(server_connection, owner, name, data, app=APP_NAME):
 	"""
 	Updates the saved search, or creates it when the stanza does not exist yet. `data` must not
 	contain 'name'. Returns 'created' or 'updated'.
 	"""
-	base_url = saved_searches_base_url(owner)
+	base_url = saved_searches_base_url(owner, app)
 
 	try:
 		server_connection.post(base_url + '/' + urllib.parse.quote(name, safe=''), data)
@@ -74,25 +74,27 @@ def write_saved_search(server_connection, owner, name, data):
 
 def list_managed_savedsearches(server_connection, owner):
 	"""
-	Every savedsearches stanza of this app visible to `owner` (ALL_OWNERS for every user), with
-	its owner and the custom keys that saved/searches hides. The caller filters to the ones the
-	compiler manages.
+	The savedsearches stanzas visible to `owner` (ALL_OWNERS for every user) that the compiler may manage:
+	every one of this app, and one of another app that holds a search as written (a detection compiled
+	where it lives). Each comes with its owner, its app and the custom keys that saved/searches hides.
 	"""
-	url = '/servicesNS/' + owner + '/' + APP_NAME + '/configs/conf-savedsearches'
+	url = '/servicesNS/' + owner + '/-/configs/conf-savedsearches'
 	res = server_connection.get(url, {'count': 0})
 
 	stanzas = []
 
 	for entry in res.get('entry', []) or []:
 		acl = entry.get('acl', {}) or {}
+		content = entry.get('content', {}) or {}
+		app = acl.get('app') or APP_NAME
 
-		if acl.get('app') and acl.get('app') != APP_NAME:
+		if app != APP_NAME and not content.get(tenx_alert_persist.ORIGINAL_SEARCH_KEY):
 			continue
 
-		content = entry.get('content', {}) or {}
 		stanzas.append({
 			'name': entry.get('name'),
 			'owner': acl.get('owner') or owner,
+			'app': app,
 			'search': content.get('search', ''),
 			tenx_alert_persist.ORIGINAL_SEARCH_KEY: content.get(tenx_alert_persist.ORIGINAL_SEARCH_KEY, ''),
 			tenx_alert_persist.COMPILED_SEARCH_KEY: content.get(tenx_alert_persist.COMPILED_SEARCH_KEY, ''),
@@ -194,6 +196,7 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 		summary['examined'] += 1
 		name = stanza['name']
 		stanza_owner = stanza['owner']
+		stanza_app = stanza.get('app') or APP_NAME
 
 		if tenx_alert_persist.is_drifted(stanza):
 			summary['drifted'] += 1
@@ -205,8 +208,8 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 			if lock is not None:
 				lock.renew()
 			try:
-				write_tenx_metadata(server_connection, stanza_owner, name, source, repaired)
-				write_saved_search(server_connection, stanza_owner, name, {'search': repaired})
+				write_tenx_metadata(server_connection, stanza_owner, name, source, repaired, app=stanza_app)
+				write_saved_search(server_connection, stanza_owner, name, {'search': repaired}, stanza_app)
 			except Exception as e:
 				logger.warning("Repair failed for {} ({}) - {}".format(name, stanza_owner, e))
 				summary['errors'] += 1
@@ -217,7 +220,7 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 			summary['updated'].append(name)
 
 		try:
-			result = compiler.compile(source)
+			result = compiler.compile(source, app=stanza_app)
 			confirmed = tenx_alert_persist.confirmed_codes(
 				stanza.get(tenx_alert_persist.CONFIRMED_REVIEW_KEY), source)
 			decision = tenx_alert_persist.decide(result, confirmed=confirmed)
@@ -236,8 +239,9 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 				lock.renew()
 			# The metadata first: for a legacy alert the search as written lives only in the
 			# body about to be replaced, so a failed search write must not lose it.
-			write_tenx_metadata(server_connection, stanza_owner, name, result.original_search, result.compiled_search)
-			write_saved_search(server_connection, stanza_owner, name, {'search': result.compiled_search})
+			write_tenx_metadata(server_connection, stanza_owner, name, result.original_search, result.compiled_search,
+				app=stanza_app)
+			write_saved_search(server_connection, stanza_owner, name, {'search': result.compiled_search}, stanza_app)
 
 			summary['migrated' if is_legacy else 'recompiled'] += 1
 			if name not in summary['updated']:

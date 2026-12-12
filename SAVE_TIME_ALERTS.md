@@ -31,8 +31,8 @@ the alert when the alert is compiled again. The **Recompile Compiled Alerts** sa
 runs `| tenxrecompile skip_unchanged=true` at minutes 2, 17, 32 and 47 of every hour, at the end of a **Consume KV**
 run that stores a new template, and when the field replay changes what the search rewrite
 chooses for an index; each run compiles again, from the
-search as written, every alert in this app that the **Alerts** page or `/tenx-alert` compiled,
-whoever owns it. A run stops after listing the alerts when no template was written since the
+search as written, every alert that the **Alerts** page or `/tenx-alert` compiled, in the app
+it was written to and whoever owns it. A run stops after listing the alerts when no template was written since the
 last run that compiled them all started, and nothing else a compile reads changed: the alerts,
 the app's settings and field replay units, the app version, and the macros, event types and tags
 the alerts' searches can name. An alert with a subsearch, or a last full run a day old, makes
@@ -45,7 +45,7 @@ run compiles every alert. An alert whose search does not compile keeps its last 
 form and is compiled again when one of these inputs changes. A run reads the templates once for each distinct word of the alerts,
 or takes the answer the `tx` prefilter keeps for the word where that answer is complete and
 gives what the read gives, and every alert compiles to the text a read of its own gives. For each such alert, a run writes only the saved search's `search` text and
-its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace, and only
+its `tenx_original_search` and `tenx_compiled_search` keys, in the owner's namespace and the alert's app, and only
 while that text still equals the compiled form the app last wrote: it applies a new compile
 that differs from that form when the compile is clean, or when each reason it is flagged for
 was confirmed for the same search, and it removes a `search` command stored ahead of the
@@ -63,6 +63,7 @@ The same actions are available at the `/tenx-alert` REST endpoint:
 |---|---|
 | `POST search=... name=... <alert attributes>` | Compiles and saves the alert |
 | the same with `confirm=true` | Saves a result flagged for review, and stores the reasons confirmed |
+| the same with `app=... owner=...` | Reads the search's macros in that app and saves the alert there for that owner; without them, the app and owner of the request path, and this app for the caller when the path names none |
 | `POST action=recompile` | Recompiles every managed alert |
 
 The search as written is stored on the saved search as `tenx_original_search`.
