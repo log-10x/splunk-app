@@ -32,7 +32,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >
 > Measured with Splunk's license_usage.log, against the same events indexed unchanged: 81% fewer bytes for Windows Security in classic format and 57% fewer for FortiGate traffic (Boss of the SOC v1), and 64% fewer for application logs (OpenTelemetry demo).
 >
-> Searching: CIM data models read Windows Security and FortiGate events without a macro. Searches that read the event text add one macro, tx, and run on the rebuilt lines; they take longer than on raw events.
+> Searching: with compact events indexed under their original sourcetype, which takes the Receiver's field list for the source and one props.conf line where the events are parsed, CIM data models read Windows Security and FortiGate events without a macro. Searches that read the event text add one macro, tx, and run on the rebuilt lines; they take longer than on raw events.
 >
 > Installing: the Log10x Receiver runs next to the log forwarder and is free on up to 10 nodes. This app goes on the search heads and the indexers or heavy forwarders, and is open source under the MIT License.
 >

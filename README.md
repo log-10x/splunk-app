@@ -369,7 +369,7 @@ Before a source moves, [the search report](tenx-for-splunk/README.md#which-searc
 | **tenx-inflate Macro** | Expands each compact event with its template |
 | **Consume KV Search** | Scheduled search storing new templates in the template store, each only when its text gives its template hash |
 | **Backfill KV Search** | The same template load from the start of the index, after the template store was emptied or restored |
-| **Keep Template Answers Search** | Runs `tenxdictwarm` every 15 minutes once it is scheduled, keeping the `tx` prefilter's template answers for the words any role searched; ships unscheduled |
+| **Keep Template Answers Search** | Runs `tenxdictwarm` every 15 minutes once it is scheduled, keeping the `tx` prefilter's template answers for the words any role searched; the `tx` searches of admin and sc_admin use the kept answers, and a search by another role reads every template record; ships unscheduled |
 | **Template Store Integrity and Template Store Writes** | The template text of each stored template against the template records in the index, an alert run daily; and the writes to the store, a report run by hand |
 | **Recompile Compiled Alerts Search** | Runs `tenxrecompile` every 15 minutes, and after a Consume KV run that stores a new template |
 | **Compile Scheduled Searches Search** | Runs `tenxcompile` every 15 minutes once it is scheduled; ships unscheduled |
