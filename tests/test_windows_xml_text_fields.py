@@ -175,3 +175,24 @@ class TestAgainstTheAddOnsExtractions:
 		event = dict(EventCode='4688', src_ip='10.9.9.9', _raw='~h,1', source=SOURCE)
 		Model().run('eval ' + ingest_eval().replace(':=', '='), [event])
 		assert event['src_ip'] == '10.9.9.9'
+
+
+class TestTheWideProfile:
+	def test_the_readme_states_its_entry_count(self):
+		readme = open(os.path.join(APP, 'README.md'), encoding='utf-8').read()
+		assert "the shipped profile's 42 entries and 88 more" in readme
+		assert len(profile_paths()) == 42 + 88
+
+	def test_it_attaches_the_system_fields_the_add_on_reads_under_their_own_names(self):
+		# Level gives severity_id and severity; EventRecordID gives RecordNumber, event_id and id.
+		system = {'Level': 'Level', 'EventRecordID': 'EventRecordID', 'Version': 'Version', 'Opcode': 'Opcode',
+				  'Provider.Guid': 'Guid', 'TimeCreated.SystemTime': 'SystemTime', 'Correlation.ActivityID': 'ActivityID',
+				  'Execution.ThreadID': 'ThreadID', 'Security.UserID': 'UserID'}
+		assert set(('Event.System.' + p, n) for p, n in system.items()) <= set(profile_paths())
+
+	def test_it_attaches_the_process_fields_under_both_names(self):
+		paths = set(profile_paths())
+		for field, other in (('CommandLine', 'Process_Command_Line'), ('NewProcessId', 'new_process_id'),
+							 ('ParentProcessName', 'parent_process')):
+			assert ('Event.EventData.' + field, field) in paths
+			assert ('Event.EventData.' + field, other) in paths

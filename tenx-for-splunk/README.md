@@ -154,7 +154,7 @@ further Receiver start adds is in [Template Records at Each Receiver Start](#tem
 | Windows Security in XML (`XmlWinEventLog:Security`), Splunk attack_data `redline-local-state-security-xml.log`: 30 minutes of one host, 97% of them event 4663 | 249,867 | 308,403,618 | 55,103,188 | 22,320 records, 27,797,954 bytes | 73.1% | Receiver 1.1.183 with the `windows-security-xml` profile; not indexed | The event text sent to the HTTP Event Collector, counted on the payload; every compact event expanded offline with the app's template parsing and equal to its raw event |
 | FortiGate traffic (`fortigate_traffic`), Boss of the SOC v1: 53.8 hours of one firewall | 1,120,630 | 599,999,785 | 260,454,097 | 389 records, 183,743 bytes | 56.6% | Receiver 1.1.183 with the `fortigate` profile, Splunk Cloud Platform 10.8.0.2 | Splunk's `license_usage.log`, by index; raw and compact indexed under `fortigate_traffic`, 1,120,630 of 1,120,630 events on each side, every compact event expanded through `tx` with none refused; the bytes counted from the event text sent are the same ([Measured at 1,120,630 FortiGate Events](#measured-at-1120630-fortigate-events-on-splunk-cloud-platform)) |
 | FortiGate UTM (`fortigate_utm`), Boss of the SOC v1: the whole export, 28 days of one firewall | 257,477 | 148,252,772 | 49,877,767 | 3,202 records, 1,859,956 bytes | 65.1% | Receiver 1.1.183 with the `fortigate` profile; not indexed | As in the attack_data row; 34 events sent as text, counted at their full size |
-| Windows Security as classic text, Boss of the SOC v1, replayed 24 times: 42,168 hosts | 13,432,152 | 14,399,979,768 | 2,697,733,317 | 1,834 records, 2,333,796 bytes | 81.25% | Receiver 1.1.183 with the `windows-security-classic` profile, Splunk Enterprise 10.6.2.5 | Splunk's `license_usage.log`, by index, equal to the bytes of event text sent; raw and compact indexed under `WinEventLog`, 13,432,152 of 13,432,152 events on each side, every compact event expanded offline and equal to its raw event before the load |
+| Windows Security as classic text, Boss of the SOC v1, replayed 24 times: 42,168 hosts | 13,432,152 | 14,399,979,768 | 2,697,733,317 | 1,834 records, 2,333,796 bytes | 81.25% | Receiver 1.1.183 with the `windows-security-classic` profile, Splunk Enterprise 10.6.2.5 | Splunk's `license_usage.log`, by index, equal to the bytes of text sent: the compact events, and in `tenx_dml` one send of each distinct template record of the 24 Receiver runs, 2,517,539 bytes for this row and the next; raw and compact indexed under `WinEventLog`, 13,432,152 of 13,432,152 events on each side, every compact event expanded offline and equal to its raw event before the load |
 | FortiGate traffic, Boss of the SOC v1, replayed 24 times | 26,895,120 | 14,399,994,840 | 6,250,898,328 | 389 records, 183,743 bytes | 56.59% | Receiver 1.1.183 with the `fortigate` profile, Splunk Enterprise 10.6.2.5 | As in the row above; indexed under `fortigate_traffic`, 26,895,120 of 26,895,120 events on each side |
 
 The figures are those of the release named in each row; Receiver 1.1.183 loads a security
@@ -170,9 +170,10 @@ no licence bytes (see [What Splunk Counts](#what-splunk-counts)). With the wide 
 an event 4720 whose `UserAccountControl` value, a field of that list, contains a line break.
 
 In the two replayed rows, each of the 24 replays went through its own Receiver run, and those runs
-sent 29,398 template records for the classic Windows set and 9,336 for FortiGate traffic. Each row
-counts one send of each distinct record, 1,834 and 389, as the other rows do; the cost of each
-further start is in [Template Records at Each Receiver Start](#template-records-at-each-receiver-start).
+wrote 29,398 template records for the classic Windows set and 9,336 for FortiGate traffic. One copy
+of each distinct record, 1,834 and 389, was sent to the `tenx_dml` index, where `license_usage.log`
+counted 2,517,539 bytes for the two sets. Each row counts that one send, as the other rows do; the
+cost of each further start is in [Template Records at Each Receiver Start](#template-records-at-each-receiver-start).
 
 #### Template Records at Each Receiver Start
 
@@ -434,7 +435,7 @@ found nothing changed took 128.39 s. That last run started 288 jobs: 285 searche
 newest events of the senders and scanned 13,422 events between them, one `tstats` over the
 13,442,424 events, and a `walklex`. The three runs wrote the same replay macros.
 
-Three more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; and **Template Store Writes**, which lists who wrote to the template store. Template Store Writes and Template Store Integrity are described in [Template Store Integrity](#template-store-integrity). **Compile Scheduled Searches** ships unscheduled; once scheduled, it compiles the scheduled saved searches of every app for compact events (see [SAVE_TIME_ALERTS.md](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md#compiling-every-scheduled-search)).
+Three more run only by hand: **Backfill KV**, the same template load from the start of the index after the KV store was emptied or restored; **Template Store Gap**, which counts the template hashes indexed against those stored, as the Health page does; and **Template Store Writes**, which lists who wrote to the template store. Template Store Writes and Template Store Integrity are described in [Template Store Integrity](#template-store-integrity). **Compile Scheduled Searches** ships unscheduled; once scheduled, it compiles the scheduled saved searches of every app for compact events (see [SAVE_TIME_ALERTS.md](https://github.com/log-10x/splunk-app/blob/main/SAVE_TIME_ALERTS.md#compiling-every-scheduled-search)). The app's saved searches, those on a schedule and those run by hand, are read by the admin and sc_admin roles alone (`metadata/default.meta`).
 
 The Overview and Health pages and the field replay searches read the `tenx-events` macro; naming the compact index there (Installation step 6) sets what they read.
 
@@ -1153,14 +1154,14 @@ KV store collections.
 
 ### Who Reads the Templates
 
-As shipped, every role can read the template text (`metadata/default.meta`): the `tenx_dml` collection
-and its lookup `tenx-dml-lookup`, and the `tenx_dml_refused` collection and its lookup
-`tenx-dml-refused-lookup`, which keeps the first 2,000 characters of each text Consume KV left out.
-The two lookups are shared with every app, and `tenx_dml` reaches the indexers in the knowledge
-bundle (`default/collections.conf`). A template record does not name the index of its compact
-events, so a role that reads the collection reads the templates of every compact index, those of
-indexes the role cannot search included. The template records in the `tenx_dml` index carry the same
-text and are read by the roles that search that index.
+As shipped, every role can read the template text in the `tenx_dml` collection and its lookup
+`tenx-dml-lookup`. The `tenx_dml_refused` collection and its lookup `tenx-dml-refused-lookup`, which
+keep the first 2,000 characters of each text Consume KV left out, are read by the admin and sc_admin
+roles alone (`metadata/default.meta`). The two lookups are shared with every app, and `tenx_dml`
+reaches the indexers in the knowledge bundle (`default/collections.conf`). A template record does not
+name the index of its compact events, so a role that reads the collection reads the templates of every
+compact index, those of indexes the role cannot search included. The template records in the `tenx_dml`
+index carry the same text and are read by the roles that search that index.
 
 `tx`, the search rewrite and the Health page read the templates with the rights of the user who runs
 them, so a role needs read access to `tenx_dml` and `tenx-dml-lookup` to expand compact events. To keep the
@@ -1176,13 +1177,6 @@ export = system
 [transforms/tenx-dml-lookup]
 access = read : [ admin, sc_admin, <role> ], write : [ admin, sc_admin ]
 export = system
-
-[collections/tenx_dml_refused]
-access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
-
-[transforms/tenx-dml-refused-lookup]
-access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
-export = system
 ```
 
 Through the REST API, as a user with the admin or sc_admin role, the same permissions are a POST to
@@ -1197,6 +1191,14 @@ returned that user no event. With read on `tenx_dml` and `tenx-dml-lookup` limit
 sc_admin through the REST path, the same user's `| inputlookup tenx-dml-lookup` and `tx` search each
 ended with an error (`Could not construct lookup 'tenx-dml-lookup ...'` for `tx`), and the `tx` search
 of sc_admin returned the same count as before.
+
+On Splunk Enterprise 10.6.2.5, one node with 16 vCPU, with app 1.3.15 installed over 1.3.14 and the
+access as shipped, a user with only the `user` role read the template lookup, 1,674 rows, and was
+refused `tenx-dml-refused-lookup`, which admin read. Over all time on an index of 13.4 million compact
+events, ``index=<index> `tx` | stats count`` returned that user the same count as admin. The app's
+saved searches were not listed to that user and could not be dispatched (HTTP 404), and of the 25
+panel searches of the app's dashboards the user ran 23 and was refused the 2 that read admin-only
+objects.
 
 ### Adding Custom Sourcetypes for Compact Events
 
@@ -1247,12 +1249,17 @@ the two Windows Security profiles and the FortiGate profile.
 
 For Windows Security XML, this repository also carries a wide field list,
 [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml):
-the shipped profile's 42 entries and 72 more: the fields that the measured Windows Security detections
-of Splunk's security_content read, `Channel`, `object_file_path` under the Windows add-on's name, and
-the fields of event 4798 and of the network events 5152 to 5159 that the add-on reads, among them
+the shipped profile's 42 entries and 88 more: the fields that the measured Windows Security detections
+of Splunk's security_content read, `Channel`, `object_file_path` under the Windows add-on's name, the
+fields of event 4798 and of the network events 5152 to 5159 that the add-on reads, among them
 every field that [Fields the Add-on Reads from the XML Text](#fields-the-add-on-reads-from-the-xml-text)
-writes from. Mount it over the shipped profile's path and keep the same argument, as in
-the detection runs of [Detections on Compact Events](#detections-on-compact-events):
+writes from, the four `Subject` fields of event 1102, which the add-on reads from the event's
+`UserData` element, the `System` elements and attributes that the add-on reads into fields of the same
+name (`Level`, `EventRecordID`, `Version`, `Opcode`, `Guid`, `SystemTime`, `ActivityID`, `ThreadID`
+and `UserID`), from which it gives `severity_id`, `RecordNumber`, `event_id` and `id`, and
+`CommandLine`, `NewProcessId` and `ParentProcessName` under their own names as well as under the
+names the shipped profile gives them. Mount it over the shipped profile's path and keep the same
+argument, as in the detection runs of [Detections on Compact Events](#detections-on-compact-events):
 
 ```
 docker run -d --name tenx-receiver --network container:<Fluent Bit container> \
@@ -1261,6 +1268,39 @@ docker run -d --name tenx-receiver --network container:<Fluent Bit container> \
   @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true varMaxRecurIndexes 0 \
   timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/windows-security-xml.yaml
 ```
+
+Measured with Receiver 1.1.183 and this list on the 382 events of the detection runs, each posted to
+Fluent Bit's `http` input: the Receiver made 329 events compact and sent 53 as text, and each compact
+event carries every one of the twelve `System` and original-name fields above that its raw event
+carries, with the raw event's value.
+
+For FortiGate, the repository carries a wide field list,
+[`profiles/fortigate-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/fortigate-wide.yaml):
+the shipped `fortigate` profile's 62 entries without `eventtype`, and 21 more: the keys of FortiGate
+IPS and antivirus events that the shipped profile does not attach, and the further keys that the
+Fortinet FortiGate add-on 1.6.10 reads on `fortigate_utm` events. Mount it over
+`/etc/tenx/config/pipelines/run/fields/fortigate.yaml` and keep the argument `@run/fields/fortigate.yaml`.
+
+Measured with Receiver 1.1.183 and this list on the 4,497 events of subtypes `ips` (4,488) and `virus`
+(9) in the Boss of the SOC v1 `fgt_utm` export, read by Fluent Bit's `tail` input: the Receiver made
+4,488 events compact and sent 9 `ips` events as text (see [Events Sent as Text](#events-sent-as-text)),
+to which the filters of [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver) gave
+`tenx_sourcetype` `fortigate_utm` from their text. Each compact event carries every key of the table
+that its raw event carries, with the raw event's value, quotes removed:
+
+| Key | Raw events carrying it | Compact events with it attached |
+|---|---:|---:|
+| `attack`, `attackid`, `severity`, `incidentserialno` | 4,488 | 4,479 |
+| `ref` | 4,490 | 4,481 |
+| `agent`, `analyticscksum`, `analyticssubmit`, `filename`, `quarskip` | 9 | 9 |
+| `dtype`, `virus`, `virusid` | 2 | 2 |
+
+Measured on Splunk Enterprise 10.6.2.5 with the Fortinet FortiGate add-on 1.6.10 and this list, on
+the same 4,497 events indexed raw in one index and compact in another: searched as typed and through
+`tx`, every compact event pairs with its raw event, and 0 paired events differ in `signature`,
+`signature_id`, `severity`, `category`, `action`, `src`, `dest`, `user`, `vendor_product` and
+`ids_type`. `| tstats count from datamodel=Intrusion_Detection by IDS_Attacks.signature` counts 4,488
+events in 15 signatures on each index, with equal rows.
 
 **Step 2. Send the attached fields and `tenx_sourcetype` as indexed fields.** On the route of
 [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver), use the Fluent Bit filters below. On
@@ -1338,7 +1378,7 @@ gives each detection's file, search and result with each field list.
 | Field list on the Receiver | How the events reached the Receiver | Equal to raw | Equal, as typed | Equal, compiled | Compiled, different |
 |---|---|---:|---:|---:|---:|
 | `windows-security-xml` as shipped, 42 entries | A file, through Fluent Bit's `tail` input | 76 of 87 | 24 | 52 | 11 |
-| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml) without its 13 network event and 4798 fields, and with `IpAddress` also attached as `src_ip`, 102 entries | One record per event, posted to Fluent Bit's `http` input | 86 of 87 | 85 | 1 | 1 |
+| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml) without its 13 network event and 4798 fields and its 4 event 1102 fields, and with `IpAddress` also attached as `src_ip`, 102 entries | One record per event, posted to Fluent Bit's `http` input | 86 of 87 | 85 | 1 | 1 |
 
 With the shipped list, 10 of the 11 differences are carriage returns. Fluent Bit's `tail` input drops
 the carriage return before each line feed (see
@@ -1355,6 +1395,20 @@ Sent with `app=search`, `owner=sc_admin` and `confirm=true`, six of the compiled
 saved searches in the `search` app for that owner, each with the compiled search and the text sent
 stored as `tenx_original_search`.
 
+Sysmon was measured on the same trial with app 1.3.14, the Sysmon add-on 5.0.2, the Windows add-on
+12.0.0, CIM 8.9.0 and ES Content Update 6.12.0. The detections are 63 Sysmon detections of the same
+security_content commit, each a `tstats` search on the Endpoint.Processes data model, run as typed
+with no `tx` over the 86 Sysmon events of their attack_data samples, indexed raw in one index and
+compact in another: once with the shipped `sysmon` profile and twice with that profile and `Channel`.
+In each of the three runs, 62 of 63 returned the raw index's rows. The other, Windows SCCM Smsexec
+Spawned a Suspicious Child Process, returned no row on raw and one row on compact. Its one matching
+event is a Sysmon event 1 whose XML writes `<Data Name="...">` with double quotes, as 3 of the 86
+sample events do. The `EventData` extractions of the Sysmon add-on (`[sysmon-data]`, read in 5.0.1)
+and of the Windows add-on (`[eventdata_xml_data]`) match single-quoted names, and on raw that event
+carries no `EventData` field. The Receiver's XML reader reads either quote form, so the compact event
+carries `ParentImage` and `Image` with the values in the event text, and the detection returns its
+row.
+
 #### Detections Compiled in One Pass
 
 Measured on the same Splunk Cloud Platform 10.8.0.2 trial with app 1.3.10, the Windows add-on 12.0.0
@@ -1370,7 +1424,7 @@ compiled or as typed, and as typed on the raw index, over all time, and the rows
 | Field list on the Receiver | Equal to raw | Equal, compiled | Equal, left as typed | Compiled, different | Written as expected | Put back | Pass, 87 searches | Restore |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `windows-security-xml` as shipped, 42 entries | 76 of 87 | 61 | 15 | 11 | 72 of 72 | 72 of 72 | 8.728 s | 5.652 s |
-| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml) without its 13 network event and 4798 fields, and with `IpAddress` also attached as `src_ip`, 102 entries | 86 of 87 | 71 | 15 | 1 | 72 of 72 | 72 of 72 | 7.214 s | 5.384 s |
+| [`profiles/windows-security-xml-wide.yaml`](https://github.com/log-10x/splunk-app/blob/main/profiles/windows-security-xml-wide.yaml) without its 13 network event and 4798 fields and its 4 event 1102 fields, and with `IpAddress` also attached as `src_ip`, 102 entries | 86 of 87 | 71 | 15 | 1 | 72 of 72 | 72 of 72 | 7.214 s | 5.384 s |
 
 A search written as expected has the compiled search as its search and the text as typed in
 `tenx_original_search`; a search put back has the text as typed as its search. With the wide list, the
@@ -1401,6 +1455,16 @@ compiled search equals the one sc_admin gets for the same detection from `/tenx-
 app, 72 of 72. `| tenxcompile restore=all` returned 72 rows in 4.393 s and put back 72 of 72. The pass
 compiled none of the 274 saved searches sc_admin read on the stack before the run, and after the restore
 none of them differed from that read in its search or its `tenx_` keys.
+
+With app 1.3.14 on the same stack and ES Content Update 6.12.0, which ships its 2,281 detections
+scheduled and switched off, the detection ESCU - Windows Firewall Rule Added - Rule was switched on
+and the pass was run limited to it. The pass compiled it, wrote the compiled search to that app's
+saved search, shared globally, and recorded in `tenx_shipped_search` the digest of the text the app
+ships, equal to the digest of the search read before the run. Recompile Compiled Alerts compares that
+digest with the text the app ships and compiles the new text when a content update ships one
+(`bin/tenx_compile_pass.py`).
+`| tenxcompile restore="ESCU - Windows Firewall Rule Added - Rule" app=DA-ESS-ContentUpdate` put back
+the search as shipped, and it was switched off again.
 
 #### Attached Fields Through the HTTP Event Collector
 
@@ -1483,7 +1547,10 @@ The last filter drops every other key of the record. The HEC refuses a request w
 it does not read, such as those a `kubernetes` filter adds. Fluent Bit does not send that request again.
 
 Some add-ons set the sourcetype from the event text, as the FortiGate add-on does from `type`. For such
-a source, put one `modify` filter per value in place of the first one:
+a source, put two `modify` filters per value in place of the first one. The first reads the attached
+field. The second serves an event sent as text, which carries no attached fields (see
+[Events Sent as Text](#events-sent-as-text)): it reads the first `type=` in the line that names one of
+the four types, as the add-on's `force_sourcetype_fortigate` does. For `traffic`:
 
 ```
 [FILTER]
@@ -1491,7 +1558,16 @@ a source, put one `modify` filter per value in place of the first one:
     Match             tenx.src.app
     Condition         Key_value_equals $fields['type'] traffic
     Add               tenx_sourcetype fortigate_traffic
+
+[FILTER]
+    Name              modify
+    Match             tenx.src.app
+    Condition         Key_does_not_exist fields
+    Condition         Key_value_matches log ^(?:(?!\btype="?(?:traffic|utm|event|anomaly)\b).)*\btype="?traffic\b
+    Add               tenx_sourcetype fortigate_traffic
 ```
+
+Repeat the pair for `utm`, `event` and `anomaly`.
 
 ### Raw Events from Before the Receiver
 
@@ -1518,9 +1594,27 @@ macro when a source moves to the Receiver.
 
 ### Events Sent as Text
 
-The Receiver sends an event of 65,535 characters or more as its own text, in the same stream and
-sourcetype as the compact events. A compact event starts with `~`; an event sent as text never
-does, so the app tells the two apart by that first character.
+The Receiver sends an event as its own text, without a template or attached fields, in the same
+stream as the compact events, when the event is 65,535 characters or more. With a field profile it
+also does so, as the field options in its `pipelines/run/transform/fields/config.yaml` (release
+1.1.183) state, when:
+
+- the field readers cannot be sure of the event's fields;
+- a value is longer than `compactFieldsMaxValue`, 1,000 UTF-8 bytes by default;
+- a value holds a character that `compactFieldsUnsafeChars` matches, by default any control character;
+- the record already has the key the fields are written under (`compactFieldsKey`).
+
+Of the 4,497 FortiGate IPS and antivirus events measured in
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype), the
+Receiver sent 9 as text.
+
+Such an event carries the `tenx_sourcetype` its route gives it: the filters of
+[Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver) add it to every record, and for
+FortiGate read it from the line's `type=`. Where the props line of
+[Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) is set,
+the event is then indexed under its original sourcetype with its whole text; elsewhere it is indexed
+as `tenx_encoded`. A compact event starts with `~`; an event sent as text never does, so the app
+tells the two apart by that first character.
 
 The Receiver's Forward output, which Fluent Bit, Fluentd and Vector read back, starts every compact
 event with `~`. A compact event that reaches Splunk without it is returned as it is, as text.
@@ -2006,6 +2100,71 @@ idle period alone, box CPU per pass is 813.0 raw and 480.9 compact; net of the s
 and 697.4.
 
 These figures are for one node with 16 vCPU, searches run one at a time, and these two sets of 28.8
+GB of raw text a side.
+
+#### Measured Against Raw With the Same Fields Indexed, on Splunk Enterprise
+
+The same machine, Splunk Enterprise 10.6.2.5 with the Windows add-on 12.0.0 and app 1.3.14, the same
+two sets replayed 8 times: 4,477,384 classic Windows events from 14,056 hosts and 8,965,040 FortiGate
+traffic events, 13,442,424 events and 9,599,991,536 bytes of raw text on each side. Three sides went
+through the HTTP Event Collector into indexes of their own: raw, compact, and raw with the same fields
+indexed, which is the raw text sent with the fields the Receiver attached to its compact event as
+indexed fields, with those names, all but `action`, declared `INDEXED = true` in fields.conf during
+that side's arms and check runs.
+
+The mix is the fifteen searches of the section above, with `action=close` replaced by
+`vendor_action=close`, which returned nothing on every side in a check pass. Times are the mean job
+run time over the 6 raw, 10 compact and 8 runs of raw with fields indexed in the six arms counted
+below:
+
+| Set | Search | Events, results on raw | Raw s | Compact s | Raw with fields indexed s |
+|---|---|---|---:|---:|---:|
+| Windows classic | `tag=authentication action=success` | 351,864 events | 18.29 | 9.33 | 19.12 |
+| Windows classic | `\| tstats summariesonly=false count from datamodel=Authentication where index=<index> by Authentication.action` | 1,888 events, 2 rows | 14.23 | 10.95 | 17.02 |
+| Windows classic | `\| datamodel Authentication Authentication search \| search index=<index> \| stats count by action` | 1,888 events, 2 rows | 13.44 | 9.67 | 16.46 |
+| Windows classic | `EventCode=4624 \| stats count by user` | 182,056 events, 14,148 rows | 8.13 | 4.96 | 9.38 |
+| Windows classic | `\| tstats summariesonly=false count from datamodel=Change where index=<index> by All_Changes.object_category All_Changes.action` | 1,538,680 events, 5 rows | 105.36 | 63.44 | 114.85 |
+| Windows classic | `EventCode=4670` | 21,384 events | 1.57 | 1.38 | 1.32 |
+| Windows classic | `Keywords="Audit Failure"` | 6,608 events | 0.96 | 0.98 | 0.91 |
+| Windows classic | `\| stats count by EventCode` | 4,477,384 events, 18 rows | 49.26 | 9.10 | 10.30 |
+| Windows classic | `\| tstats count where index=<index> by sourcetype host` | 14,056 rows | 0.48 | 0.46 | 0.45 |
+| Windows classic | `barney`, through `tx` on compact | 160 events | 0.14 | 1.41 | 0.14 |
+| FortiGate traffic | `dstport=123` | 93,656 events | 3.51 | 2.79 | 1.41 |
+| FortiGate traffic | `vendor_action=close` | 137,768 events | 2.80 | 2.37 | 3.08 |
+| FortiGate traffic | `\| stats count by action` | 8,965,040 events, 3 rows | 60.28 | 40.59 | 61.61 |
+| FortiGate traffic | `\| tstats count where index=<index> by sourcetype host` | 8 rows | 0.37 | 0.37 | 0.36 |
+| FortiGate traffic | `bahamas`, through `tx` on compact | 168 events | 0.12 | 1.26 | 0.12 |
+
+On compact, every search returned the raw index's rows in the check pass, and every job of the six
+arms returned the raw index's numbers of events and results. On raw with fields indexed, four searches
+differ from raw: `tag=authentication action=success` returned 351,736 events, the Change data model
+search 4 rows, and the two Authentication data model searches the same numbers of events and rows
+with other row values; the other eleven returned the raw index's rows.
+
+The arms ran in the order raw, compact, raw with fields indexed, compact, raw with fields indexed,
+raw, raw with fields indexed, with 60 to 79 seconds between arms and 15 minutes idle before the
+first. Each arm started passes until 800 seconds had passed and finished the pass under way. The
+hourly Rebuild Field Replay saved search ran for 130 s inside the second compact arm. The seventh arm
+is not counted: the next hourly run fell inside it and rewrote the field replay macros. Box CPU is
+the whole machine's CPU time from `/proc` at the start and end of each arm; net of idle subtracts the
+idle period's mean rate, 0.244 cores, over the arm's length.
+
+| Arm | Side | Passes | Box CPU-s | Box CPU-s per pass | Per pass, net of idle |
+|---|---|---:|---:|---:|---:|
+| 1 | Raw | 3 | 1,012.39 | 337.46 | 267.82 |
+| 2 | Compact | 5 | 1,040.10 | 208.02 | 167.92 |
+| 3 | Raw with fields indexed | 4 | 1,286.85 | 321.71 | 257.88 |
+| 4 | Compact | 5 | 1,184.67 | 236.93 | 196.84 |
+| 5 | Raw with fields indexed | 4 | 1,297.79 | 324.45 | 260.39 |
+| 6 | Raw | 3 | 1,009.89 | 336.63 | 267.59 |
+
+| Side | Passes | Searches | Box CPU-s | Per pass | Box CPU-s, net of idle | Per pass | splunkd child process CPU-s, net of idle | Per pass | Job run time, s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Raw | 6 | 90 | 2,022.28 | 337.05 | 1,606.2 | 267.70 | 1,606.1 | 267.68 | 1,674 |
+| Compact | 10 | 150 | 2,224.77 | 222.48 | 1,823.8 | 182.38 | 1,820.5 | 182.05 | 1,590 |
+| Raw with fields indexed | 8 | 120 | 2,584.64 | 323.08 | 2,073.1 | 259.14 | 2,074.1 | 259.26 | 2,052 |
+
+These figures are for one node with 16 vCPU, searches run one at a time, and these two sets of 9.6
 GB of raw text a side.
 
 #### Free-Text Search Through `tx`, on Any Source
@@ -2626,12 +2785,13 @@ step 3 set through the REST API as sc_admin:
   both, and over the Change data model, 8,448 events on both. The search times are in
   [Search Cost on Compact Events](#search-cost-on-compact-events).
 
-The app's `props.conf` gives compact events of three sources the fields the add-ons read from event
-text, from the fields the Receiver attaches. The `[props]` object is exported to every app
-(`metadata/default.meta`), and the stanzas are keyed on `source::`, so every event of these sources
-reaches them, raw events included. Search-time extractions run in ASCII order of their class names.
-What each setting does to a raw event's fields, in the order Splunk applies them (extractions, then
-aliases, then calculated fields):
+The app's `props.conf` gives compact events of four sources the fields the add-ons read from event
+text, from the fields the Receiver attaches, and gives compact events of every source the field
+`tenx_hint`. The `[props]` object is exported to every app (`metadata/default.meta`), and the
+stanzas are keyed on `source::`, so every event of these sources reaches them, raw events included;
+the `source::...` stanza reaches every event of every source. Search-time extractions run in ASCII
+order of their class names. What each setting does to a raw event's fields, in the order Splunk
+applies them (extractions, then aliases, then calculated fields):
 
 | Stanza | Setting | On a raw event |
 |---|---|---|
@@ -2641,6 +2801,9 @@ aliases, then calculated fields):
 | `source::WinEventLog:Security` | `FIELDALIAS-tenx_dest = ComputerName ASNEW dest` | Runs after every extraction. Sets `dest` to `ComputerName` only when `dest` has no value; the add-on sets `dest` from `ComputerName` with an extraction, which this leaves as it is |
 | `source::WinEventLog:Security` | `EVAL-vendor_privilege` | Returns the event's own `vendor_privilege` when the event has no `tenx_sourcetype`, as a raw event has none; only an event with `tenx_sourcetype` gets the rewritten value |
 | `source::stream:*` | `FIELDALIAS-tenx_src_dest = src_ip ASNEW src dest_ip ASNEW dest` | Runs after every extraction. Sets `src` to `src_ip` and `dest` to `dest_ip`, each only when that field has no value |
+| `source::XmlWinEventLog:Microsoft-Windows-Sysmon/Operational` | `EVAL-MD5`, `EVAL-SHA1`, `EVAL-SHA256`, `EVAL-IMPHASH` | Each returns the event's own value when the event has no `tenx_sourcetype`, as a raw event has none. On an event with `tenx_sourcetype` and no value of its own, each takes the first match of the Sysmon add-on's regex for that hash (`sysmon-md5`, `sysmon-sha1`, `sysmon-sha256`, `sysmon-imphash`, add-on 5.0.1) in the attached `Hashes`, else in `Hash` |
+| `source::XmlWinEventLog:Microsoft-Windows-Sysmon/Operational` | `FIELDALIAS-tenx_eventtype = extracted_EventType ASNEW EventType` | Runs after every extraction. Splunk gives a search an indexed field `EventType` under the name `extracted_EventType` (Splunk Cloud Platform 10.8.0.2). Sets `EventType` only when it has no value; on a raw event the add-on's `sysmon-data` extraction sets it |
+| `source::...` | `EVAL-tenx_hint` | Returns null on an event without `tenx_sourcetype`, so a raw event gets no `tenx_hint`. On an event with `tenx_sourcetype`, as a compact event has, returns the text ``compact event: add `tx` after the index and sourcetype to read and search the full text``. `tx` and the compiled searches remove the field from the events they expand |
 
 Every transform these settings name is defined in this app's `transforms.conf`.
 
@@ -2688,14 +2851,21 @@ and runs before the event takes its original sourcetype.
 Measured on Splunk Enterprise 10.6.2.5, one node, with the Windows add-on 12.0.0, CIM 8.8.0 and app
 1.3.13: 475 Windows Security XML events of event codes 4624, 4634, 4656, 4658, 4670, 4672, 4673,
 4688, 4689, 4690, 4703, 4798, 4957, 5152, 5156 and 5158, indexed raw and compact with the wide list
-(114 entries). Searched as typed and through `tx`, each of the 475 compact events has the same values
-as its raw event for 12 fields: `dest`, `src`, `user`, `action`, `dest_port`, `src_port`,
+without its 4 event 1102 fields (114 entries). Searched as typed and through `tx`, each of the 475
+compact events has the same values as its raw event for 12 fields: `dest`, `src`, `user`, `action`, `dest_port`, `src_port`,
 `process_path`, `dest_ip`, `src_ip`, `app`, `rule` and `protocol_version`.
 `EventCode=5156 dest="10.0.1.12"` returns 58 events on the raw index and 58 on the compact index, and
 `tstats` over the indexed `dest` counts 58. The bytes `license_usage.log` records for each index equal
 the event text bytes sent: 562,876 raw, 137,026 compact and 94,651 for the template records, so the
 fields the rule writes add no licence bytes. The measurement covers these event codes with this
 add-on version.
+
+Measured on a Splunk Cloud Platform 10.8.0.2 trial with the Windows add-on 12.0.0, CIM 8.9.0 and app
+1.3.14, for 11 of those fields, all but `protocol_version`: on the same 475 events with the same
+114-entry list, 0 of 475 compact events differ from their raw events, searched as typed and through
+`tx`. On the 382 events of [Detections on Compact Events](#detections-on-compact-events), 38 event
+codes from 1100 to 5447, compact with the wide list without its twelve `System` and original-name
+fields (118 entries), 0 of 382 differ, as typed and through `tx`.
 
 ### Field Replay
 
@@ -3031,6 +3201,25 @@ first.
 In this arrangement the heavy forwarder parses the compact events: it takes the `_indexers` package
 and the add-ons, and the indexers take only the indexes (`tenx_dml` and the compact indexes).
 
+Measured on one host with Splunk Enterprise 10.6.2.5: an indexer with app 1.3.15, and a second
+instance as the heavy forwarder with the app's `_indexers` package, beside it Receiver 1.1.183 and
+Fluent Bit 5.1.5, set up as above. The heavy forwarder carried three rules on each of two test
+sourcetypes, `hfr_winxml` and `hfr_app`: a `SEDCMD` that masks IPv4 addresses, a `nullQueue` filter
+and an index route. The same two files went through it forwarded raw in one arm and through the
+Receiver in the other. Of 2,000 Windows Security XML events, the filter dropped the 100 events 4670,
+the route sent 50 to a second index, and 110 carried an address. Of 1,000 Kubernetes JSON
+application lines, each carrying an address, the filter dropped 150 and the route sent 247 to a
+second index. Each arm indexed 1,900 Windows events and 850 application events, every event in the
+same index in both arms, and through `tx` 1,900 of 1,900 and 850 of 850 compact events returned the
+raw arm's text, with none left compact. The 2 addresses of the Windows set and the 19 of the
+application set were in no compact event, attached field, template record, stored template, file of
+the route or index lexicon; the attached `IpAddress` was `x.x.x.x` on the 110 events. The filtered
+events reached neither arm nor the file destination, and their text was in no template record or
+stored template. Host and source were equal to the raw arm's on every event. `_time` was equal to
+the raw arm's on 1,900 of 1,900 Windows events; the application lines carry no time, and on 850 of
+850 their `_time` was the file destination line's, marked `tenx_time=sender`. The run indexed and
+stored 934 template records.
+
 These limits apply to this arrangement:
 
 - With indexer acknowledgement on the heavy forwarder's output (`useACK = true`), an indexer restart
@@ -3200,7 +3389,7 @@ Every event the Receiver puts in an index, and what Splunk's `license_usage.log`
 | Fields the Receiver attaches, as HTTP Event Collector indexed fields | The forwarder, with the compact event | The compact event's | No bytes, in `license_usage.log` | On Splunk Cloud Platform 10.8.0.2, 112,621,574 bytes for 559,673 compact classic Windows events with 40 attached fields and 260,454,097 bytes for 1,120,630 FortiGate events with 51, each the byte count of the event text sent |
 | Fields in a relay line's `meta`, and `tenx_sourcetype` and `tenx_time` set at parsing | The instance that parses the relay line | The compact event's | No bytes, in `license_usage.log` | On Splunk Cloud Platform 10.8.0.2, 10,000 Windows Security XML events as relay lines parsed on the indexer: 2,404,444 bytes with 6,377,859 bytes of field text in `meta` and 2,404,444 without, each the byte count of the event text (see [Universal Forwarder Relay Lines](#universal-forwarder-relay-lines)) |
 | Template record, `{"templateHash":...,"template":...}` | The Receiver, once per template after each start | `tenx_dml`, `tenx_dml_raw_json` | Its whole text | 3,194,224 bytes for 2,988 records, on Splunk Enterprise 10.4.3 (the same row) |
-| Event sent as text | The Receiver, for an event of 65,535 characters or more | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
+| Event sent as text | The Receiver, for an event it does not make compact (see [Events Sent as Text](#events-sent-as-text)) | As for a compact event | Its whole text | Not measured apart; see [Events Sent as Text](#events-sent-as-text) |
 
 The app itself writes no event into any index. The template store, the template records Consume KV did not
 store, its load checkpoint, the `tx` word cache and the list of searched words it keeps current are

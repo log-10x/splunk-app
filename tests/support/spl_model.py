@@ -4,7 +4,7 @@ an event rather than what its text looks like.
 
 It runs a list of events (dicts) through a pipeline string. It knows only what the replay macro,
 the `tx` macro and the search rewrite use: eval (if, case, coalesce, isnull, isnotnull, null,
-true, mvindex, mvcount, match, len, lower, substr, split, urldecode, mvappend, mvjoin, mvdedup, mvsort; ==, !=, AND, OR, NOT), fields -, foreach,
+true, mvindex, mvcount, match, replace, len, lower, substr, split, urldecode, mvappend, mvjoin, mvdedup, mvsort; ==, !=, AND, OR, NOT), fields -, foreach,
 rename (one literal name to another, on every event that has it), and stand-ins for extract, spath,
 lookup, typer and tags supplied by the test.
 
@@ -233,6 +233,8 @@ def evaluate(node, event):
 			return text[start:] if len(vals) < 3 else text[start:start + int(vals[2])]
 		if name == 'match':
 			return None if vals[0] is None else re.search(vals[1], str(vals[0])) is not None
+		if name == 'replace':
+			return None if vals[0] is None else re.sub(vals[1], str(vals[2]), str(vals[0]))
 		if name == 'mvappend':
 			out = []
 			for v in vals:

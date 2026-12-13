@@ -67,6 +67,19 @@ class TestTemplateRecordsCounted:
 			label = p.find(".//option[@name='underLabel']").text
 			assert label.endswith('template records counted'), title
 
+	def test_sizes_are_named_as_characters_and_scaled_by_powers_of_ten(self):
+		# len() counts characters, so no figure is labelled in bytes
+		text = open(VIEW, encoding='utf-8').read()
+		assert 'len(_raw)' in text
+		assert not re.search(r'\bMB\b|\bGB\b|1048576|1073741824', text)
+		_, q = panel('Volume saved')
+		assert ('eval div=if(o>=1000000000, 1000000000, 1000000), unit=if(o>=1000000000, "billion", "million")'
+				in q)
+		assert 'unit." characters"' in q
+		rows = rows_query()
+		assert '"Original (million characters)"=round(original_b/1000000, 1)' in rows
+		assert '"Compact (million characters)"=round(compact_b/1000000, 1)' in rows
+
 	def test_the_rows_say_they_are_event_text(self):
 		q = rows_query()
 		assert '"Text saved %"=round(100*(1-c/o), 1)' in q
@@ -104,7 +117,8 @@ class TestRowLink:
 
 	def test_the_link_fields_are_hidden(self):
 		shown = rows_table().findtext('fields')
-		assert shown == '["Index","Sourcetype","Events","Original MB","Compact MB","Text saved %"]'
+		assert shown == ('["Index","Sourcetype","Events","Original (million characters)",'
+						 '"Compact (million characters)","Text saved %"]')
 		table_cmd = re.search(r'\| table (.+)$', rows_query()).group(1)
 		assert table_cmd.endswith(' tx_q tx_earliest tx_latest')
 

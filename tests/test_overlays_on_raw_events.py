@@ -1,7 +1,7 @@
 """
-The search-time settings of the Windows Security and Splunk Stream stanzas in props.conf, as they meet a raw event
-of those sources: each calculated field returns a raw event's own value, each extraction reads only fields that a
-raw event gets later in Splunk's order, and the settings left that can act on a raw event are the three aliases.
+The search-time settings of the Windows Security, Sysmon and Splunk Stream stanzas in props.conf, as they meet a raw
+event of those sources: each calculated field returns a raw event's own value, each extraction reads only fields that
+a raw event gets later in Splunk's order, and the settings left that can act on a raw event are the four aliases.
 """
 import configparser
 import os
@@ -13,7 +13,8 @@ APP = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-sp
 WINDOWS = 'source::XmlWinEventLog:Security'
 CLASSIC = 'source::WinEventLog:Security'
 STREAM = 'source::stream:*'
-OVERLAYS = (WINDOWS, CLASSIC, STREAM)
+SYSMON = 'source::XmlWinEventLog:Microsoft-Windows-Sysmon/Operational'
+OVERLAYS = (WINDOWS, CLASSIC, STREAM, SYSMON)
 
 # The first extraction classes that apply to source WinEventLog:Security: Splunk Enterprise 10.2.2
 # etc/system/default/props.conf [source::WinEventLog...] REPORT-MESSAGE, and Splunk_TA_windows 12.0.0
@@ -25,7 +26,8 @@ LATER_CLASSES = ('MESSAGE', '0MESSAGE', '0dest_for_windows_security', '0dest_for
 EXTRACTED_ON_RAW = {'Caller_Domain', 'Client_Domain', 'Account_Domain', 'Subject_Security_ID'}
 
 # The settings that act on a raw event of their source as on a compact one (README, Sources and Routes).
-ALIASES = {(WINDOWS, 'FIELDALIAS-tenx_dest'), (CLASSIC, 'FIELDALIAS-tenx_dest'), (STREAM, 'FIELDALIAS-tenx_src_dest')}
+ALIASES = {(WINDOWS, 'FIELDALIAS-tenx_dest'), (CLASSIC, 'FIELDALIAS-tenx_dest'), (STREAM, 'FIELDALIAS-tenx_src_dest'),
+	(SYSMON, 'FIELDALIAS-tenx_eventtype')}
 
 
 def conf(name):

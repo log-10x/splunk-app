@@ -1,7 +1,8 @@
 <form version="1.1" theme="light">
   <label>Overview</label>
   <description>Compact events in this Splunk, by source, and the event text volume they save.</description>
-  <!-- Sizes come from a sample of the compact events: the ratio keeps about 100,000 events
+  <!-- Sizes are characters of event text, as len() counts them, shown in millions.
+       Sizes come from a sample of the compact events: the ratio keeps about 100,000 events
        sampled whatever the range holds. Event counts are exact (tstats). The sample ratio
        applies to the main search only, so the exact counts ride in the appended subsearch. -->
   <search id="size">
@@ -62,8 +63,8 @@
         <search base="vol">
           <query>| stats sum(original_b) as o sum(compact_b) as c
 | eval t=$tpl_b$
-| eval div=if(o&gt;=1073741824, 1073741824, 1048576), unit=if(o&gt;=1073741824, "GB", "MB")
-| eval v=round((o-c-t)/div, 1)." of ".round(o/div, 1)." ".unit
+| eval div=if(o&gt;=1000000000, 1000000000, 1000000), unit=if(o&gt;=1000000000, "billion", "million")
+| eval v=round((o-c-t)/div, 1)." of ".round(o/div, 1)." ".unit." characters"
 | table v</query>
         </search>
         <option name="drilldown">none</option>
@@ -102,12 +103,12 @@
   </row>
   <row>
     <panel>
-      <title>Original against compact, by source type (MB of event text, from 1 in $ratio$ events)</title>
+      <title>Original against compact, by source type (millions of characters of event text, from 1 in $ratio$ events)</title>
       <chart>
         <search base="vol">
           <query>| where sampled&gt;0
 | sort - original_b
-| eval Original=round(original_b/1048576, 1), Compact=round(compact_b/1048576, 1)
+| eval Original=round(original_b/1000000, 1), Compact=round(compact_b/1000000, 1)
 | eval source=if(sourcetype=="tenx_encoded", index, sourcetype)
 | table source Original Compact</query>
         </search>
@@ -116,7 +117,7 @@
         <option name="charting.drilldown">none</option>
         <option name="charting.legend.placement">bottom</option>
         <option name="charting.axisTitleX.visibility">collapsed</option>
-        <option name="charting.axisTitleY.text">MB</option>
+        <option name="charting.axisTitleY.text">Million characters</option>
         <option name="charting.seriesColors">[0x9aa0a6,0x53a051]</option>
         <option name="height">260</option>
       </chart>
@@ -132,11 +133,11 @@
           <query>| sort - events
 | eval tx_latest=floor(newest)+1, tx_earliest=tx_latest-900
 | eval tx_q="index=".index." sourcetype::".sourcetype.if(sourcetype=="tenx_encoded", " ".urldecode("%60")."tx".urldecode("%60"), "")
-| eval Events=tostring(events, "commas"), "Original MB"=round(original_b/1048576, 1), "Compact MB"=round(compact_b/1048576, 1), "Text saved %"=round(100*(1-c/o), 1)
+| eval Events=tostring(events, "commas"), "Original (million characters)"=round(original_b/1000000, 1), "Compact (million characters)"=round(compact_b/1000000, 1), "Text saved %"=round(100*(1-c/o), 1)
 | rename index as Index, sourcetype as Sourcetype
-| table Index Sourcetype Events "Original MB" "Compact MB" "Text saved %" tx_q tx_earliest tx_latest</query>
+| table Index Sourcetype Events "Original (million characters)" "Compact (million characters)" "Text saved %" tx_q tx_earliest tx_latest</query>
         </search>
-        <fields>["Index","Sourcetype","Events","Original MB","Compact MB","Text saved %"]</fields>
+        <fields>["Index","Sourcetype","Events","Original (million characters)","Compact (million characters)","Text saved %"]</fields>
         <option name="count">20</option>
         <option name="drilldown">row</option>
         <drilldown>
