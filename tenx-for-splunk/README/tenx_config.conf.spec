@@ -44,6 +44,12 @@ replay_expire_days = <non-negative integer>
   of any date carries any longer, loses its replay at the next rebuild. 0 means never.
 * Default: 400
 
+replay_unit_grace_days = <non-negative integer>
+* The unit of an original sourcetype the replay no longer covers replays nothing for this many
+  days, so a compiled alert that names it keeps running, and is then deleted. The units kept
+  this way are also held to replay_max_sourcetypes, the oldest deleted first. 0 means never.
+* Default: 90
+
 field_narrowing = splunk|<boolean>
 * How a field comparison after `tx` (field=value, field IN (...)) narrows which compact
   events are expanded.
