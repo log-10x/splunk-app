@@ -1895,7 +1895,9 @@ narrowing word, in
   text). The same sets replayed to 40,327,272 events a side (28.8 GB of raw text) were measured on one
   Splunk Enterprise node in
   [Measured at 40,327,272 Events per Side](#measured-at-40327272-events-per-side-on-splunk-enterprise).
-  Neither measures an indexer cluster or concurrent searches.
+  Neither measures an indexer cluster, and each ran one search at a time; the fifteen-search mix with
+  4 and 8 searches in flight on one node is in
+  [Measured With Searches in Parallel](#measured-with-searches-in-parallel-on-splunk-enterprise).
 
 #### Measured at 1,120,630 FortiGate Events on Splunk Cloud Platform
 
@@ -1951,7 +1953,9 @@ Across the four set sizes, 8,311 to 1,120,630 events:
 
 These are figures for one node. The same set replayed 24 times, 26,895,120 events, is in
 [Measured at 40,327,272 Events per Side](#measured-at-40327272-events-per-side-on-splunk-enterprise),
-also on one node. Neither measures an indexer cluster or concurrent searches.
+also on one node. Neither measures an indexer cluster, and each ran one search at a time; the
+fifteen-search mix with 4 and 8 searches in flight on one node is in
+[Measured With Searches in Parallel](#measured-with-searches-in-parallel-on-splunk-enterprise).
 
 #### Measured Over Eight Hours on Splunk Cloud Platform
 
@@ -2166,6 +2170,38 @@ idle period's mean rate, 0.244 cores, over the arm's length.
 
 These figures are for one node with 16 vCPU, searches run one at a time, and these two sets of 9.6
 GB of raw text a side.
+
+#### Measured With Searches in Parallel, on Splunk Enterprise
+
+The same machine, 16 vCPU on 8 cores, with Splunk Enterprise 10.6.2.5, app 1.3.15 and the raw and
+compact indexes of the section above, 13,442,424 events a side (4,477,384 classic Windows events and
+8,965,040 FortiGate traffic events), ran the same fifteen searches with K searches in flight, for K
+of 1, 4 and 8. A pass is the fifteen searches in one queue taken by K workers, each of which runs a
+search to its end and then takes the next. Each side ran 3 passes at each K, the sides alternating.
+All 270 jobs finished, none errored, refused or queued, and at every K each search returned the same
+events and results on both sides. No K reached a search limit of the machine: its historical search
+limit is 14 counted on 8 cores and 22 on 16 virtual cores, and the admin role's `srchJobsQuota` is
+50. The app's scheduled searches that fell inside a pass ran for 1 s or less. Box CPU is the whole
+machine's busy CPU time from `/proc` over the pass, and splunkd CPU that of the splunkd main process
+and its child processes. Medians of the 3 passes:
+
+| K | Side | Wall s | Box CPU-s | splunkd CPU-s | Compact to raw: wall, box CPU, splunkd CPU |
+|---:|---|---:|---:|---:|---|
+| 1 | Raw | 283.3 | 336.4 | 337.6 | |
+| 1 | Compact | 162.0 | 207.4 | 208.2 | 0.572, 0.617, 0.617 |
+| 4 | Raw | 115.3 | 327.9 | 328.1 | |
+| 4 | Compact | 70.1 | 205.4 | 206.1 | 0.608, 0.627, 0.628 |
+| 8 | Raw | 109.5 | 343.5 | 343.4 | |
+| 8 | Compact | 66.2 | 222.9 | 223.8 | 0.605, 0.649, 0.652 |
+
+By search, the median job run time of `| stats count by EventCode` was 9.02 s compact against 49.18
+s raw at K of 1 and 11.46 s against 50.98 s at K of 8, and that of the Change data model search 61.59
+s against 104.25 s and 65.71 s against 108.55 s. The two rare words through `tx` took longer on
+compact at every K: `barney` 1.60, 1.46 and 1.97 s against 0.13, 0.13 and 0.14 s raw at K of 1, 4
+and 8, and `bahamas` 1.44, 1.33 and 1.50 s against 0.12 s.
+
+These figures are for one node with 16 vCPU, this fifteen-search mix, and at most 8 searches in
+flight.
 
 #### Free-Text Search Through `tx`, on Any Source
 

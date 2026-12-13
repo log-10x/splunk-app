@@ -58,6 +58,11 @@ last_seen = <epoch seconds>
   sourcetype not seen for replay_expire_days (tenx_config.conf) is removed once no compact event
   of any date carries it.
 
+renamed = 1
+* Set once compact events of this sourcetype are indexed under it (transforms.conf
+  [tenx-original-sourcetype]), and kept. The search rewrite then expands the compact events a
+  search that names this sourcetype finds.
+
 [tenx:narrowing]
 fields_not_in_text = <comma-separated list>
 * Fields that some props stanza gives a value not taken from the event's text: calculated
@@ -71,3 +76,49 @@ rules = <JSON list>
   written, fields read, needs the source:: and host:: stanza tests, parts] each, a part being
   [the original sourcetypes it applies to, or *, fields written, fields read]. Used only with the
   macro of the same generation.
+
+[tenx:nocarrier]
+indexes = <comma-separated list>
+* The indexes in which the last rebuild saw compact events and none that carries
+  tenx_sourcetype, at most 200, the busiest kept. The search rewrite runs no replay for a search
+  on these indexes. An index leaves the list once a compact event in it carries
+  tenx_sourcetype; the stanza is removed when the list is empty.
+
+[tenx:retired]
+tenx-replay-u<hash> = <epoch seconds>
+* The unit of a sourcetype the replay no longer covers, and the start of the UTC day it became
+  the unit that replays nothing. The unit is deleted replay_unit_grace_days (tenx_config.conf)
+  after that day, or sooner, the oldest first, while more of them are kept than
+  replay_max_sourcetypes.
+
+[tenx:sampled]
+pairs = <comma-separated list>
+* The "<index> <original sourcetype>" pairs whose compact events a rebuild last sampled for
+  their field names, and * for the compact events of no listed pair. A listed pair is read
+  again only for the template records stored since `began`, while those number at most 500 and
+  `began` is less than 7 days ago; otherwise every pair is sampled again.
+
+began = <epoch seconds>
+* When the rebuild that recorded `pairs` began.
+
+counted = <JSON object>
+* The indexed field names counted on the compact events: each name with the original
+  sourcetypes whose compact events carry it, the names some compact event carries, the
+  sourcetypes counted, the index time counted through, and a digest of the tenx-events macro
+  the count read. A rebuild counts the names over the compact events indexed since then. A
+  record made with another tenx-events definition is not used.
+
+state = <digest>|<empty>
+* A digest of what the last rebuild read and of the tenx_replay.conf stanzas and replay
+  macros it left written. `| tenxreplay skip_unchanged=true` ("Rebuild Field Replay") rebuilds
+  nothing while what it reads gives the same digest. Empty when the rebuild's `outcome`
+  differs from the one recorded before it, so the next run rebuilds.
+
+outcome = <digest>
+* A digest of the rules and units the last rebuild left out because they did not run, and of
+  whether the tenx-extract macro did not run.
+
+whole_read = <epoch seconds>
+* When a rebuild by index time last completed over the compact events of every index time.
+  While this is unset and no sourcetype has a stanza, a rebuild by index time reads the compact
+  events of every index time.
