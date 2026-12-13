@@ -61,9 +61,10 @@ The app provides the infrastructure to:
   detections as typed, and after it 86 returned the raw index's rows with the wide list and 76 with the
   shipped one (see [Detections on Compact Events](#detections-on-compact-events) and
   [Detections Compiled in One Pass](#detections-compiled-in-one-pass)). Written through `tx`, a field search
-  reads every compact event in range: in one run, `EventCode=4670` over the 559,673 classic Windows events took 415.1 s
-  through `tx`, 0.7 s typed and 1.3 s on raw, reading 112,621,574 bytes through `tx`, 568,576 typed
-  and 2,244,064 on raw.
+  reads every compact event in range: in one run on Splunk Cloud Platform 10.8.0.2 that also read the
+  bytes of each job ([Events Scanned](#events-scanned)), `EventCode=4670` over the 559,673 classic
+  Windows events took 415.1 s through `tx`, 0.7 s typed and 1.3 s on raw, reading 112,621,574 bytes
+  through `tx`, 568,576 typed and 2,244,064 on raw.
 - **Free-text search.** `tx` in front of the words, on any source, and for the fields a profile does
   not attach. `tx` expands the events its prefilter selects, the events of the templates that carry a
   word (see [Free-Text Search Through `tx`](#free-text-search-through-tx-on-any-source)).
@@ -856,7 +857,7 @@ or billed, or whether SVC applies.
 ### Prerequisites
 
 - Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7 and 10.8; see [Splunk Cloud Platform](#splunk-cloud-platform))
-- Python 3.9 or later, as shipped with those versions of Splunk
+- Splunk's own Python 3: the app's scripts set `python.required = 3.13`, which Splunk 10.2 and later read, and `python.version = python3`, which Splunk 10.1 and earlier read (`default/app.conf`, `commands.conf`, `restmap.conf` and `alert_actions.conf`)
 - The 10x Receiver at release 1.1.181 through 1.1.183 (see [Template Store Integrity](#template-store-integrity))
 - Admin access to install apps
 
@@ -2821,6 +2822,42 @@ step 3 set through the REST API as sc_admin:
   both, and over the Change data model, 8,448 events on both. The search times are in
   [Search Cost on Compact Events](#search-cost-on-compact-events).
 
+Acceleration was measured on Splunk Enterprise 10.6.2.5, one node with 16 vCPU on 8 cores, with app
+1.3.15, CIM 8.8.0, the Windows add-on 12.0.0 and the FortiGate add-on 1.6.10, on the indexes of
+[Measured Against Raw With the Same Fields Indexed](#measured-against-raw-with-the-same-fields-indexed-on-splunk-enterprise):
+4,477,384 classic Windows Security events a side for Authentication and Change, and 8,965,040
+FortiGate traffic events a side for Network_Traffic. Each model was accelerated from empty on the raw
+index and then on the compact index, with the model's index macro naming that index alone. The
+events are from 2016, so `acceleration.earliest_time` was set back to cover them, and the
+acceleration ran every minute (`cron_schedule = * * * * *`) during the build. A build ended when the
+`summariesonly=true` count equalled the events in the model with `summary.complete` at 0.99 or more on
+two polls in a row, or when that count stayed equal to the events for 180 s; Authentication on both
+sides and Network_Traffic on raw ended by the second rule, with `summary.complete` at 0.0, 0.0 and
+0.2495. Summary bytes are those of the model's summary folders on disk:
+
+| Model | Side | Events in the model | Build s | Summary bytes per event |
+|---|---|---:|---:|---:|
+| Authentication | Raw | 1,888 | 104.0 | 203.6 |
+| Authentication | Compact | 1,888 | 124.7 | 203.6 |
+| Change | Raw | 1,538,680 | 311.0 | 52.8 |
+| Change | Compact | 1,538,680 | 290.3 | 52.8 |
+| Network_Traffic | Raw | 8,965,040 | 290.3 | 80.2 |
+| Network_Traffic | Compact | 8,965,040 | 269.6 | 60.0 |
+
+Each model had eight searches: a total, a count by each of six fields, and one detection. Each was
+compared row for row, `summariesonly=true` against `summariesonly=false` on each side and compact
+against raw with each, and each model's total with `summariesonly=true` against the count taken with
+acceleration off: 102 comparisons, every result set equal. The detections, each a `tstats` with a
+`where`, a `by` and a `| where`, are successful logons by source and destination with more than one
+user (25 rows), account management changes by user, destination and action with a count over 10
+(23,048 rows), and blocked traffic by source and destination with more than one destination port (129
+rows). With `summariesonly=true` they took 0.08 s on raw and 0.08 s compact, 0.44 s and 0.43 s, and
+0.62 s and 0.62 s; with `summariesonly=false`, 0.45 s and 0.45 s, 0.91 s and 0.90 s, and 1.07 s and
+1.12 s. The acceleration processes used 10.7 CPU-s on raw and 148.3 compact for Authentication, 262.9
+and 223.9 for Change, and 350.2 and 234.8 for Network_Traffic (`_introspection`); the whole machine
+used 758.5 box CPU-s over the 473.7 s of the raw builds and 724.5 over the 311.4 s of the compact
+builds.
+
 The app's `props.conf` gives compact events of four sources the fields the add-ons read from event
 text, from the fields the Receiver attaches, and gives compact events of every source the field
 `tenx_hint`. The `[props]` object is exported to every app (`metadata/default.meta`), and the
@@ -3114,9 +3151,11 @@ classified, since which field profile the events came with is not in what it rea
 
 On events indexed under their original sourcetype, a search on fields the profile attaches runs as
 typed and returns what raw returns (see [How Each Source Is Searched](#how-each-source-is-searched)).
-Through `tx`, such a search reads every compact event in range: in one run, `EventCode=4670` over
-559,673 classic Windows events took 415.1 s through `tx`, 0.7 s typed and 1.3 s on raw (see
-[Events Scanned](#events-scanned)). The report does not read the profiles;
+Through `tx`, such a search reads every compact event in range: in one run on Splunk Cloud Platform
+10.8.0.2 that also read the bytes of each job, `EventCode=4670` over 559,673 classic Windows events
+took 415.1 s through `tx`, 0.7 s typed and 1.3 s on raw (see [Events Scanned](#events-scanned)).
+The medians of five runs on the same node are in
+[Measured at 559,673 Events](#measured-at-559673-events-on-splunk-cloud-platform). The report does not read the profiles;
 it takes the attached fields from the person running it, each as `SOURCETYPE:FIELD`, the sourcetype
 ending at the last colon, with `--attached-field` as often as needed or one per line in a file named
 by `--attached-fields-file` (blank lines and lines starting with `#` are skipped). List a field only
@@ -3569,8 +3608,10 @@ Examples:
 
 The `tenx-inflate` macro performs these operations:
 
-1. **Parse variables**: `makemv delim="," tenx_vars`
-   - Converts comma-separated variable string to multivalue field
+1. **Parse variables**: `eval` takes the text after the second comma of `_raw`, and `split` makes it
+   a multivalue field, one value per variable, with empty values dropped. `makemv` splits the same
+   way and makes Splunk compute the event types of every event the base search reads, so the macro
+   splits in `eval` (`default/macros.conf`)
 
 2. **Lookup template**: `lookup tenx-dml-lookup _key AS tenx_hash`
    - Retrieves template parts from KV store
