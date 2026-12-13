@@ -241,7 +241,8 @@ class TestRestSurface:
 	def test_keys_written_into_saved_searches_are_declared(self):
 		import tenx_alert_persist
 		spec = open(os.path.join(APP, 'README', 'savedsearches.conf.spec')).read()
-		for key in (tenx_alert_persist.ORIGINAL_SEARCH_KEY, tenx_alert_persist.COMPILED_SEARCH_KEY):
+		for key in (tenx_alert_persist.ORIGINAL_SEARCH_KEY, tenx_alert_persist.COMPILED_SEARCH_KEY,
+				tenx_alert_persist.AUTO_COMPILE_KEY, tenx_alert_persist.CONFIRMED_REVIEW_KEY, tenx_alert_persist.SHIPPED_KEY):
 			assert re.search(r'^' + key + r' = ', spec, re.M), key
 
 	def test_template_records_are_not_cut_below_the_stored_limit(self):

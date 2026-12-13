@@ -137,12 +137,15 @@ def test_the_rebuilds_find_every_event_date_and_keep_what_still_has_events():
 	for search, earliest, latest in out['jobs']:
 		assert (earliest, latest) == ('0', 'none') and '_index_earliest' not in search, search
 	# once one is recorded, every read is over every event date, held to the index-time range, except
-	# the all-time read of a sourcetype whose stanza expired, and the indexed field names (lexicon
-	# and count), which a covered sourcetype needs for as long as it is kept
+	# the all-time read of a sourcetype whose stanza expired, the counts of the indexed field names, held
+	# to the index time of their own counts, and the lexicons of the buckets of the last 7 days
 	for search, earliest, latest in out['kept_jobs']:
+		if search.startswith('| walklex type=field '):
+			assert latest == 'none' and int(earliest) > 0, search
+			continue
 		assert (earliest, latest) == ('0', 'none'), search
 		assert ('_index_earliest=-7d' in search or 'tenx_sourcetype="fr:old")' in search
-				or search.startswith(('| walklex type=field ', '| tstats dc('))), search
+				or search.startswith('| tstats dc(') and '_index_earliest=' in search), search
 	# fr:old expired by last_seen but still has events: kept, last_seen today, its unit unchanged
 	assert ['conf-', 'fr:old'] not in out['kept_writes'] and ['macro~', old] not in out['kept_writes']
 	probe = [j for j in out['kept_jobs'] if '_index_earliest' not in j[0] and not j[0].startswith(('| walklex', '| tstats dc('))]
@@ -156,7 +159,7 @@ def test_the_rebuilds_find_every_event_date_and_keep_what_still_has_events():
 	# a new sourcetype: the rebuild reads the lookback (-7d) by index time
 	assert 'fr:new' in out['new_conf']
 	assert any('_index_earliest=-7d' in j[0] for j in out['new_jobs'])
-	assert all(j[1:] == ['0', 'none'] for j in out['new_jobs'])
+	assert all(j[1:] == ['0', 'none'] for j in out['new_jobs'] if not j[0].startswith('| walklex'))
 	# with no replay recorded, the five-minute check rebuilds over every compact event
 	assert out['fresh_conf'] == ['app:kv', 'fr:future', 'fr:old']
 

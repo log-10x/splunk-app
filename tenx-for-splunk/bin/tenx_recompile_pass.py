@@ -11,8 +11,8 @@ the template store, and the macros, event types and tags the search parser can r
 completes with every alert settled records when it started and a digest of the rest. The
 scheduled pass (`tenxrecompile skip_unchanged=true`) then ends after listing the alerts when:
 
-- the digest is the same (no alert, setting, replay unit, app version, load from the start of the
-  index or upgrade of Consume KV changed),
+- the digest is the same (no alert, text an alert's app ships for it, setting, replay unit, app version, load
+  from the start of the index or upgrade of Consume KV changed),
 - no template record was written since the recorded pass started (Consume KV's stamp,
   tenx_dml_to_kv.STORED_AT, older than that start by CACHE_LAG_SECONDS and STAMP_SECONDS: the
   margin the `tx` prefilter takes for a record to become readable, and the most a write can follow
@@ -94,8 +94,11 @@ CONSUME_FIELDS = ('version_since', 'dict_reset')
 # could use it.
 PARSE_INPUTS = (('macros', re.compile(r'`')), ('eventtypes', re.compile(r'eventtype', re.I)),
 	('tags', re.compile(r'tag', re.I)))
+# SHIPPED_NOW: the digest of the text the search's app ships now, set on a listed stanza that records one.
+SHIPPED_NOW = 'shipped_now'
 STANZA_FIELDS = ('name', 'owner', 'app', 'search', tenx_alert_persist.ORIGINAL_SEARCH_KEY,
-	tenx_alert_persist.COMPILED_SEARCH_KEY, tenx_alert_persist.CONFIRMED_REVIEW_KEY, tenx_alert_persist.AUTO_COMPILE_KEY)
+	tenx_alert_persist.COMPILED_SEARCH_KEY, tenx_alert_persist.CONFIRMED_REVIEW_KEY, tenx_alert_persist.AUTO_COMPILE_KEY,
+	tenx_alert_persist.SHIPPED_KEY, SHIPPED_NOW)
 
 
 def digest(value):
@@ -121,8 +124,10 @@ def compiled(stanzas):
 
 
 def managed(stanzas):
-	"""The stanzas the scheduled pass compiles, as sorted rows of STANZA_FIELDS."""
-	return sorted([str(s.get(k, '') or '') for k in STANZA_FIELDS] for s in compiled(stanzas))
+	"""The stanzas the scheduled pass compiles or follows (a restored search with SHIPPED_KEY), as sorted rows of STANZA_FIELDS."""
+	rows = [s for s in stanzas if s.get(tenx_alert_persist.SHIPPED_KEY) or tenx_alert_persist.recompile_source(s) is not None]
+	return sorted([str(s.get(k, '') or '') for k in STANZA_FIELDS] for s in rows
+		if s.get(tenx_alert_persist.SHIPPED_KEY) or not tenx_alert_persist.is_legacy_tenxsearch(s))
 
 
 def sources(stanzas):
@@ -184,7 +189,8 @@ class LastPass:
 		elif any('[' in source for source in self.listed(stanzas)[1]):
 			self.why = 'an alert has a subsearch'
 		elif last.get('key') != key:
-			self.why = 'an alert, the configuration, the field replay, a macro, event type or tag, or the app changed'
+			self.why = ('an alert, the text its app ships, the configuration, the field replay, a macro, event type or tag, '
+				'or the app changed')
 		elif stored_at >= started - CACHE_LAG_SECONDS - STAMP_SECONDS:
 			self.why = 'a template was stored since the last full pass'
 		else:

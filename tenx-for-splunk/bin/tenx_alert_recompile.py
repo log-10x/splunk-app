@@ -101,11 +101,13 @@ def write_saved_search(server_connection, owner, name, data, app=APP_NAME):
 		return 'created'
 
 
-def list_managed_savedsearches(server_connection, owner):
+def list_managed_savedsearches(server_connection, owner, shipped=None):
 	"""
 	The savedsearches stanzas visible to `owner` (ALL_OWNERS for every user) that the compiler may manage:
 	every one of this app, and one of another app that holds a search as written (a detection compiled
-	where it lives). Each comes with its owner, its app and the custom keys that saved/searches hides.
+	where it lives) or that the restore of Compile Scheduled Searches put back as its app ships it (SHIPPED_KEY).
+	Each comes with its owner, its app and the custom keys that saved/searches hides, and,
+	with shipped (tenx_compile_pass.ShippedSearches) on one that records SHIPPED_KEY, SHIPPED_NOW.
 	"""
 	url = '/servicesNS/' + owner + '/-/configs/conf-savedsearches'
 	res = server_connection.get(url, {'count': 0})
@@ -117,7 +119,8 @@ def list_managed_savedsearches(server_connection, owner):
 		content = entry.get('content', {}) or {}
 		app = acl.get('app') or APP_NAME
 
-		if app != APP_NAME and not content.get(tenx_alert_persist.ORIGINAL_SEARCH_KEY):
+		if app != APP_NAME and not (content.get(tenx_alert_persist.ORIGINAL_SEARCH_KEY)
+				or content.get(tenx_alert_persist.SHIPPED_KEY)):
 			continue
 
 		stanzas.append({
@@ -130,13 +133,16 @@ def list_managed_savedsearches(server_connection, owner):
 			tenx_alert_persist.COMPILED_SEARCH_KEY: content.get(tenx_alert_persist.COMPILED_SEARCH_KEY, ''),
 			tenx_alert_persist.CONFIRMED_REVIEW_KEY: content.get(tenx_alert_persist.CONFIRMED_REVIEW_KEY, ''),
 			tenx_alert_persist.AUTO_COMPILE_KEY: content.get(tenx_alert_persist.AUTO_COMPILE_KEY, ''),
+			tenx_alert_persist.SHIPPED_KEY: content.get(tenx_alert_persist.SHIPPED_KEY, ''),
 		})
+		if shipped is not None and stanzas[-1][tenx_alert_persist.SHIPPED_KEY]:
+			stanzas[-1][tenx_recompile_pass.SHIPPED_NOW] = shipped.digest(stanzas[-1])
 
 	return stanzas
 
 
 def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_pass=None, share=True, kept=None,
-		lock=None):
+		lock=None, shipped=None):
 	"""
 	Recompiles every managed saved search visible to `owner` from its search as written,
 	applying only results whose compiled form changed and that are clean, or need only the review
@@ -164,8 +170,13 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 
 	lock (tenx_recompile_pass.PassLock): the pass runs only when it takes the lock, before it lists the
 	alerts (`pass` = 'busy' otherwise), and stops before a write once the lock is lost (`pass` = 'stopped').
+
+	shipped (tenx_compile_pass.ShippedSearches): a search the Compile Scheduled Searches pass compiled whose app
+	ships a new text for it (tenx_alert_persist.shipped_update) is compiled from that text as that pass compiles a
+	search the first time (shipped.apply), and counted `shipped_updated`, or `skipped` or `errors`. A search that pass's
+	restore put back as its app ships it takes a new shipped text as written (tenx_alert_persist.restored_update).
 	"""
-	summary = {'examined': 0, 'repaired': 0, 'recompiled': 0, 'migrated': 0, 'unchanged': 0,
+	summary = {'examined': 0, 'repaired': 0, 'recompiled': 0, 'migrated': 0, 'shipped_updated': 0, 'unchanged': 0,
 		'needs_review': 0, 'skipped': 0, 'rejected': 0, 'drifted': 0, 'errors': 0, 'updated': [], 'pass': 'full',
 		'template_reads': 0, 'answers_shared': 0, 'answers_kept': 0}
 	if lock is not None and not lock.take():
@@ -173,15 +184,16 @@ def recompile_all(server_connection, owner, compiler, migrate_legacy=True, last_
 		summary['pass'], summary['note'] = 'busy', lock.why
 		return summary
 	try:
-		return _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary)
+		return _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary,
+			shipped)
 	finally:
 		if lock is not None:
 			lock.release()
 
 
-def _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary):
+def _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, share, kept, lock, summary, shipped=None):
 	"""recompile_all once it has taken the lock."""
-	stanzas = list_managed_savedsearches(server_connection, owner)
+	stanzas = list_managed_savedsearches(server_connection, owner, shipped)
 
 	if last_pass is not None:
 		skip = last_pass.unchanged(stanzas)
@@ -196,7 +208,7 @@ def _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, 
 	if probes is not None:
 		builder.search_manager = probes
 	try:
-		_recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock)
+		_recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock, shipped)
 	except tenx_recompile_pass.LockLost as e:
 		logger.warning("Recompile pass stopped: {}.".format(e))
 		summary['pass'] = 'stopped'
@@ -207,14 +219,39 @@ def _locked_pass(server_connection, owner, compiler, migrate_legacy, last_pass, 
 			summary.update(probes.counts)
 
 	if last_pass is not None and not (summary['errors'] or summary['skipped'] or (probes and probes.unfinished)):
-		last_pass.record(list_managed_savedsearches(server_connection, owner) if summary['updated'] else stanzas)
+		last_pass.record(list_managed_savedsearches(server_connection, owner, shipped) if summary['updated'] else stanzas)
 
 	return summary
 
 
-def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock=None):
+def _write_restored(server_connection, stanza, text, summary, lock=None):
+	"""Writes the new shipped text of a restored search as written, then its SHIPPED_KEY; counts into summary."""
+	name, app = stanza['name'], stanza.get('app') or APP_NAME
+	ns_owner = namespace_owner(stanza['owner'], stanza.get('sharing'))
+	if lock is not None:
+		lock.renew()
+	try:
+		write_saved_search(server_connection, ns_owner, name, {'search': text}, app)
+		server_connection.post(conf_savedsearches_url(ns_owner, name, app),
+			{tenx_alert_persist.SHIPPED_KEY: tenx_alert_persist.text_digest(text)})
+	except Exception as e:
+		logger.warning("The search {} ships for {} ({}) was not written - {}".format(app, name, stanza['owner'], e))
+		summary['errors'] += 1
+		return
+	logger.info("Recompile pass: {} ships a new search for {} ({}), written as it is.".format(app, name, stanza['owner']))
+	summary['shipped_updated'] += 1
+	summary['updated'].append(name)
+
+
+def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_legacy, lock=None, shipped=None):
 	"""recompile_all's loop over the listed stanzas; counts into summary. Raises LockLost from lock.renew()."""
 	for stanza in stanzas:
+		restored = tenx_alert_persist.restored_update(stanza, shipped.text(stanza)) if shipped is not None else None
+
+		if restored is not None:
+			_write_restored(server_connection, stanza, restored, summary, lock)
+			continue
+
 		source = tenx_alert_persist.recompile_source(stanza)
 
 		if source is None:
@@ -230,6 +267,17 @@ def _recompile_stanzas(server_connection, compiler, stanzas, summary, migrate_le
 		stanza_owner = stanza['owner']
 		stanza_app = stanza.get('app') or APP_NAME
 		ns_owner = namespace_owner(stanza_owner, stanza.get('sharing'))
+
+		update = tenx_alert_persist.shipped_update(stanza, shipped.text(stanza)) if shipped is not None else None
+
+		if update is not None:
+			done = shipped.apply(server_connection, compiler, stanza, update, lock)
+			logger.info("Recompile pass: {} ships a new search for {} ({}): {}".format(stanza_app, name, stanza_owner, done))
+			key = {'retry': 'skipped', 'error': 'errors'}.get(done['action'], 'shipped_updated')
+			summary[key] += 1
+			if key == 'shipped_updated':
+				summary['updated'].append(name)
+			continue
 
 		if tenx_alert_persist.is_drifted(stanza):
 			summary['drifted'] += 1

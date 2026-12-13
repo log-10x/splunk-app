@@ -1665,7 +1665,8 @@ NOCARRIER_STANZA = 'tenx:nocarrier'
 # disk to choose the rules a `tx` search needs: generation = <the macro's>, rules = <JSON>.
 PLAN_STANZA = 'tenx:plan'
 # tenx_replay.conf stanza: pairs = the '<index> <original sourcetype>' pairs whose compact events tenxreplay sampled for
-# their field names, began = when the run that last sampled began (tenxreplay._sample_fields).
+# their field names, began = when the run that last sampled began (tenxreplay._sample_fields), counted = the indexed
+# field names counted on the compact events (parse_counted).
 SAMPLED_STANZA = 'tenx:sampled'
 MAX_NOCARRIER = 200
 
@@ -2273,6 +2274,78 @@ def keep_present(recorded, covered, expired, counts, now):
 		else:
 			gone.append(st)
 	return covered, gone
+
+
+# [tenx:sampled] key: the indexed field names counted on the compact events (counted_value).
+COUNTED_KEY = 'counted'
+# A count reads the compact events indexed from this long before the last count, for events that became searchable
+# after it read them.
+COUNT_OVERLAP_SECONDS = 3600
+
+
+def parse_counted(value, events):
+	"""
+	The count record that counted_value() wrote: {'through': epoch, 'names': {name: the original sourcetypes whose
+	compact events carry it}, 'any': the names some compact event carries, 'sts': the original sourcetypes counted}.
+	Every name counted is listed, with no sourcetype when none carries it. None when there is none, when it does not
+	parse, or when it was counted with another `tenx-events` definition (`events` is the digest of the current one).
+	"""
+	try:
+		record = json.loads(value)
+		if record.get('events') != events:
+			return None
+		names = dict((str(n), set(str(s) for s in sts)) for n, sts in record['names'].items())
+		return {'through': int(record['through']), 'names': names,
+				'any': set(str(n) for n in record['any']) & set(names), 'sts': set(str(s) for s in record['sts'])}
+	except (TypeError, ValueError, KeyError, AttributeError):
+		return None
+
+
+def merge_counted(record, names, carried, by_st):
+	"""
+	`record` (None: an empty one) with one count of `names` added: `carried`, the names some compact event of that
+	count carries, and `by_st`, {original sourcetype: the names its compact events of that count carry}. Nothing is
+	removed, so counts over consecutive index-time ranges give what one count over all of them gives.
+	"""
+	record = record or {}
+	out = {'through': record.get('through'), 'names': dict((n, set(s)) for n, s in (record.get('names') or {}).items()),
+		   'any': set(record.get('any') or ()), 'sts': set(record.get('sts') or ())}
+	for name in names:
+		out['names'].setdefault(name, set())
+	out['any'].update(n for n in carried if n in out['names'])
+	for st, found in by_st.items():
+		out['sts'].add(st)
+		for name in found:
+			out['names'].setdefault(name, set()).add(st)
+	return out
+
+
+def counted_fields(record):
+	"""(the names some compact event carries, {original sourcetype counted: the names its compact events carry})."""
+	by_st = dict((st, set()) for st in record['sts'])
+	for name, sts in record['names'].items():
+		for st in sts:
+			by_st.setdefault(st, set()).add(name)
+	return set(record['any']), by_st
+
+
+def counted_value(record, through, events):
+	"""The [tenx:sampled] counted value: `record`, counted up to `through`, with the `tenx-events` of digest `events`."""
+	return json.dumps({'through': int(through), 'events': events, 'any': sorted(record['any']), 'sts': sorted(record['sts']),
+					   'names': dict((n, sorted(s)) for n, s in record['names'].items())},
+					  sort_keys=True, separators=(',', ':'))
+
+
+def counted_changed(have, want):
+	"""
+	Whether the counted value `want` replaces `have`: its names or sourcetypes differ, or it is of another UTC day.
+	While the counts find nothing new the record changes at most daily.
+	"""
+	try:
+		a, b = json.loads(have), json.loads(want)
+		return day_of(a['through']) != day_of(b['through']) or dict(a, through=0) != dict(b, through=0)
+	except (TypeError, ValueError, KeyError):
+		return True
 
 
 def index_time_terms(earliest, latest):

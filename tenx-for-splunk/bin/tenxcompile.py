@@ -75,7 +75,7 @@ class TenxCompileCommand(GeneratingCommand):
 		if self.restore:
 			name = None if self.restore == 'all' else self.restore
 			summary, rows = tenx_compile_pass.restore(server_connection, name, self.app,
-				lock=tenx_recompile_pass.PassLock(server_connection), pick=pick)
+				lock=tenx_recompile_pass.PassLock(server_connection), pick=pick, shipped=tenx_compile_pass.ShippedSearches())
 		else:
 			search_manager = tenx_search_manager.TenxSearchManager(
 				server_connection=server_connection,
@@ -87,7 +87,8 @@ class TenxCompileCommand(GeneratingCommand):
 				search_manager=search_manager))
 			last = tenx_compile_pass.last_pass(server_connection, tenx_config, started) if self.skip_unchanged else None
 			summary, rows = tenx_compile_pass.compile_scheduled(server_connection, compiler, last,
-				lock=tenx_recompile_pass.PassLock(server_connection), dry_run=self.dry_run, now=started, pick=pick)
+				lock=tenx_recompile_pass.PassLock(server_connection), dry_run=self.dry_run, now=started, pick=pick,
+				shipped=tenx_compile_pass.ShippedSearches())
 
 		counts = {}
 		for r in rows:

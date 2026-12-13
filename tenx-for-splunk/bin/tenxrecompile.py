@@ -6,7 +6,8 @@ Tenx Recompile Command
     | tenxrecompile skip_unchanged=true
 
 Recompiles every alert compiled through the app, for every user, so each picks up templates
-that appeared after it was compiled. Saved searches written with `| tx` or `| tenxsearch` are
+that appeared after it was compiled, and compiles a search Compile Scheduled Searches compiled from the new
+text its app ships for it. Saved searches written with `| tx` or `| tenxsearch` are
 left as they are. The "Recompile Compiled Alerts" saved search runs it on a schedule with
 skip_unchanged, which ends the pass after listing the alerts when nothing it reads changed since
 the last pass that completed (tenx_recompile_pass.LastPass); run by hand without it, every alert
@@ -39,6 +40,7 @@ import tenx_search_manager
 import tenx_search_builder
 import tenx_alert_compiler
 import tenx_alert_recompile
+import tenx_compile_pass
 import tenx_recompile_pass
 
 tenx_util.setup_logger('tenx_recompile_command', logging.INFO)
@@ -84,6 +86,7 @@ class TenxRecompileCommand(GeneratingCommand):
 
 		summary = tenx_alert_recompile.recompile_all(
 			server_connection, tenx_alert_recompile.ALL_OWNERS, compiler, migrate_legacy=False, last_pass=last_pass,
+			shipped=tenx_compile_pass.ShippedSearches(),
 			share=self.share_answers, kept=kept, lock=tenx_recompile_pass.PassLock(server_connection))
 
 		self.logger.info("Recompile pass - {}".format(summary))

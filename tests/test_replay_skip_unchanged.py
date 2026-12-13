@@ -30,6 +30,9 @@ class Fake(FakeSplunk):
 			reply = {'entry': reply['entry'] + self.props}
 		return reply
 
+# The clock of every run: fixed, so two builds compared in both() read the same time.
+CLOCK = time.time()
+
 def hourly(fake, skip=True, shift=0):
 	cmd = tenxreplay.TenxReplayCommand()
 	cmd._metadata = types.SimpleNamespace(searchinfo=types.SimpleNamespace(
@@ -39,12 +42,13 @@ def hourly(fake, skip=True, shift=0):
 	cmd._rest = fake.rest
 	fake.searches, fake.writes = [], []
 	real = time.time
-	time.time = lambda: real() + shift
+	time.time = lambda: CLOCK + shift
 	try:
 		rows = list(cmd.generate())
 	finally:
 		time.time = real
-	return {'searches': [s for s, _ in fake.searches], 'writes': fake.writes, 'rows': rows}
+	return {'searches': [s for s, _ in fake.searches], 'writes': fake.writes, 'rows': rows,
+			'lexicon_earliest': next((e for s, e in fake.searches if s.startswith('| walklex')), None)}
 
 def both(fake, shift=0):
 	other = copy.deepcopy(fake)
@@ -53,7 +57,7 @@ def both(fake, shift=0):
 fake = Fake([('XmlWinEventLog', 'XmlWinEventLog:Security', 'dc1', 5, 'wx', True),
 			 ('linux:audit', '/var/log/audit/audit.log', 'h1', 3, 'au', True)])
 out = {'settle': [hourly(fake) for _ in range(3)], 'quiet': [hourly(fake), hourly(fake)]}
-fake.stored = [{'pattern_hash': 'h new', 'stored_hour': str(int(time.time()) // 3600)}]
+fake.stored = [{'pattern_hash': 'h new', 'stored_hour': str(int(CLOCK) // 3600)}]
 out['template'] = both(fake)
 fake.stored = []
 for _ in range(3):
@@ -123,10 +127,11 @@ class TestTheHourlyRebuild:
 	def test_nothing_changed_takes_three_searches_and_writes_nothing(self):
 		for quiet in self.out()['quiet'] + [self.out()['quiet_after']]:
 			assert quiet['writes'] == []
-			# the compact events' groups, each sender's newest event, the indexes' lexicons
+			# the compact events' groups, each sender's newest event, the lexicons of the buckets of the last 7 days
 			merged, senders, lexicon = quiet['searches']
 			assert merged == MERGED and 'dedup index host source sourcetype | fieldsummary' in senders
 			assert lexicon.startswith('| walklex type=field index=au ')
+			assert quiet['lexicon_earliest'] not in (None, '0')
 			assert quiet['rows'] == [{'sourcetype': '', 'written': 'no change', 'recompile_dispatched': 'no',
 									  'warnings': ['nothing a rebuild reads has changed since the last rebuild']}]
 
