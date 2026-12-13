@@ -1,10 +1,10 @@
 
 # Application-level permissions
 #
-# Because we want the resources provided by the 10x app (macros, transforms, etc...) to be
-# usable by other apps as well, we basically export all with full read access.
-#
-# This can allow other apps to utilize them if needed.
+# Every role reads the app's objects, and admin and sc_admin alone write them. The search-time objects
+# that searches, data models and detections in other apps need to read compact events are shared with
+# every app: props, transforms, commands, the macros `tx` calls and the template lookup. The stanzas below
+# narrow read where an object is for admin use only.
 #
 
 []
@@ -92,13 +92,33 @@ access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 [collections/tenx_dict_warm]
 access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
+# The template records Consume KV left out, with the first 2,000 characters of each text, which Health
+# lists: admin and sc_admin alone read them. `tx` does not read them.
+[collections/tenx_dml_refused]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+
+[transforms/tenx-dml-refused-lookup]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
 [transforms/tenx-dml-lookup]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
+# The Windows Security and Stream stanzas give compact events the fields the add-ons read from event text.
+# Data models and detections search from their own apps, such as Splunk_SA_CIM and search, so props are
+# shared with every app, as the Windows add-on shares its own.
 [props]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
+
+
+### SAVED SEARCHES
+
+# The app's saved searches write the template store, the field replay and the saved searches of other apps,
+# or read _audit, _internal and the template index: admin and sc_admin alone read them.
+[savedsearches]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
 
 
 ### Alerts needed config

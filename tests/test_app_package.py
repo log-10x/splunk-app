@@ -206,6 +206,14 @@ class TestPackageHygiene:
 		for listed in writes:
 			assert [r.strip() for r in listed.split(',')] == ['admin', 'sc_admin'], listed
 
+	def test_admin_and_sc_admin_alone_read_the_saved_searches(self):
+		# A REST dispatch runs a saved search of the app as splunk-system-user, whoever sends it.
+		meta = open(os.path.join(APP, 'metadata', 'default.meta')).read()
+		block = meta.split('[savedsearches]\n', 1)[1].split('\n[', 1)[0]
+		assert re.search(r'^access = read : \[ admin, sc_admin \], write : \[ admin, sc_admin \]$', block, re.M)
+		assert not re.search(r'^\[savedsearches/', meta, re.M)
+		assert conf('savedsearches.conf').sections()
+
 	def test_the_collections_without_a_stanza_take_the_app_default(self):
 		meta = open(os.path.join(APP, 'metadata', 'default.meta')).read()
 		for name in conf('collections.conf').sections():

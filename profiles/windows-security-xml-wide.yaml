@@ -5,7 +5,10 @@
 # Security detections of Splunk's security_content repository (Apache License 2.0, commit 7c6daddb) read,
 # Channel, ObjectName under the Windows add-on's name object_file_path, and the fields of event 4798 and of
 # the network events 5152 to 5159 that the add-on reads, which include every field the app's index-time
-# rule [tenx-windows-xml-text-fields] (tenx-for-splunk/default/transforms.conf) reads.
+# rule [tenx-windows-xml-text-fields] (tenx-for-splunk/default/transforms.conf) reads, and the Subject fields of
+# event 1102, which the add-on reads from UserData/LogFileCleared. Last, the System elements and attributes that the
+# add-on reads into fields of their own name, among them Level (severity_id, severity) and EventRecordID (RecordNumber,
+# event_id, id), and CommandLine, NewProcessId and ParentProcessName under their own names as well.
 # Mounted over the shipped profile's path; see "Compact Events Under the Original Sourcetype" in
 # tenx-for-splunk/README.md.
 
@@ -133,3 +136,19 @@ compactFields:
   - 'Event.EventData.RemoteUserID=RemoteUserID'
   - 'Event.EventData.CallerProcessId=CallerProcessId'
   - 'Event.EventData.CallerProcessName=CallerProcessName'
+  - 'Event.UserData.LogFileCleared.SubjectUserName=SubjectUserName'
+  - 'Event.UserData.LogFileCleared.SubjectDomainName=SubjectDomainName'
+  - 'Event.UserData.LogFileCleared.SubjectUserSid=SubjectUserSid'
+  - 'Event.UserData.LogFileCleared.SubjectLogonId=SubjectLogonId'
+  - 'Event.System.Level=Level'
+  - 'Event.System.EventRecordID=EventRecordID'
+  - 'Event.System.Version=Version'
+  - 'Event.System.Opcode=Opcode'
+  - 'Event.System.Provider.Guid=Guid'
+  - 'Event.System.TimeCreated.SystemTime=SystemTime'
+  - 'Event.System.Correlation.ActivityID=ActivityID'
+  - 'Event.System.Execution.ThreadID=ThreadID'
+  - 'Event.System.Security.UserID=UserID'
+  - 'Event.EventData.CommandLine=CommandLine'
+  - 'Event.EventData.NewProcessId=NewProcessId'
+  - 'Event.EventData.ParentProcessName=ParentProcessName'
