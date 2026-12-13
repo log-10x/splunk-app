@@ -117,15 +117,27 @@ nothing, so a person decides. A PASSTHROUGH that names or reads compact events w
 compact text, and is never written by a run.
 
 To write a search, a run stores `tenx_original_search`, `tenx_compiled_search`, the reasons it applied as
-`tenx_confirmed_review`, and `tenx_auto_compile = applied`, then the compiled search, through the
+`tenx_confirmed_review`, a digest of the search the app ships for it in its `default/savedsearches.conf` as
+`tenx_shipped_search`, and `tenx_auto_compile = applied`, then the compiled search, through the
 `configs/conf-savedsearches` and `saved/searches` endpoints of the saved search's own app, with the rights
 of the user the run runs as. A search shared with its app or with every app is written through the `nobody`
 namespace of the app that holds it, and a private search through its owner's, so a run changes the saved
 search itself; a private copy and a shared search of the same name are two searches, each written in its
-own scope. When the search write fails, the four keys are emptied again.
+own scope. When the search write fails, the keys are emptied again.
 **Recompile Compiled Alerts** then keeps the search current, and applies a later compile flagged only for
 the reasons a run applies. A search a person edits after a run compiled it is compiled from its new text at
 the next run.
+
+A compiled search is the local copy of the saved search in its app, and the search the app ships stays in
+the app's `default/savedsearches.conf`. When an update of the app changes that search, and the saved search
+is still the compile of the search recorded in `tenx_shipped_search` or that search as written, the next run
+of **Recompile Compiled Alerts** compiles the new search by the rules of a first run, and counts it as
+`shipped_updated`. A compile a first run writes is written. Otherwise the new search becomes the saved
+search as written, and **Compile Scheduled Searches** treats it as a search a person edited, so a search
+left for a person is listed on the Health page. A compile to retry is tried again at the next run, and a
+search a person edited keeps the person's text. Both passes read the file on the search head they run on; on
+a one-node Splunk Enterprise 10.6.2.5 the `splunk` user read that file and its search matched the saved
+search's text.
 
 A run takes the record `recompile_lock` as Recompile Compiled Alerts does, so the two never write at once,
 and stops after listing the searches when nothing it reads changed since its last full run, by the same
@@ -135,10 +147,12 @@ same rows and writes nothing. `app=<app>` and `names="<wildcard>"` limit a run t
 app, or whose names match; such a run records nothing for Health or for the next scheduled run.
 
 `| tenxcompile restore=all` puts back every search a run compiled, and
-`| tenxcompile restore="<name>" app=<app>` one compiled search: its `tenx_original_search` becomes its
-search again, unless a person edited it since, the other three keys are emptied, and `tenx_auto_compile` is
-set to `off`, so later runs leave it as written. Setting `tenx_auto_compile = off` on any saved search keeps runs
-away from it.
+`| tenxcompile restore="<name>" app=<app>` one compiled search: its `tenx_original_search`, or the new search
+its app ships for it, becomes its search again, unless a person edited it since, the other keys are emptied, and `tenx_auto_compile` is
+set to `off`, so later runs leave it as written. The search a restore writes stays the local copy of the saved
+search, so a search put back as its app ships it keeps `tenx_shipped_search`, and **Recompile Compiled Alerts**
+writes a later search of the app as written while the saved search still equals the recorded one. Setting
+`tenx_auto_compile = off` on any saved search keeps runs away from it.
 
 A run decides from the compile alone, before any search runs. Over 87 Windows Security detections of
 Splunk's security_content, on compact events indexed under their original sourcetype, one run compiled

@@ -94,6 +94,10 @@ AUTO_COMPILE_KEY = 'tenx_auto_compile'
 AUTO_APPLIED = 'applied'
 AUTO_OFF = 'off'
 
+# Set by the same pass: the text_digest of the search the saved search's app ships for it (the `search` of its
+# stanza in the app's default/savedsearches.conf) when the pass compiled it, empty when the app ships none.
+SHIPPED_KEY = 'tenx_shipped_search'
+
 # The review codes the pass applies without a person. Each names a cost of a compile that returns the events
 # the search returns: an exclusion, a cut lookup or a missing keyword makes the compiled search read more compact
 # events, and a word no template carries is matched as a variable value until a template carries it.
@@ -249,21 +253,60 @@ def build_saved_search_data(form, result):
 	return data
 
 
-def build_tenx_metadata(original_search, compiled_search, confirmed=None, auto=None):
+def build_tenx_metadata(original_search, compiled_search, confirmed=None, auto=None, shipped=None):
 	"""
 	The payload that stashes the alert's 10x metadata: the human-authored original (for
 	recompilation and UI display) and a fingerprint of the compiled SPL we wrote (for drift
 	detection). Written via configs/conf-savedsearches - a raw conf write that accepts arbitrary
 	stanza keys, because the saved/searches EAI endpoint rejects unknown arguments. Both keys
 	read back on the saved-search content, so the recompile pass can recover them. confirmed, when
-	given, is written as CONFIRMED_REVIEW_KEY ('' clears it), and auto as AUTO_COMPILE_KEY.
+	given, is written as CONFIRMED_REVIEW_KEY ('' clears it), auto as AUTO_COMPILE_KEY and shipped as SHIPPED_KEY.
 	"""
 	data = {ORIGINAL_SEARCH_KEY: original_search, COMPILED_SEARCH_KEY: compiled_search}
 	if confirmed is not None:
 		data[CONFIRMED_REVIEW_KEY] = confirmed
 	if auto is not None:
 		data[AUTO_COMPILE_KEY] = auto
+	if shipped is not None:
+		data[SHIPPED_KEY] = shipped
 	return data
+
+
+def text_digest(search):
+	"""A digest of a search's text with its white space runs taken as one space (SHIPPED_KEY)."""
+	return hashlib.sha256(' '.join((search or '').split()).encode('utf-8')).hexdigest()[:16]
+
+
+def written_as_shipped(saved_search):
+	"""Whether the live search is the shipped text SHIPPED_KEY records, as written."""
+	recorded = (saved_search.get(SHIPPED_KEY) or '').strip()
+	return bool(recorded) and text_digest(saved_search.get('search')) == recorded
+
+
+def shipped_update(saved_search, shipped):
+	"""
+	The new text `shipped` its app now ships for a search the Compile Scheduled Searches pass compiled, or None.
+	A text is new when it differs from the one SHIPPED_KEY records, and the saved search is either the compile of
+	that recorded text, unedited, or that text as written; a search a person edited keeps the person's text.
+	"""
+	recorded = (saved_search.get(SHIPPED_KEY) or '').strip()
+	if ((saved_search.get(AUTO_COMPILE_KEY) or '').strip() != AUTO_APPLIED or not recorded
+			or not (shipped or '').strip() or text_digest(shipped) == recorded):
+		return None
+	compiled_from_it = not is_drifted(saved_search) and text_digest(saved_search.get(ORIGINAL_SEARCH_KEY)) == recorded
+	return shipped if compiled_from_it or written_as_shipped(saved_search) else None
+
+
+def restored_update(saved_search, shipped):
+	"""
+	The new text `shipped` its app now ships for a search the pass's restore put back as shipped (AUTO_OFF, with
+	SHIPPED_KEY), or None: when it differs from the recorded text and the live search is still that text.
+	"""
+	recorded = (saved_search.get(SHIPPED_KEY) or '').strip()
+	if ((saved_search.get(AUTO_COMPILE_KEY) or '').strip() != AUTO_OFF or not (shipped or '').strip()
+			or text_digest(shipped) == recorded or not written_as_shipped(saved_search)):
+		return None
+	return shipped
 
 
 def is_drifted(saved_search):

@@ -15,6 +15,13 @@ tenx_auto_compile = applied|off
   a result flagged only for the reasons that pass applies.
 * off: the pass leaves this saved search as written. Its restore sets it.
 
+tenx_shipped_search = <string>
+* Set by the Compile Scheduled Searches pass: a digest of the search the saved search's app
+  ships for it in its default/savedsearches.conf when the pass compiled it, empty when the app
+  ships none. When the app ships a different search, Recompile Compiled Alerts compiles the new one.
+  The restore keeps it on a search it puts back as the app ships it, and Recompile Compiled
+  Alerts then writes a different search of the app as written.
+
 tenx_confirmed_review = <string>
 * The review its owner confirmed with "Confirm and save": a digest of the search as written
   and the review reasons of that compile. Recompiling the same search applies a result flagged

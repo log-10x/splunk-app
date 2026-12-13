@@ -184,6 +184,7 @@ import tenxreplay
 
 cmd = tenxreplay.TenxReplayCommand()
 searches = []
+ranges = []
 
 def rest(path, data=None, method=None):
 	if 'conf-fields' in path:
@@ -193,6 +194,7 @@ def rest(path, data=None, method=None):
 		return {'entry': [{'content': {'definition': tenxreplay.builder.tx_extract(['before', 'srcip'])}}]}
 	s = data['search']
 	searches.append(s)
+	ranges.append((data.get('earliest_time'), data.get('latest_time')))
 	if 'dedup index host source sourcetype | fieldsummary' in s:
 		# the most recent event of each sender: one sender writes the indexed field rare
 		return {'results': [{'field': f} for f in ('host', 'rare', 'env')]}
@@ -212,7 +214,7 @@ cmd._rest = rest
 cmd._metadata = types.SimpleNamespace(searchinfo=types.SimpleNamespace(
 	username='splunk-system-user', splunkd_uri='https://127.0.0.1:8089', session_key='key'))
 got = cmd._indexed_fields('-7d', 'now')
-print(json.dumps({'got': got, 'searches': searches}))
+print(json.dumps({'got': got, 'searches': searches, 'ranges': ranges}))
 '''
 
 
@@ -232,11 +234,13 @@ def test_the_command_counts_indexed_fields_per_original_sourcetype():
 		'replace(_raw, "^~([^,]+)[\\s\\S]*$", "\\1"), "-") | dedup tenx_th index host source sourcetype '
 		'| fieldsummary | fields field')
 	assert out['searches'][1] == '| tstats max(_time) as t where `tenx-events` by index host source sourcetype'
-	# the most recent event of each sender, one second of it; a value with a backtick is left out (a macro), a
-	# double quote is escaped
-	assert out['searches'][2] == ('search `tenx-events` ((index="ix" host="fw1" source="a.log" sourcetype="tenx_encoded" '
-		'earliest=1590998439 latest=1590998440) OR (index="ix" host="fw\\"3" source="c.log" sourcetype="tenx_encoded" '
-		'earliest=1590998401 latest=1590998402)) | dedup index host source sourcetype | fieldsummary | fields field')
+	# the most recent event of each sender, one second of it, oldest first; a value with a backtick is left out
+	# (a macro), a double quote is escaped
+	assert out['searches'][2] == ('search `tenx-events` ((index="ix" host="fw\\"3" source="c.log" sourcetype="tenx_encoded" '
+		'earliest=1590998401 latest=1590998402) OR (index="ix" host="fw1" source="a.log" sourcetype="tenx_encoded" '
+		'earliest=1590998439 latest=1590998440)) | dedup index host source sourcetype | fieldsummary | fields field')
+	# the job reads the seconds of those senders alone
+	assert out['ranges'][2] == ['1590998401', '1590998440']
 	funcs = 'dc("app") as f0, dc("before") as f1, dc("env") as f2, dc("rare") as f3, dc("srcip") as f4'
 	assert out['searches'][3] == '| tstats %s where `tenx-events`' % funcs
 	assert out['searches'][4] == '| tstats %s where `tenx-events` by tenx_sourcetype' % funcs

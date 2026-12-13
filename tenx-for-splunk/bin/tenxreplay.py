@@ -8,6 +8,8 @@ Tenx Replay Command
                                      whatever their event dates (the saved searches)
     | tenxreplay skip_unchanged=true rebuild only when something it reads changed since the
                                      last rebuild run this way (the hourly saved search)
+    | tenxreplay full=true  count the indexed field names over every compact event, with the
+                            lexicons of every bucket, and drop those no compact event carries any longer
 
 `tx` expands a compact event and then runs the `tenx-replay` macro, which applies the search-time
 rules of the event's original sourcetype: the indexed field tenx_sourcetype, set by the sender.
@@ -23,8 +25,14 @@ configuration (see tenx_replay_builder.py for the rules and their order):
 3. the lookup definitions this app can see, with their fields;
 4. the indexed fields of the compact events, which the replay keeps when it clears the fields
    Splunk set on the unexpanded event (fields.conf INDEXED = true on every event, and, per original
-   sourcetype, the fields tstats counts among the indexed field names of the indexes that hold compact
-   events and those of a sample of the compact events of each original sourcetype in each index).
+   sourcetype, the fields tstats counts among the field names of a sample of the compact events of
+   each original sourcetype in each index, the indexed field names of the indexes that hold compact
+   events (walklex, over the buckets that hold events of the last 7 days) and those counted
+   before). A name counted once stays in [tenx:sampled] counted: a run counts those names over the
+   compact events indexed since the last recorded count, and a name new to the record over those
+   indexed in the last 7 days. With full=true, or when no record was counted with the current
+   `tenx-events`, walklex reads every bucket and every name is counted over every compact event;
+   full=true then drops the names no compact event carries any longer.
 
 What the written replay already covers stays covered (see tenx_replay_builder.keep_covered and
 coverage), so a sourcetype that stopped sending keeps its replay for searches over its older
@@ -45,12 +53,12 @@ however it is changed; and the stanza [tenx:plan]: the macro's rule table, from 
 chooses the rules a `tx` search reads (tenx_replay_plan.py). Every rule, the macro and the units are run against this Splunk before
 anything is written. Nothing is written when the result is unchanged. One row per original
 sourcetype is returned. The "Rebuild Field Replay" saved search runs it hourly with skip_unchanged:
-one tstats of the compact events, one walklex and one read of each sender's newest event, with REST
-reads of the template store and the configuration, give a digest of what a rebuild reads and
-leaves written; when it equals the one the last rebuild recorded, nothing is rebuilt. A new day
-always rebuilds, so names that stop being carried leave within a day. "Rebuild Field
+one tstats of the compact events, one walklex over the buckets that hold events of the last 7
+days and reads of each sender's newest event, over the seconds of those events alone, with
+REST reads of the template store and the configuration, give a digest of what a rebuild reads and leaves written; when it equals the one the last rebuild recorded, nothing is rebuilt. A new day always
+rebuilds. "Rebuild Field
 Replay When New" runs `| tenxreplay only_new=true` every five minutes over the last ten: one
-tstats and one read of tenx_replay.conf, and a full rebuild over the last 7 days only when an
+tstats and one read of tenx_replay.conf, and a rebuild over the last 7 days only when an
 original sourcetype, or a sourcetype with a source, host or index, appears that the written
 replay does not cover. (The template consumer cannot do this check: a template record holds
 only the hash and the template text, not the sourcetype of the events that use it.)
@@ -97,6 +105,8 @@ tenx_util.setup_logger('tenx_replay_command', logging.INFO)
 MACRO = 'tenx-replay'
 # The extraction `tx` runs (macros.conf [tenx-extract]).
 TX_EXTRACT = 'tenx-extract'
+# The compact events (macros.conf [tenx-events]).
+EVENTS_MACRO = 'tenx-events'
 CONF = 'tenx_replay'
 # default/savedsearches.conf: rewrites every managed compiled alert whose compiled text changed.
 RECOMPILE_SEARCH = 'Recompile Compiled Alerts'
@@ -115,6 +125,8 @@ EVERY_OTHER = '*'
 NO_NAME = 'tenx_no_name'
 # Senders (index, host, source, sourcetype) per search that reads the most recent event of each.
 SENDERS_PER_SEARCH = 200
+# The widest span, in seconds, of the newest event times of the senders one search reads.
+SENDER_SPAN_SECONDS = 60
 # Field names per tstats that counts which of them the compact events carry.
 COUNTED_PER_SEARCH = 400
 # Every event date: from the epoch, with no end (an end of 'now' leaves out events dated ahead).
@@ -185,6 +197,9 @@ class TenxReplayCommand(GeneratingCommand):
 	by_index_time = Option(require=False, validate=validators.Boolean(), default=False)
 	# Rebuild only when what a rebuild reads changed since the last rebuild run with it (_state, _record_state).
 	skip_unchanged = Option(require=False, validate=validators.Boolean(), default=False)
+	# Read the lexicons of every bucket of the compact indexes and count every name over every compact event,
+	# instead of over those indexed since the last recorded count (_indexed_fields).
+	full = Option(require=False, validate=validators.Boolean(), default=False)
 	# (earliest, latest) of the index-time range while by_index_time is set (see generate).
 	index_range = None
 
@@ -255,54 +270,88 @@ class TenxReplayCommand(GeneratingCommand):
 			self._rest(self._ns('configs/conf-transforms?count=0')).get('entry', []))
 
 	def _indexed_fields(self, earliest, latest, named=(), groups=(), indexes=(), sampled=frozenset(), began=None,
-						now=None):
+						now=None, record=None, whole=False):
 		"""
 		(every indexed field name of the compact events, the names declared indexed,
 		{original sourcetype: the indexed fields of its compact events}).
 
 		The first is what the prefilter must not narrow on (builder.fields_not_in_text): fields.conf
-		INDEXED = true, and the names that tstats can count over all compact events among the indexed field
-		names of the `indexes` that hold them (_lexicon_fields), those of a sample of the compact events of
-		each (original sourcetype, index) in `groups` (_sample_fields), those tenx-extract holds already, and
-		`named`. The replay's clearing step keeps the second on every replayed event and the
-		third per original sourcetype (builder.build keep_by_sourcetype), counted over the events the
-		replay works on, those carrying tenx_sourcetype. The lexicon and the counts read all time, as a
-		covered sourcetype is kept once set: counted over the time range alone, the names of compact events
-		indexed before it would be lost, and `extract` would add a second value to each of them. An indexed field one sender writes for one
-		sourcetype is then no reason to keep the field of the same name that Splunk set on another
-		sourcetype's compact events when it read them.
+		INDEXED = true, and the names that tstats counts on the compact events among those of a sample of
+		the compact events of each (original sourcetype, index) in `groups` (_sample_fields), those
+		tenx-extract holds already, `named`, those of `record`, and the indexed field names of the `indexes` that hold
+		compact events (_lexicon_fields), read from the buckets that hold events of the last SAMPLE_VALID_SECONDS
+		(their whole lexicons). The replay's clearing step keeps the
+		second on every replayed event and the third per original sourcetype (builder.build
+		keep_by_sourcetype), counted over the events the replay works on, those carrying tenx_sourcetype.
+		An indexed field one sender writes for one sourcetype is then no reason to keep the field of the
+		same name that Splunk set on another sourcetype's compact events when it read them.
+
+		`record` (builder.parse_counted) holds what earlier counts found, so a name stays once counted:
+		the names of `record` are counted over the compact events indexed since its count
+		(COUNT_OVERLAP_SECONDS before it), a name new to it over those indexed in the last
+		SAMPLE_VALID_SECONDS, the range the samples read, and the counts are added to it. Without a record,
+		or with `whole`, the lexicons of every bucket are read and every name is counted over every compact
+		event. Sets self.counted to the record this run leaves.
 		"""
+		at = time.time() if now is None else now
 		declared = set()
 		for entry in self._rest(self._ns('configs/conf-fields?count=0')).get('entry', []):
 			if str(entry.get('content', {}).get('INDEXED', '')).strip().lower() in ('1', 'true'):
 				declared.add(entry['name'])
 		names = set(declared)
-		by_sourcetype = {}
-		# A name tenx-extract holds already stays while tstats still counts it, so a field of a template a later
-		# sample misses is not dropped.
-		seen = (self._lexicon_fields(*ALL_TIME, indexes=indexes) | self._sample_fields(earliest, latest, groups, sampled, began, now)
-				| set(named) | set(builder.tx_extract_names(self._tx_extract_definition())))
+		whole = whole or record is None
+		known = (record or {}).get('names') or {}
+		seen = self._lexicon_fields(*(ALL_TIME if whole else self._recent(at)), indexes=indexes)
+		seen |= (self._sample_fields(earliest, latest, groups, sampled, began, now) | set(named)
+				 | set(builder.tx_extract_names(self._tx_extract_definition())) | set(known))
 		candidates = sorted(seen - set(builder.DEFAULT_KEEP) - set(builder.SPLUNK_COMPUTED))
 		candidates = [c for c in candidates if not c.startswith(('_', 'tenx_', 'date_')) and '"' not in c
 					  and '\\' not in c and builder.safe_text(c)]
-		for at in range(0, len(candidates), COUNTED_PER_SEARCH):
-			chunk = candidates[at:at + COUNTED_PER_SEARCH]
-			funcs = ', '.join('dc("%s") as f%d' % (c, n) for n, c in enumerate(chunk))
-			counts = self._oneshot('| tstats %s where %s' % (funcs, self._events(all_time=True)), *ALL_TIME)
-			row = counts[0] if counts else {}
-			names.update(c for n, c in enumerate(chunk) if str(row.get('f%d' % n, '0')) not in ('0', ''))
-			for row in self._oneshot('| tstats %s where %s by %s' % (
-					funcs, self._events(all_time=True), builder.CARRIER_FIELD), *ALL_TIME):
-				st = row.get(builder.CARRIER_FIELD)
-				if st:
-					by_sourcetype.setdefault(st, set()).update(
-						c for n, c in enumerate(chunk) if str(row.get('f%d' % n, '0')) not in ('0', ''))
+		if whole:
+			counted = builder.merge_counted(None, candidates, *self._count(candidates, None))
+		else:
+			since = record['through'] - builder.COUNT_OVERLAP_SECONDS
+			old = [c for c in candidates if c in known]
+			new = [c for c in candidates if c not in known]
+			counted = builder.merge_counted(record, old, *self._count(old, since))
+			counted = builder.merge_counted(counted, new, *self._count(new, min(since, int(at) - SAMPLE_VALID_SECONDS)))
+		self.counted = counted
+		carried, by_sourcetype = builder.counted_fields(counted)
+		names.update(carried)
 
 		def usable(found):
 			# Splunk's own fields.conf lists its default fields; those are kept anyway.
 			return sorted(n for n in found if n not in builder.DEFAULT_KEEP and n not in builder.SPLUNK_COMPUTED
 						  and '*' not in n and '::' not in n and not n.startswith(('_', 'tenx_', 'date_')))
 		return usable(names), usable(declared), dict((st, usable(found)) for st, found in by_sourcetype.items())
+
+	def _count(self, names, since):
+		"""
+		(the names of `names` some compact event carries, {original sourcetype: the names its compact events carry}),
+		counted with two tstats per COUNTED_PER_SEARCH names over the compact events indexed from `since` (an epoch),
+		of every event date, or over every compact event when `since` is None.
+		"""
+		events = self._events(all_time=True)
+		if since is not None:
+			events += ' ' + builder.index_time_terms(since, None)
+		carried, by_st = set(), {}
+		for at in range(0, len(names), COUNTED_PER_SEARCH):
+			chunk = names[at:at + COUNTED_PER_SEARCH]
+			funcs = ', '.join('dc("%s") as f%d' % (c, n) for n, c in enumerate(chunk))
+			counts = self._oneshot('| tstats %s where %s' % (funcs, events), *ALL_TIME)
+			row = counts[0] if counts else {}
+			carried.update(c for n, c in enumerate(chunk) if str(row.get('f%d' % n, '0')) not in ('0', ''))
+			for row in self._oneshot('| tstats %s where %s by %s' % (funcs, events, builder.CARRIER_FIELD), *ALL_TIME):
+				st = row.get(builder.CARRIER_FIELD)
+				if st:
+					by_st.setdefault(st, set()).update(
+						c for n, c in enumerate(chunk) if str(row.get('f%d' % n, '0')) not in ('0', ''))
+		return carried, by_st
+
+	@staticmethod
+	def _recent(now):
+		"""The event-time range whose buckets the scheduled walklex reads: the last SAMPLE_VALID_SECONDS, with no end."""
+		return str(int(now) - SAMPLE_VALID_SECONDS), None
 
 	def _lexicon_fields(self, earliest, latest, indexes):
 		"""
@@ -369,6 +418,26 @@ class TenxReplayCommand(GeneratingCommand):
 		else:
 			self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.SAMPLED_STANZA, safe=''))), want)
 
+	def _write_counted(self, have, exists, now):
+		"""Records self.counted in [tenx:sampled] when builder.counted_changed says so; a failed write is logged."""
+		want = builder.counted_value(self.counted, now, self.events_digest)
+		if not builder.counted_changed(have, want):
+			return
+		try:
+			if exists:
+				self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.SAMPLED_STANZA, safe=''))),
+						   {builder.COUNTED_KEY: want})
+			else:
+				self._rest(self._ns('configs/conf-%s' % CONF), {'name': builder.SAMPLED_STANZA, builder.COUNTED_KEY: want})
+		except Exception as e:
+			self.logger.warning("tenxreplay: could not record the indexed field names counted (%s); the next run counts "
+								"from the last record", e)
+
+	def _count_record(self):
+		"""The count record of [tenx:sampled] (builder.parse_counted) for the current `tenx-events`; None when there is none."""
+		self.events_digest = digest(self._macro_definition(EVENTS_MACRO))
+		return builder.parse_counted(self._sampled_record().get(builder.COUNTED_KEY), self.events_digest)
+
 	def _sample_fields(self, earliest, latest, groups=(), sampled=frozenset(), began=None, now=None):
 		"""
 		The field names of a sample of the compact events: one event of each template and sender among the
@@ -401,16 +470,18 @@ class TenxReplayCommand(GeneratingCommand):
 		senders = self.__dict__.get('senders_read', {}).get((earliest, latest))
 		if senders is None:
 			senders = self._sender_names(self._oneshot(
-				'| tstats max(_time) as t where %s by index host source sourcetype' % self._events(), earliest, latest),
-				earliest, latest)
+				'| tstats max(_time) as t where %s by index host source sourcetype' % self._events(), earliest, latest))
 		found.update(senders)
 		found.discard(None)
 		return found
 
-	def _sender_names(self, rows, earliest, latest):
-		"""The field names of the newest event of each sender in `rows` (index, host, source, sourcetype, t)."""
+	def _sender_names(self, rows):
+		"""
+		The field names of the newest event of each sender in `rows` (index, host, source, sourcetype, t). One
+		search reads the senders whose newest events fall within SENDER_SPAN_SECONDS, over those seconds alone.
+		"""
 		found = set()
-		clauses = []
+		senders = []
 		for r in rows:
 			values = [r.get(k) for k in ('index', 'host', 'source', 'sourcetype')]
 			try:
@@ -418,12 +489,18 @@ class TenxReplayCommand(GeneratingCommand):
 			except (TypeError, ValueError):
 				continue
 			if all(v and builder.safe_text(v) for v in values):
-				clauses.append('(index=%s host=%s source=%s sourcetype=%s earliest=%d latest=%d)' % (
-					tuple(builder.spl_string(v) for v in values) + (t, t + 1)))
-		for n in range(0, len(clauses), SENDERS_PER_SEARCH):
+				senders.append((t, '(index=%s host=%s source=%s sourcetype=%s earliest=%d latest=%d)' % (
+					tuple(builder.spl_string(v) for v in values) + (t, t + 1))))
+		senders.sort()
+		batches = []
+		for t, clause in senders:
+			if not batches or len(batches[-1]) == SENDERS_PER_SEARCH or t - batches[-1][0][0] > SENDER_SPAN_SECONDS:
+				batches.append([])
+			batches[-1].append((t, clause))
+		for batch in batches:
 			found.update(r.get('field') for r in self._oneshot(
 				'search %s (%s) | dedup index host source sourcetype | fieldsummary | fields field' % (
-					self._events(), ' OR '.join(clauses[n:n + SENDERS_PER_SEARCH])), earliest, latest))
+					self._events(), ' OR '.join(c for _, c in batch)), str(batch[0][0]), str(batch[-1][0] + 1)))
 		found.discard(None)
 		return found
 
@@ -438,10 +515,11 @@ class TenxReplayCommand(GeneratingCommand):
 		"""
 		What a rebuild over this time range reads, as a dict: the (index, host, source, sourcetype, original
 		sourcetype) groups of the compact events, with their original sourcetypes and indexes ranked by event count;
-		the indexed field names of their indexes' lexicons and of each sender's newest event; the templates stored
-		since the last sample; a digest of the configuration the replay is built from; and the day. None when the
-		templates stored since the last sample cannot be listed. The lexicon and sender names are kept for the
-		rebuild that may follow, which then does not read them again.
+		the indexed field names of the lexicons of their indexes' buckets that hold events of the last
+		SAMPLE_VALID_SECONDS, and the field names of each sender's newest event; the templates stored since the last
+		sample; a digest of the configuration the replay is built from; and the day. None when the templates stored
+		since the last sample cannot be listed. The lexicon and sender names are kept for the rebuild that may
+		follow, which then does not read them again.
 		"""
 		try:
 			began = float(self._sampled_record().get('began'))
@@ -465,12 +543,12 @@ class TenxReplayCommand(GeneratingCommand):
 			if st != NO_CARRIER:
 				by_st[st] = by_st.get(st, 0) + count
 		names = self._sender_names([dict(zip(('index', 'host', 'source', 'sourcetype'), k), t=t)
-									for k, t in sorted(senders.items())], earliest, latest)
+									for k, t in sorted(senders.items())])
 		self.__dict__.setdefault('senders_read', {})[(earliest, latest)] = names
 		ranked = lambda counts: [k for k, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 		return {'day': builder.day_of(now), 'by_index_time': bool(self.by_index_time), 'all_time': (earliest, latest) == ALL_TIME,
 				'groups': sorted(groups), 'sourcetypes': ranked(by_st), 'indexes': ranked(by_ix),
-				'lexicon': sorted(self._lexicon_fields(*ALL_TIME, indexes=by_ix)), 'senders': sorted(names),
+				'lexicon': sorted(self._lexicon_fields(*self._recent(now), indexes=by_ix)), 'senders': sorted(names),
 				'templates': sorted(new), 'config': self._config_digest()}
 
 	def _config_digest(self):
@@ -730,9 +808,13 @@ class TenxReplayCommand(GeneratingCommand):
 	def _tx_extract_definition(self):
 		"""The definition of tenx-extract as written now; None when it cannot be read."""
 		try:
-			current = self._rest(self._ns('configs/conf-macros/%s' % urllib.parse.quote(TX_EXTRACT, safe='')))
+			return self._macro_definition(TX_EXTRACT)
 		except (OSError, ValueError):
 			return None
+
+	def _macro_definition(self, name):
+		"""The definition of the macro `name` as this app sees it."""
+		current = self._rest(self._ns('configs/conf-macros/%s' % urllib.parse.quote(name, safe='')))
 		return current.get('entry', [{}])[0].get('content', {}).get('definition')
 
 	def _write_tx_extract(self, definition):
@@ -771,11 +853,16 @@ class TenxReplayCommand(GeneratingCommand):
 		if tx_extract is not None:
 			changed += self._write_tx_extract(tx_extract)
 		# The names a sample found are kept only in tenx-extract, so a sample counts once it is written there.
+		sampled = builder.SAMPLED_STANZA in existing
 		if getattr(self, 'sampled_pairs', None) is not None and not getattr(self, 'tx_extract_failed', False):
 			try:
 				self._write_sampled(existing.get(builder.SAMPLED_STANZA), self.sampled_pairs, now or time.time())
+				sampled = True
 			except Exception as e:
 				self.logger.warning("tenxreplay: could not record the sampled pairs (%s); the next run samples them again", e)
+		if getattr(self, 'counted', None) is not None:
+			self._write_counted((existing.get(builder.SAMPLED_STANZA) or {}).get(builder.COUNTED_KEY), sampled,
+								now or time.time())
 		infos = self._recorded_infos(replay, units or {}, failed)
 		for st, info in infos.items():
 			seen = cov.get(st)
@@ -903,7 +990,7 @@ class TenxReplayCommand(GeneratingCommand):
 
 	def generate(self):
 		self.rewrite_changed, self.dispatched = [], []
-		self.sampled_pairs, self.tx_extract_failed = None, False
+		self.sampled_pairs, self.tx_extract_failed, self.counted = None, False, None
 		earliest, latest = self._time_range()
 		self.index_range = None
 		first = False
@@ -943,7 +1030,7 @@ class TenxReplayCommand(GeneratingCommand):
 				earliest, latest = self.lookback, None
 		now = time.time()
 		state = None
-		if self.skip_unchanged and self.apply and not self.only_new:
+		if self.skip_unchanged and self.apply and not self.only_new and not self.full:
 			try:
 				state = self._state(earliest, latest, now)
 				if state is not None and self._sampled_record().get(STATE_KEY) == self._state_digest(state):
@@ -991,7 +1078,7 @@ class TenxReplayCommand(GeneratingCommand):
 											 transforms, lookups)
 			keep_all, keep, keep_by_st = self._indexed_fields(
 				earliest, latest, named, groups=[(r[0], r[4]) for r in rows if r[3]], indexes=set(compact_ix) | carrier_ix,
-				sampled=sampled, began=began, now=now)
+				sampled=sampled, began=began, now=now, record=self._count_record(), whole=self.full)
 			not_raw = self._indexed_value_false()
 			renamed = self._renamed(earliest, latest)
 		except Exception as e:

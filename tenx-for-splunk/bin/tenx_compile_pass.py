@@ -20,10 +20,11 @@ A skipped search is left as written and not listed on Health.
 
 Each other search is compiled as the /tenx-alert endpoint compiles it (tenx_alert_compiler, in the search's app), and:
 - NATIVE, clean or flagged only for review codes the pass applies (tenx_alert_persist.auto_applicable): its
-  tenx_original_search, tenx_compiled_search, tenx_confirmed_review and tenx_auto_compile = applied are written
-  first, then its search, through the REST endpoints of the saved search's app, in the namespace of its own scope
-  (nobody's for a search shared with its app or every app, its owner's for a private one; a private copy and a
-  shared search of one name are two searches). The Recompile Compiled Alerts pass keeps it current from then on. When the search write fails, the four keys are cleared again.
+  tenx_original_search, tenx_compiled_search, tenx_confirmed_review, tenx_shipped_search (ShippedSearches) and
+  tenx_auto_compile = applied are written first, then its search, through the REST endpoints of the saved search's
+  app, in the namespace of its own scope (nobody's for a search shared with its app or every app, its owner's for a
+  private one; a private copy and a shared search of one name are two searches). The Recompile Compiled Alerts pass
+  keeps it current from then on. When the search write fails, the keys are cleared again.
 - PASSTHROUGH without a review: left as written (passed).
 - NATIVE with another review code, PASSTHROUGH that names or reads compact events, and REJECTED: left as written
   and listed, with the reason, in the record LISTED_KEY of tenx_kv_state, which Health shows.
@@ -33,12 +34,19 @@ The pass takes the recompile pass's lock (tenx_recompile_pass.PassLock), so the 
 scheduled, ends after listing the searches when nothing it reads changed since its last full pass
 (tenx_recompile_pass.LastPass, record RECORD_KEY).
 
+When the app of a search the pass compiled ships a new text for it (tenx_alert_persist.shipped_update), the
+Recompile Compiled Alerts pass compiles that text as a first compile does (update_shipped), and this pass leaves the
+search to it.
+
 restore() puts tenx_original_search back as the search of every search the pass compiled, or of one named
-search, clears the other three keys and sets tenx_auto_compile = off, so the pass leaves that search as written.
+search, or the text its app ships now when that is new, clears the other keys and sets tenx_auto_compile = off, so
+the pass leaves that search as written. A search put back as its app ships it keeps tenx_shipped_search, and
+Recompile Compiled Alerts writes a later shipped text as written (tenx_alert_persist.restored_update).
 """
 
 import fnmatch
 import logging
+import os
 import re
 import time
 import urllib.parse
@@ -49,6 +57,7 @@ import tenx_kv_intf
 import tenx_recompile_pass
 import tenx_replay_builder
 import tenx_util
+from tenx_search_report import read_conf_text
 from tenx_alert_compiler import AlertStrategy, COMPILE_FAILED
 from tenx_search_builder import ResolvedState, _spl_value
 
@@ -99,7 +108,7 @@ RESTORED = 'restored'
 KEPT = 'edited by hand, kept'
 
 METADATA_KEYS = (persist.ORIGINAL_SEARCH_KEY, persist.COMPILED_SEARCH_KEY, persist.CONFIRMED_REVIEW_KEY,
-	persist.AUTO_COMPILE_KEY)
+	persist.SHIPPED_KEY, persist.AUTO_COMPILE_KEY)
 LISTED_FIELDS = ('enableSched', 'disabled', 'auto_summarize', 'dispatch.earliest_time')
 
 
@@ -126,6 +135,51 @@ def list_savedsearches(server_connection):
 			stanza[key] = content.get(key, '') or ''
 		stanzas.append(stanza)
 	return stanzas
+
+
+class ShippedSearches:
+	"""
+	The search an app ships for a saved search shared with its app or every app: the `search` of its stanza in the
+	app's default/savedsearches.conf, in the folder that holds this app. None for a private search, or when the
+	app ships no such stanza or its file cannot be read. Each app's file is read once.
+	"""
+
+	def __init__(self, apps_dir=None):
+		self.apps_dir = apps_dir or os.path.dirname(tenx_recompile_pass.apphome)
+		self._apps = {}
+		self._scope = None
+
+	def _read(self, app):
+		path = os.path.join(self.apps_dir, app, 'default', 'savedsearches.conf')
+		try:
+			with open(path, encoding='utf-8-sig') as f:
+				return read_conf_text(f.read())
+		except FileNotFoundError:
+			return {}
+		except (OSError, UnicodeDecodeError) as e:
+			logger.warning("The searches {} ships were not read ({}).".format(app, e))
+			return {}
+
+	def text(self, stanza):
+		app = stanza.get('app') or ''
+		if _namespace(stanza) != 'nobody' or not app or app in ('.', '..') or '/' in app or os.sep in app:
+			return None
+		if app not in self._apps:
+			self._apps[app] = self._read(app)
+		search = (self._apps[app].get(stanza.get('name')) or {}).get('search') or ''
+		return search if search.strip() else None
+
+	def digest(self, stanza):
+		"""The SHIPPED_KEY value of a stanza: the digest of the text its app ships, empty when it ships none."""
+		text = self.text(stanza)
+		return persist.text_digest(text) if text else ''
+
+	def apply(self, server_connection, compiler, stanza, text, lock=None):
+		"""update_shipped for the Recompile Compiled Alerts pass, with one Scope for the pass."""
+		if self._scope is None:
+			builder = getattr(compiler, 'builder', None)
+			self._scope = Scope(getattr(builder, 'tenx_config', None), getattr(builder, 'search_manager', None))
+		return update_shipped(server_connection, compiler, stanza, text, lock, self._scope)
 
 
 def source_of(stanza):
@@ -292,11 +346,11 @@ def _conf_url(stanza):
 	return tenx_alert_recompile.conf_savedsearches_url(_namespace(stanza), stanza['name'], stanza['app'])
 
 
-def write_compiled(server_connection, stanza, result):
-	"""Writes the four keys, then the compiled search; when the search write fails, clears the keys and raises."""
+def write_compiled(server_connection, stanza, result, shipped=''):
+	"""Writes the keys, then the compiled search; when the search write fails, clears the keys and raises."""
 	confirmed = persist.confirmation(result) if result.needs_review else ''
 	server_connection.post(_conf_url(stanza), persist.build_tenx_metadata(
-		result.original_search, result.compiled_search, confirmed, persist.AUTO_APPLIED))
+		result.original_search, result.compiled_search, confirmed, persist.AUTO_APPLIED, shipped or ''))
 	try:
 		server_connection.post(_search_url(stanza), {'search': result.compiled_search})
 	except Exception:
@@ -314,10 +368,10 @@ def row(stanza, action, strategy='', reason='', codes=()):
 		'name': stanza.get('name', ''), 'strategy': strategy, 'action': action, 'reason': reason or '', 'review_codes': ','.join(codes)}
 
 
-def compile_one(server_connection, compiler, stanza, source, dry_run=False, lock=None, scope=None):
+def compile_one(server_connection, compiler, stanza, source, dry_run=False, lock=None, scope=None, shipped=''):
 	"""
 	Compiles one search and acts on the result (see above); returns its row. scope (Scope) skips a search that cannot
-	read compact events. Raises LockLost from lock.renew().
+	read compact events; shipped is written as SHIPPED_KEY. Raises LockLost from lock.renew().
 	"""
 	try:
 		result = compiler.compile(source, app=stanza['app'])
@@ -340,12 +394,34 @@ def compile_one(server_connection, compiler, stanza, source, dry_run=False, lock
 	if lock is not None:
 		lock.renew()
 	try:
-		write_compiled(server_connection, stanza, result)
+		write_compiled(server_connection, stanza, result, shipped)
 	except Exception as e:
 		logger.warning("Compile Scheduled Searches: {} ({}, {}) not written - {}".format(
 			stanza['name'], stanza['app'], stanza['owner'], e))
 		return row(stanza, ERROR, strategy, 'not written: {}'.format(e), codes)
 	return row(stanza, COMPILED, strategy, result.reason, codes)
+
+
+def update_shipped(server_connection, compiler, stanza, text, lock=None, scope=None):
+	"""
+	Compiles `text`, the new search the app of a compiled search ships (persist.shipped_update), as compile_one does.
+	A compile the pass does not write leaves `text` as the search, with SHIPPED_KEY its digest, and this pass then
+	compiles it as a search edited by hand. A compile to retry, or one that fails, writes nothing. Returns the row.
+	"""
+	shipped = persist.text_digest(text)
+	done = compile_one(server_connection, compiler, stanza, text, lock=lock, scope=scope, shipped=shipped)
+	if done['action'] in (COMPILED, RETRY, ERROR):
+		return done
+	if lock is not None:
+		lock.renew()
+	try:
+		server_connection.post(_search_url(stanza), {'search': text})
+		server_connection.post(_conf_url(stanza), {persist.SHIPPED_KEY: shipped})
+	except Exception as e:
+		logger.warning("Recompile Compiled Alerts: the search {} ships for {} ({}) was not written - {}".format(
+			stanza['app'], stanza['name'], stanza['owner'], e))
+		return dict(done, action=ERROR, reason='not written: {}'.format(e))
+	return done
 
 
 def record_listed(server_connection, rows, now):
@@ -358,11 +434,13 @@ def record_listed(server_connection, rows, now):
 		logger.warning("Compile Scheduled Searches: the list of searches left as written was not stored.")
 
 
-def compile_scheduled(server_connection, compiler, last=None, lock=None, dry_run=False, now=None, pick=None):
+def compile_scheduled(server_connection, compiler, last=None, lock=None, dry_run=False, now=None, pick=None,
+		shipped=None):
 	"""
 	One pass (see above). Returns (summary, rows): summary['pass'] is 'full', 'skipped' (nothing changed, `last`),
 	'busy' (the lock is another pass's), 'stopped' (the lock was lost) or 'dry run' (nothing written). pick (picker())
-	limits the pass to some searches; such a pass records nothing in tenx_kv_state.
+	limits the pass to some searches; such a pass records nothing in tenx_kv_state. shipped (ShippedSearches) gives
+	the text each app ships.
 	"""
 	now = time.time() if now is None else now
 	summary = {'pass': 'dry run' if dry_run else 'full', 'note': ''}
@@ -391,8 +469,10 @@ def compile_scheduled(server_connection, compiler, last=None, lock=None, dry_run
 				if splunk_app(stanza.get('app')):
 					rows.append(row(stanza, SKIPPED, reason=SKIP_APP))
 					continue
+				if shipped is not None and persist.shipped_update(stanza, shipped.text(stanza)) is not None:
+					continue
 				rows.append(compile_one(server_connection, compiler, stanza, source, dry_run,
-					None if dry_run else lock, scope))
+					None if dry_run else lock, scope, shipped.digest(stanza) if shipped is not None else ''))
 		except tenx_recompile_pass.LockLost as e:
 			summary['pass'], summary['note'] = 'stopped', str(e)
 			return summary, rows
@@ -413,11 +493,13 @@ def compile_scheduled(server_connection, compiler, last=None, lock=None, dry_run
 			lock.release()
 
 
-def restore(server_connection, name=None, app=None, lock=None, pick=None):
+def restore(server_connection, name=None, app=None, lock=None, pick=None, shipped=None):
 	"""
 	Puts tenx_original_search back as the search of every search the pass compiled (those pick() keeps, when given),
-	or of the managed searches named `name` (in `app` when given), clears the other three keys and sets
-	tenx_auto_compile = off. A search edited by hand since it was compiled keeps its text. Returns (summary, rows).
+	or of the managed searches named `name` (in `app` when given), clears the other keys and sets
+	tenx_auto_compile = off. Where its app ships a new text for it (shipped, ShippedSearches), that text is put back,
+	and a search put back as its app ships it keeps SHIPPED_KEY. A search edited by hand since it was compiled keeps
+	its text. Returns (summary, rows).
 	"""
 	summary = {'pass': 'restore', 'note': ''}
 	rows = []
@@ -437,13 +519,19 @@ def restore(server_connection, name=None, app=None, lock=None, pick=None):
 				lock.renew()
 			live = (stanza.get('search') or '').strip()
 			action = RESTORED
+			as_shipped = persist.written_as_shipped(stanza)
+			back = persist.shipped_update(stanza, shipped.text(stanza) if shipped is not None else None)
+			back = (back or (live if as_shipped else original)).strip()
+			keys = _cleared(persist.AUTO_OFF)
 			try:
-				if original and live != original:
-					if persist.is_drifted(stanza):
+				if back and live != back:
+					if persist.is_drifted(stanza) and not as_shipped:
 						action = KEPT
 					else:
-						server_connection.post(_search_url(stanza), {'search': original})
-				server_connection.post(_conf_url(stanza), _cleared(persist.AUTO_OFF))
+						server_connection.post(_search_url(stanza), {'search': back})
+				if action == RESTORED and back and shipped is not None and persist.text_digest(back) == shipped.digest(stanza):
+					keys[persist.SHIPPED_KEY] = persist.text_digest(back)
+				server_connection.post(_conf_url(stanza), keys)
 			except Exception as e:
 				logger.warning("Compile Scheduled Searches: {} ({}, {}) not restored - {}".format(
 					stanza['name'], stanza['app'], stanza['owner'], e))
