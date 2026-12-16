@@ -12,8 +12,9 @@ in one pass over the pairs, and one generic transform reads every name written i
 with ~( fails each of them at its first character.
 
 An event whose id is followed by ! (~(ID![ TS]( KEY|VALUE)*) is marked: the engine marks the templates its
-compactFieldsIndexed option selects. The search-time rules read unmarked events. The index-time rules read marked
-events while Splunk indexes them, and write each pair as an indexed field, so tstats reads it.
+compactFieldsIndexed option selects. The search-time pair rules read unmarked events. The index-time rules read marked
+events while Splunk indexes them, and write each pair as an indexed field, so tstats reads it. The search-time rules
+that derive further fields from the pairs (Windows, Sysmon, classic) read both.
 """
 import os
 import re
@@ -36,6 +37,7 @@ SECOND_CLASSES = ('0-9', 'A-M', 'N-Z')
 # \A rather than ^: Splunk compiles search-time regexes in multiline mode, where ^ leaves a regex unanchored.
 HEAD = r'\A~\([A-Za-z0-9]{10}(?: [0-9][0-9.]*)?'
 LABELLED = r'^~\('
+MARKED = r'^~\([A-Za-z0-9]{10}!'
 # The character between a key and its value. Splunk breaks words on it, so a search for a value finds it alone.
 SEP = '|'
 S = re.escape(SEP)
@@ -49,6 +51,10 @@ VALUE = r'"?(%s)"?(?= |$)' % VALUE_BODY
 # A marked event's head: the search-time head fails on the mark, so they never read a marked event.
 MARK_CHAR = '!'
 HEAD_MARKED = r'\A~\([A-Za-z0-9]{10}%s(?: [0-9][0-9.]*)?' % MARK_CHAR
+# The head of the rules that derive further fields from the pairs (the Windows, Sysmon and classic rules below): they
+# read marked and unmarked events alike. On a marked event the pairs are indexed fields, and a derived rule's value for
+# a name the event already has is dropped, or added under MV_ADD, as for a field an earlier search-time rule gave.
+DERIVED_HEAD = r'\A~\([A-Za-z0-9]{10}%s?(?: [0-9][0-9.]*)?' % MARK_CHAR
 
 # Where the rules apply: the app's compact sourcetype and the sourcetypes of the shipped field profiles.
 STANZAS = ('tenx_encoded', 'XmlWinEventLog', 'fortigate_traffic', 'fortigate_utm', 'WinEventLog', 'stream:dns', 'stream:ip',
@@ -376,7 +382,7 @@ def windows_xml_regex(codes):
 			guard = r'(?!"?(?:%s))' % skip if skip else ''
 			branches.append(gate + walk + key_of(codes, name) + S + guard)
 		fields.append('(?=(?:%s)%s|)' % ('|'.join(branches), VALUE))
-	return HEAD + ''.join(fields)
+	return DERIVED_HEAD + ''.join(fields)
 
 
 def windows_xml_format():
@@ -386,7 +392,7 @@ def windows_xml_format():
 def registry_value_regex(codes):
 	"""A quoted Details value of the form TYPE (DATA): TYPE in $1, DATA in $2, as the add-on's two regexes read it."""
 	walk = r'(?>%s)*? ' % PAIR
-	return HEAD + walk + key_of(codes, 'Details') + r'%s"(\w+)\s\((%s+)\)"(?= %s%s|$)' % (S, BODY, ANY_KEY, S)
+	return DERIVED_HEAD + walk + key_of(codes, 'Details') + r'%s"(\w+)\s\((%s+)\)"(?= %s%s|$)' % (S, BODY, ANY_KEY, S)
 
 
 def classic_names(codes):
@@ -451,7 +457,7 @@ def classic_keys_regex(codes):
 	skip = r'(?>%s| %s%s""(?= %s%s|$))*+' % (pair_not_of(every), every, S, ANY_KEY, S)
 	value = len(groups) + 1
 	pairs = '|'.join('%s%s"?((?%d))' % (keys_of(codes, names), S, value) for _, names in groups)
-	return r'(?:%s|\G)%s (?:%s)"?(?= |$)(?(DEFINE)(%s))' % (HEAD, skip, pairs, VALUE_BODY)
+	return r'(?:%s|\G)%s (?:%s)"?(?= |$)(?(DEFINE)(%s))' % (DERIVED_HEAD, skip, pairs, VALUE_BODY)
 
 
 def classic_keys_format(codes):
@@ -462,7 +468,7 @@ def classic_section_regex(codes, heading, fields, skipped):
 	"""One group per field: the value of the first of its keys in the section of the first heading."""
 	sections = sections_ending_with(codes, heading)
 	names = [n for n in classic_names(codes) if section_of(n) in sections]
-	out = HEAD + ('(?!%s)' % event_code_in(codes, skipped) if skipped else '') + first_in_sections(codes, sections)
+	out = DERIVED_HEAD + ('(?!%s)' % event_code_in(codes, skipped) if skipped else '') + first_in_sections(codes, sections)
 	for _, keys in fields:
 		branches = []
 		for section in sections:
@@ -477,25 +483,25 @@ def classic_section_regex(codes, heading, fields, skipped):
 def classic_security_id_regex(codes, headings):
 	"""The first Security ID at or after the first heading, up to a backslash or |, which may be empty."""
 	sections = sections_ending_with(codes, '(?:%s)_*' % '|'.join(headings))
-	return (HEAD + first_in_sections(codes, sections) + r'(?>%s)*? %s%s"?((?<=%s")[^"\\|]*|(?<=%s)[^\\| ]*)'
+	return (DERIVED_HEAD + first_in_sections(codes, sections) + r'(?>%s)*? %s%s"?((?<=%s")[^"\\|]*|(?<=%s)[^\\| ]*)'
 			% (PAIR, keys_of(codes, ending_with(codes, 'Security_ID')), S, S, S))
 
 
 def classic_first_after_regex(codes, heading, key, skipped):
 	"""The value up to its first white space of the first key at or after the first heading."""
 	gate = '(?!%s)' % event_code_in(codes, skipped) if skipped else ''
-	return (HEAD + gate + first_in_sections(codes, sections_ending_with(codes, heading)) + r'(?>%s)*? %s%s"?((?<=%s")[^\s"]++|(?<=%s)%s++)'
+	return (DERIVED_HEAD + gate + first_in_sections(codes, sections_ending_with(codes, heading)) + r'(?>%s)*? %s%s"?((?<=%s")[^\s"]++|(?<=%s)%s++)'
 			% (PAIR, keys_of(codes, ending_with(codes, key)), S, S, S, BARE))
 
 
 def classic_last_regex(codes, event_codes, key):
-	return HEAD + '(?=%s)' % event_code_in(codes, event_codes) + r'(?:%s)* %s%s%s' % (PAIR, keys_of(codes, ending_with(codes, key)), S, VALUE)
+	return DERIVED_HEAD + '(?=%s)' % event_code_in(codes, event_codes) + r'(?:%s)* %s%s%s' % (PAIR, keys_of(codes, ending_with(codes, key)), S, VALUE)
 
 
 def classic_object_attrs_regex(codes):
 	"""The first Rule Name with a value."""
 	keys = keys_of(codes, ending_with(codes, 'Rule_Name'))
-	return HEAD + r'(?>%s| %s%s""(?= %s%s|$))*+ %s%s%s' % (pair_not_of(keys), keys, S, ANY_KEY, S, keys, S, VALUE)
+	return DERIVED_HEAD + r'(?>%s| %s%s""(?= %s%s|$))*+ %s%s%s' % (pair_not_of(keys), keys, S, ANY_KEY, S, keys, S, VALUE)
 
 
 def classic_privilege_regex(codes):
@@ -505,11 +511,11 @@ def classic_privilege_regex(codes):
 	"""
 	starting = [n for _, n in written(codes) if re.match(r'(?:Privileges|Assigned)(?:_|$)', key_part(n))]
 	exact = [n for n in starting if key_part(n) in ('Privileges', 'Assigned')]
-	return HEAD + r'(?>%s)*+ %s%s%s' % (pair_not_of(keys_of(codes, starting)), keys_of(codes, exact), S, VALUE)
+	return DERIVED_HEAD + r'(?>%s)*+ %s%s%s' % (pair_not_of(keys_of(codes, starting)), keys_of(codes, exact), S, VALUE)
 
 
 def classic_msad_regex(codes):
-	return HEAD + r'(?>%s)*? %s%s"?(4781|4912)"?(?= |$)' % (PAIR, key_of(codes, 'EventCode'), S)
+	return DERIVED_HEAD + r'(?>%s)*? %s%s"?(4781|4912)"?(?= |$)' % (PAIR, key_of(codes, 'EventCode'), S)
 
 
 def classic_transforms(codes):
@@ -562,14 +568,15 @@ def class_line(codes):
 def read_macro():
 	"""
 	`tx` and the search rewrite run it right after the expansion: it marks tenx_lr on a rebuilt labelled event read
-	under its original sourcetype, one of STANZAS. Such an event keeps the fields these rules gave it, and the field
-	replay leaves it as read. tenxreplay rewrites it for the stanzas with these rules that the running Splunk has
+	under its original sourcetype when that is one of STANZAS or the event is marked (MARKED), its pairs indexed
+	fields. Such an event keeps the fields these rules gave it, and the field replay leaves it as read. tenxreplay
+	rewrites it for the stanzas with these rules that the running Splunk has
 	(tenx_replay_builder.label_read_definition(), which writes the same text).
 	"""
 	read = '^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(STANZAS))
 	return ['[tenx-label-read]', 'definition = eval tenx_lr=if(match(tenx_compact_raw, "%s") AND _raw!=tenx_compact_raw AND '
-			'sourcetype==mvindex(tenx_sourcetype,0) AND match(sourcetype, "%s"), 1, null())' % (
-				LABELLED.replace('\\', '\\\\'), read.replace('\\', '\\\\'))]
+			'sourcetype==mvindex(tenx_sourcetype,0) AND (match(sourcetype, "%s") OR match(tenx_compact_raw, "%s")), 1, '
+			'null())' % tuple(x.replace('\\', '\\\\') for x in (LABELLED, read, MARKED))]
 
 
 def clear_macro(codes):

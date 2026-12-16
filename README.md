@@ -58,7 +58,7 @@ The template record of `DtwAbArubl` carries the rest of the text once, with the 
 
 Splunk indexes a compact event under the source's original sourcetype, with the indexed field `tenx_sourcetype`, which the licence counts as no bytes. Template records go to the `tenx_dml` index, and the app keeps them in its template store.
 
-**Indexed fields.** The Receiver writes `!` after the template id of a labelled event, `~(<id>! <epoch> ...`. The Receiver option `compactFieldsIndexed` sets which templates carry the mark: `all`, the default, `json` for the templates with a field read from JSON text, or `none`. Where the app parses a marked event, on the indexers or the heavy forwarder, it writes each pair as an indexed field under its name when the event's original sourcetype indexes its fields on raw events, as Splunk indexes the fields of a JSON source with `INDEXED_EXTRACTIONS = json`. `tstats` by those fields then reads the compact events as it reads the raw ones. The fields are read from the event text, which Splunk stores as the Receiver wrote it, without the `!` where the sourcetype does not index its fields. The app ships the list of those sourcetypes, `_json`, `csv`, `psv`, `tsv`, `iis` and `exchange`, and a site adds its own, such as the sourcetype its Kubernetes JSON logs are sent under, in a file an upgrade keeps (see [Indexed Fields by Sourcetype](tenx-for-splunk/README.md#indexed-fields-by-sourcetype)). Every other labelled event takes its fields at search time.
+**Indexed fields.** The Receiver writes `!` after the template id of a labelled event, `~(<id>! <epoch> ...`. The Receiver option `compactFieldsIndexed` sets which templates carry the mark: `all`, the default, `json` for the templates with a field read from JSON text, or `none`. Where the app parses a marked event, on the indexers or the heavy forwarder, it writes each coded pair, and each pair written under its full name whose value has no quote or backslash, as an indexed field under its name when the event's original sourcetype indexes its fields on raw events, as Splunk indexes the fields of a JSON source with `INDEXED_EXTRACTIONS = json`. `tstats` by those fields then reads the compact events as it reads the raw ones. The fields are read from the event text, which Splunk stores as the Receiver wrote it, without the `!` where the sourcetype does not index its fields. The app ships the list of those sourcetypes, `_json`, `csv`, `psv`, `tsv`, `iis` and `exchange`, and a site adds its own in a file an upgrade keeps (see [Indexed Fields by Sourcetype](tenx-for-splunk/README.md#indexed-fields-by-sourcetype)). Kubernetes JSON logs sent under `_json` keep the mark, so `tstats` by the keys the kubernetes-json profile names reads their compact events; the message and the other keys of the JSON text are read through `tx`. Every other labelled event takes its fields at search time.
 
 A source without a field profile arrives as plain compact events, `~<hash>,<time>,<values>`, with a template record for each template. Searches by field or by word on such a source go through `tx`.
 
@@ -70,13 +70,15 @@ The Windows and Sysmon add-ons read some fields from the XML text of a raw event
 
 Measured on the sets of [Measured Licence Bytes](#measured-licence-bytes), on Splunk Enterprise 10.4.3 with the Splunk Add-on for Microsoft Windows 12.0.0, the Splunk Add-on for Sysmon 5.0.1 and the Splunk Common Information Model 8.8.0, against the same events indexed raw:
 
-- Fields as typed, at fast, smart and verbose mode: of the fields raw events carry, Windows XML 309 of 321, Windows classic 283 of 293, Kubernetes JSON 28 of 34 and Sysmon 202 of 206 hold the same values on the same events.
+- Fields as typed, at fast, smart and verbose mode: of the fields raw events carry, Windows XML 309 of 321, Windows classic 283 of 293, Kubernetes JSON 28 of 34 and Sysmon 202 of 206 hold the same values on the same events. The Kubernetes JSON events of this run were sent under the sourcetype `otel_k8s_json` with its `REPORT-000tenxl` line, so their fields were read at search time.
 - `EventCode=<code> | stats count` at fast and smart mode: Windows XML 67 of 67, Windows classic 56 of 56, Sysmon 19 of 19.
 - CIM data models: 41 of 41 datasets equal to raw by `tstats` count, and 53 of 53 dataset fields equal by value.
-- Splunk's security_content Windows and Sysmon detections, run as written: 149 of 150 return the rows they return on raw.
+- Splunk's security_content Windows and Sysmon detections, run as written: 149 of 150 return the rows they return on raw, 93 of them with rows and 56 with none.
 - `tx` text against raw by MD5: Windows XML 263,199 of 263,199, Windows classic 23,724 of 23,724, Kubernetes JSON 197,430 of 197,430, Sysmon 2,963 of 2,963.
 - `_time`: for events dated within 2,000 days of indexing, Windows XML 263,190 of 263,190, Windows classic 11,251 of 11,251 and Sysmon 71 of 71, and Kubernetes JSON 134,723 of the 134,751 that carry a date and time in their text, the other 28 within 10 milliseconds.
-- `tstats` on Kubernetes JSON fields: of the 197,430 events, the Receiver sent 197,428 compact and 2 as original text; on one Splunk Enterprise node, `tstats` by each of 22 Kubernetes keys returned the same rows on the compact events as on the same events indexed raw.
+- `tstats` on Kubernetes JSON fields, sent under `_json`: of the 197,430 events, the Receiver sent 197,428 compact and 2 as original text; on one Splunk Enterprise node, `tstats` by each of 22 Kubernetes keys returned the same rows over the 197,428 compact events as over the same events indexed raw.
+
+On Splunk Cloud Platform 10.8.0.2, one node, with the Splunk Add-on for Microsoft Windows 12.0.0, the Splunk Add-on for Sysmon 5.0.2 and the Splunk Common Information Model 8.9.0, the app was checked over 20,000 Kubernetes JSON events sent under `_json`, 20,000 Windows XML, 5,000 Windows classic and 2,963 Sysmon events, each set indexed raw and compact. Each compact event was indexed under its original sourcetype, with the mark kept on the Kubernetes JSON events and removed on the others. `tstats` by 5 Kubernetes keys and the counts by event code were equal to raw; the fields as typed at fast and verbose mode (25 Kubernetes JSON fields, 30 of each Windows and Sysmon set) and the `tx` text by MD5 were equal to raw on every event; and of 20 security_content detections, 17 return the rows they return on raw and the other 3 the same rows, with `firstTime` and `lastTime` set by the [event time](#event-time-on-compact-events) of events older than 2,000 days.
 
 The Labelled Field Check saved search runs daily and shows its last result on the Health page. For each sourcetype with compact events in the labelled form, it compares the fields at fast and verbose mode, lists events whose template is not stored and template records Consume KV refused, and names any code the app does not know.
 
@@ -205,7 +207,8 @@ whole Receiver process. At 0, every event expands exactly.
 
 ### Timestamps
 
-**Set `timestampZone: UTC`** for plain compact events.
+**Set `timestampZone: UTC`** for plain compact events and for a labelled source whose timestamps
+are written in UTC or carry an offset.
 
 A timestamp with no zone marker, such as `2025-10-02 06:35:34,498`, takes the zone of the
 Receiver's host clock unless `timestampZone` is set, and a plain compact event does not record
@@ -220,6 +223,10 @@ timestamp is in UTC. `tx` rebuilds the event from the template its id names, wri
 in the template's zone. Consume KV reads a zone from the search head's time zone files. When it
 cannot read a zone, the events of that template stay compact and show on the Health page as
 `no-timestamp-format`.
+
+For a labelled source that writes local time without an offset, such as a FortiGate set to its local
+zone, give the zone of the source instead, for example `timestampZone America/New_York`. The zone
+applies to every source of the Receiver, so sources in different zones go to a Receiver each.
 
 ### One timestamp per event
 
@@ -242,7 +249,8 @@ labelled template only when its text, format and zone give its id, and refused a
 otherwise. The first template stored under a hash or an id stays: a record whose id is stored with
 another template is listed on the Health page as `hash-conflict`
 ([Template Store Integrity](tenx-for-splunk/README.md#template-store-integrity)). A plain compact
-event carries no zone, so `timestampZone: UTC` is a required setting.
+event carries no zone, so `timestampZone: UTC` is a required setting for a source sent as plain
+compact events.
 
 An event that `tx` cannot expand stays compact and carries `tenx_expand_refused`, and the Health
 page lists every refused template:
@@ -257,16 +265,17 @@ page lists every refused template:
 
 ### Event time on compact events
 
-A compact event's `_time` is the time in its original log line wherever the Receiver wrote
-one, and the time Splunk indexed it otherwise. The Receiver writes a template's timestamp as
+A compact event's `_time` is the time in its original log line when the Receiver wrote one and
+that time is within 2,000 days of indexing, and otherwise the time its forwarder gave it. The Receiver writes a template's timestamp as
 an epoch, 13 digits for milliseconds or 19 for nanoseconds: in a plain compact event as its first
 variable, and in a labelled event after its id.
 The `tenx-event-time` transform sets `_time` from that epoch
 while the event is parsed, when that time falls between 2,000 days before indexing and 2 days
 after. The window is fixed in the transform; `MAX_DAYS_AGO` and `MAX_DAYS_HENCE` do not change
 it. An event outside the window, such as a replay of logs more than 2,000 days old, takes the time
-Splunk indexed it. Searches and alerts over a time range select late and replayed logs by
-the time in the line.
+its forwarder gave it. Searches and alerts over a time range select late and replayed logs by
+the time in the line. A time of day without a date takes the date on which the Receiver read the
+line, and a Sysmon event is dated by its `UtcTime`, as the Sysmon add-on dates it.
 
 The transform adds no bytes to the licence count: in the licence run published in
 [log-10x/benchmarks](https://github.com/log-10x/benchmarks/tree/main/splunk-license), on Splunk 10.4.3,
@@ -286,7 +295,7 @@ transitions, viewed from eight zones: every line is the UTC text. A zone in the 
 
 | Requirement | Description |
 |-------------|-------------|
-| Splunk platform | Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7 and 10.8 with plain compact events). Compact events in the labelled form were checked on Splunk Enterprise 10.4.3 and 10.6.2.5 with the add-ons named in [Searches on Compact Events](#searches-on-compact-events) |
+| Splunk platform | Splunk Enterprise 9.4 through 10.6, or Splunk Cloud Platform (checked on 10.7 and 10.8 with plain compact events). Compact events in the labelled form were checked on Splunk Enterprise 10.4.3 and 10.6.2.5 and on Splunk Cloud Platform 10.8.0.2, one node, with the add-ons named in [Searches on Compact Events](#searches-on-compact-events) |
 | Admin Access | Required for app installation and KV Store setup |
 
 ### Step 1: Choose Where the Receiver Runs
@@ -323,7 +332,7 @@ $SPLUNK_HOME/bin/splunk restart
 In a shell without a Splunk login, add `-auth <user>:<password>` to the install.
 
 In a distributed deployment, install the app on the search heads and on the indexers or heavy
-forwarders that parse compact events, and restart each before the Receiver starts in step 4; beside
+forwarders that parse compact events, and restart each before the Receiver starts in step 5; beside
 a heavy forwarder, that heavy forwarder parses them.
 The compact sourcetype's parsing settings, `TRUNCATE` and the event time, apply on the instance
 that parses the data. [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier) lists every tier.
@@ -339,19 +348,7 @@ sets the index and source type of each event it sends with that token:
 | Template records | `tenx_dml` | `tenx_dml_raw_json` |
 | Compact events | The compact index | `tenx_encoded` |
 
-### Step 4: Configure the Receiver and Forwarder
-
-Start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC`,
-`timestampMaxPerObject 1` and `groupJoinLines false`, and with the source's field profile as the last
-argument (see [Receiver-side configuration](#receiver-side-configuration)). The image ships the
-labelled profiles `windows-security-xml`, `windows-security-classic`, `sysmon`, `kubernetes-json` and
-`fortigate` in `/etc/tenx/config/pipelines/run/fields/`. Set up the forwarder as the section of the
-chosen arrangement shows. On the HTTP Event Collector route, the forwarder sends with the token:
-templates to `tenx_dml`, and each compact event as the message with the record's metadata, among it
-`tenx_sourcetype`, as indexed fields. The [setup guide](https://doc.log10x.com/apps/receiver/compact/splunk/)
-has the Fluent Bit and Fluentd configuration.
-
-### Step 5: Index Compact Events Under Their Original Sourcetype
+### Step 4: Index Compact Events Under Their Original Sourcetype
 
 Where the compact events are parsed, on the indexers or the heavy forwarder, add this stanza to a
 `local/props.conf` of the app:
@@ -362,21 +359,41 @@ TRANSFORMS-tenx_type = tenx-original-sourcetype
 ```
 
 Each compact event is then indexed under the sourcetype named by its `tenx_sourcetype`, so the
-add-on's field rules, event types, tags and data models read it. On Splunk Cloud Platform, set the
-same key through the REST API as a user with the sc_admin role: see step 3 of
+add-on's field rules, event types, tags and data models read it. On Splunk Enterprise, restart
+Splunk on each instance where the stanza was added, before the Receiver starts in step 5. On Splunk
+Cloud Platform, set the same key through the REST API as a user with the sc_admin role, and reload
+props and transforms: see step 3 of
 [Compact Events Under the Original Sourcetype](tenx-for-splunk/README.md#compact-events-under-the-original-sourcetype).
+Where the CIM macros that name each model's indexes, such as `cim_Authentication_indexes`, list
+indexes, add the compact index to them.
 
 The app's rules read compact events of the sourcetypes `XmlWinEventLog`, `WinEventLog`,
 `fortigate_traffic`, `fortigate_utm`, `stream:dns`, `stream:ip`, `stream:tcp` and `tenx_encoded`.
-For any other sourcetype that is not on the list of [Indexed Fields by Sourcetype](tenx-for-splunk/README.md#indexed-fields-by-sourcetype),
-such as the one Kubernetes JSON logs are sent under, add one line to `local/props.conf` on the search heads:
+Kubernetes JSON logs sent under `_json`, a sourcetype on the list of
+[Indexed Fields by Sourcetype](tenx-for-splunk/README.md#indexed-fields-by-sourcetype), take indexed
+fields and need no line. For a sourcetype on neither list, such as a site's own Kubernetes
+JSON sourcetype, add one line to `local/props.conf` on the search heads:
 
 ```
 [my_sourcetype]
 REPORT-000tenxl = tenxl, tenxl-2, tenxl-any
 ```
 
-The line gives each code its field name. See [Labelled Compact Events](tenx-for-splunk/README.md#labelled-compact-events).
+The line gives each code its field name at search time. See [Labelled Compact Events](tenx-for-splunk/README.md#labelled-compact-events).
+
+### Step 5: Configure the Receiver and Forwarder
+
+Start the Receiver with `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC`,
+`timestampMaxPerObject 1` and `groupJoinLines false`, and with the source's field profile as the last
+argument (see [Receiver-side configuration](#receiver-side-configuration); a labelled source that
+writes local time without an offset takes its own zone, as in [Timestamps](#timestamps)). The image ships the
+labelled profiles `windows-security-xml`, `windows-security-classic`, `sysmon`, `kubernetes-json` and
+`fortigate` in `/etc/tenx/config/pipelines/run/fields/`. Set up the forwarder as the section of the
+chosen arrangement shows. On the HTTP Event Collector route, the forwarder sends with the token:
+templates to `tenx_dml`, and each compact event as the message with the record's metadata, among it
+`tenx_sourcetype`, as indexed fields. [Fluent Bit Beside the Receiver](tenx-for-splunk/README.md#fluent-bit-beside-the-receiver)
+gives the Fluent Bit configuration, with the multiline parsers of the Windows sources, and the
+[setup guide](https://doc.log10x.com/apps/receiver/compact/splunk/) the Fluentd configuration.
 
 ### Step 6: Point the App at the Compact Index and Build the Field Replay
 
@@ -384,7 +401,7 @@ Set the `tenx-events` macro to the compact index under **Settings > Advanced sea
 
 Where an index also stores raw events of the same sources, such as those indexed before the Receiver, name them in the `tenx-raw-events` macro so that `tx` returns them too: see [Raw Events from Before the Receiver](tenx-for-splunk/README.md#raw-events-from-before-the-receiver).
 
-`tx` applies search-time rules of a rebuilt event's original sourcetype through the field replay, which the app writes from the search head's props for the original sourcetypes it finds in the indexes the `tenx-events` macro names. With the macro set, run `| tenxreplay` once, or wait for the **Rebuild Field Replay When New** saved search, which runs every five minutes (see [Field Replay](tenx-for-splunk/README.md#field-replay)). The Health page lists the original sourcetypes `tx` reads without their field replay, and the Labelled Field Check fails for them.
+`tx` applies search-time rules of a rebuilt event's original sourcetype through the field replay, which the app writes from the search head's props for the original sourcetypes it finds in the indexes the `tenx-events` macro names. With the macro set, the **Rebuild Field Replay When New** saved search, which runs every five minutes, builds the field replay of each original sourcetype within five minutes of its first compact events, and `| tenxreplay`, run once compact events are indexed, builds it at once (see [Field Replay](tenx-for-splunk/README.md#field-replay)). The Health page lists the original sourcetypes `tx` reads without their field replay, and the Labelled Field Check fails for them.
 
 ### Step 7: Load Existing Templates
 
@@ -467,7 +484,7 @@ Correlation searches, risk rules and data models read only what Splunk has index
 
 **Index-time masks, filters and index routing.** Sources whose raw events depend on a heavy forwarder's `SEDCMD` masks, `nullQueue` filters or index routing take the Receiver beside the heavy forwarder. There the heavy forwarder applies those rules to the raw events before compaction: see [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs) and [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events).
 
-**Data models.** For security sources, index compact events under their original sourcetype, as in [Step 5](#step-5-index-compact-events-under-their-original-sourcetype). A search by a field of the profile and a data-model search then read the compact events as indexed, and the `tx` macro returns the text the Receiver read. The [search report](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) gives `needs tx` to each saved search, alert and dashboard panel whose search terms contain a word; a search typed in the search bar runs as written.
+**Data models.** For security sources, index compact events under their original sourcetype, as in [Step 4](#step-4-index-compact-events-under-their-original-sourcetype). A search by a field of the profile and a data-model search then read the compact events as indexed, and the `tx` macro returns the text the Receiver read. The [search report](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) gives `needs tx` to each saved search, alert and dashboard panel whose search terms contain a word; a search typed in the search bar runs as written.
 
 - Sources, routes and measured results: [Sources and Routes](tenx-for-splunk/README.md#sources-and-routes)
 - Event time per source: [Event Time by Source](tenx-for-splunk/README.md#event-time-by-source)

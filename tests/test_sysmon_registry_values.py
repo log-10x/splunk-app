@@ -112,6 +112,15 @@ class TestAgainstTheAddOn:
 	def test_each_field_has_one_value(self, name):
 		assert all(len(v) == 1 for v in rule_fields(labelled_event(EVENTS[name])).values())
 
+	@pytest.mark.parametrize('name', sorted(EVENTS))
+	def test_a_marked_event_with_its_pairs_indexed_gets_what_the_unmarked_one_gets(self, name):
+		text = labelled_event(EVENTS[name])
+		marked = labelled.marked(text)
+		cls = dict(labelled.conf('props.conf').items(STANZA))[CLASS]
+		rules = dict((n, dict(labelled.conf('transforms.conf').items(n))) for n in [x.strip() for x in cls.split(',')])
+		got = labelled.search_time({CLASS: list(rules)}, rules, marked, labelled.IndexedRules().fields(marked))
+		assert dict((f, got.get(f)) for f in FIELDS) == dict((f, rule_fields(text).get(f)) for f in FIELDS)
+
 	def test_the_cells_measured_on_the_trial(self):
 		# 8_sysmon_ad: raw registry_value_data 0x00000001 and registry_value_type REG_DWORD, labelled "DWORD (0x00000001)".
 		got = add_on_evals(labelled_fields(EVENTS['13 dword']))

@@ -586,6 +586,9 @@ def label_rule(key):
 
 # The text of a labelled compact event (log10x-format: "~(" and the template id).
 LABELLED = '^~\\('
+# The text of a marked labelled compact event: "!" after the template id. Splunk keeps the mark only on an event whose
+# original sourcetype the lookups list, and writes each of its pairs as an indexed field (transforms.conf [tenxi-contract]).
+MARKED = '^~\\([A-Za-z0-9]{10}!'
 
 
 class Stanza(object):
@@ -1376,8 +1379,8 @@ def read_as_typed(counts, label_sts):
 def label_clear_needed(counts, label_sts):
 	"""
 	Whether a labelled compact event in `counts` (see read_as_typed()) is read under a sourcetype other than its
-	original one, or under one without the label rules: tenx-label-read does not mark it, so tenx-label-clear has
-	to clear the fields the label rules gave it.
+	original one, or under one without the label rules: tenx-label-read does not mark it unless it is marked (MARKED),
+	which the counts do not tell, so tenx-label-clear has to clear the fields the label rules gave it.
 	"""
 	return any(int(c.get('labelled') or 0) > 0 and (under != st or under not in label_sts) for (st, under), c in counts.items())
 
@@ -1408,8 +1411,9 @@ def rst_step(which=''):
 
 # The macro `tx` and the search rewrite run right after the expansion, ahead of tenx-label-clear and the field replay:
 # it marks LABEL_READ on each labelled compact event read under its original sourcetype when that sourcetype has
-# the label rules. tools/gen_label_rules.py writes it for the shipped stanzas, and tenxreplay rewrites it for the
-# stanzas this Splunk has (label_read_definition()), so a sourcetype given the label rules in local/props.conf counts.
+# the label rules or the event is marked (MARKED), whose pairs are indexed fields. tools/gen_label_rules.py writes it
+# for the shipped stanzas, and tenxreplay rewrites it for the stanzas this Splunk has (label_read_definition()), so a
+# sourcetype given the label rules in local/props.conf counts.
 LABEL_READ_MACRO = 'tenx-label-read'
 LABEL_READ = 'tenx_lr'
 # `tx` runs tenx-label-clear after tenx-label-read. tools/gen_label_rules.py writes the clearing as
@@ -1427,19 +1431,21 @@ def label_clear_definition(needed):
 
 def label_read_definition(label_sts):
 	"""The definition of LABEL_READ_MACRO for the sourcetypes `label_sts`."""
+	marked = 'match(%s, %s)' % (COMPACT_RAW, spl_string(MARKED))
 	if not label_sts:
-		return 'eval %s=null()' % LABEL_READ
-	return 'eval %s=if(match(%s, %s) AND _raw!=%s AND sourcetype==mvindex(%s,0) AND match(sourcetype, %s), 1, null())' % (
-		LABEL_READ, COMPACT_RAW, spl_string(LABELLED), COMPACT_RAW, CARRIER_FIELD,
-		spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(label_sts))))
+		return 'eval %s=if(%s AND _raw!=%s AND sourcetype==mvindex(%s,0), 1, null())' % (
+			LABEL_READ, marked, COMPACT_RAW, CARRIER_FIELD)
+	return ('eval %s=if(match(%s, %s) AND _raw!=%s AND sourcetype==mvindex(%s,0) AND (match(sourcetype, %s) OR %s), '
+			'1, null())' % (LABEL_READ, COMPACT_RAW, spl_string(LABELLED), COMPACT_RAW, CARRIER_FIELD,
+							spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(label_sts))), marked))
 
 
 def as_read_step():
 	"""
 	The step that marks AS_READ and WHOLE. AS_READ: an event Splunk read under the sourcetype whose rules it needs,
 	so its fields are left as read: one sent whole under its original sourcetype, and a labelled compact event
-	read under its original sourcetype when that has the label rules (LABEL_READ, which tenx-label-clear leaves as
-	read too). WHOLE: one sent whole under another sourcetype.
+	read under its original sourcetype when that has the label rules or the event is marked (LABEL_READ, which
+	tenx-label-clear leaves as read too). WHOLE: one sent whole under another sourcetype.
 	"""
 	whole = '(_raw==%s AND sourcetype==%s) OR isnotnull(%s)' % (COMPACT_RAW, RST, LABEL_READ)
 	return 'eval %s=if(isnotnull(%s) AND (%s), 1, null()), %s=if(isnotnull(%s) AND _raw==%s AND sourcetype!=%s, 1, null())' % (
@@ -1472,18 +1478,22 @@ def whole_json_steps(sourcetypes):
 							   'fields - tenx_wj'])]
 
 
-# The mark of a labelled event read as typed whose sourcetype Splunk reads as JSON at search time.
+# The mark of a labelled event read as typed whose sourcetype Splunk reads as JSON.
 LABEL_JSON = 'tenx_golj'
 
 
-def json_text_steps(stanzas, label_sts):
+def json_text_steps(stanzas, sourcetypes=None):
 	"""
-	The steps that give a labelled event read as typed (AS_READ, LABEL_READ) of a sourcetype Splunk reads as JSON
-	at search time (KV_MODE = json) the keys of its rebuilt text that its pairs do not give. spath reads the text
-	under one outer key, so each key arrives under the prefix tenx_j.; a field the event has already keeps its
-	value. spath reads the first 5,000 characters (limits.conf [spath] extraction_cutoff).
+	The steps that give a labelled event read as typed (AS_READ, LABEL_READ) of a sourcetype Splunk reads as JSON,
+	at search time (KV_MODE = json) or at the input (INDEXED_EXTRACTIONS = json), the keys of its rebuilt text that
+	its pairs do not give. Of the second kind only marked events are read as typed, their pairs indexed fields.
+	`sourcetypes` narrows the sourcetypes (all when None). spath reads the text under one outer key, so each key
+	arrives under the prefix tenx_j.; a field the event has already keeps its value. spath reads the first 5,000
+	characters (limits.conf [spath] extraction_cutoff).
 	"""
-	sts = sorted(s.name for s in stanzas if s.kind == 'sourcetype' and s.name in label_sts and reads_json(s))
+	indexed = set(indexed_json_sourcetypes(stanzas))
+	sts = sorted(s.name for s in stanzas if s.kind == 'sourcetype' and (sourcetypes is None or s.name in sourcetypes)
+				 and (reads_json(s) or s.name in indexed))
 	if not sts:
 		return []
 	return ['eval %s=if(isnotnull(%s) AND isnotnull(%s) AND match(sourcetype, %s), 1, null())' % (
@@ -1782,6 +1792,7 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 	label_sts = label_sourcetypes(stanzas)
 	as_typed = sorted(set(p[0] for p in present) & set(typed or ()))
 	json_sts = sorted(set(p[0] for p in present) & set(indexed_json_sourcetypes(stanzas)))
+	read_sts = sorted(set(label_sts) | set(p[0] for p in present))
 	present = [p for p in present if p[0] not in as_typed]
 	if not present:
 		# Nothing to replay: the macro is the plain `extract` that `tx` runs. A unit also
@@ -1797,7 +1808,7 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 			replay.steps.append('eval %s=null()' % RST)
 			read = [x for x in stanzas if x.kind not in ('source', 'host') or seen is None or seen_match(x, seen)]
 			replay.steps.extend(text_rule_steps(read, transforms, [st for st in label_sts if st in as_typed]))
-			replay.steps.extend(json_text_steps(read, [st for st in label_sts if st in as_typed]))
+			replay.steps.extend(json_text_steps(read, as_typed))
 			if with_tags:
 				replay.steps.extend(TAGS_STEPS)
 			replay.steps.append(block(AS_READ, ['eval %s=if(isnotnull(%s) AND isnotnull(%s), 1, %s)' % (AS_IS, HIDE, AS_READ, AS_IS)]))
@@ -1867,7 +1878,7 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 	steps.extend(whole_json_steps(json_sts))
 	steps.append('eval %s=if(isnotnull(%s), null(), %s)' % (RST, AS_READ, RST))
 	steps.extend(text_rule_steps(stanzas, transforms, label_sts))
-	steps.extend(json_text_steps(stanzas, label_sts))
+	steps.extend(json_text_steps(stanzas, read_sts))
 	steps.append('eval %s=if(isnotnull(%s),1,null()), ' % (ANY, RST) + ', '.join(
 		'%s=if(%s==%s,1,null())' % (flags[st], RST, spl_string(st)) for st in sourcetypes))
 	# Clear what Splunk set on the unexpanded text, re-type, and drop the _kv mark on these events
