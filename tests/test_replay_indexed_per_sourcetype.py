@@ -230,20 +230,20 @@ def test_the_command_counts_indexed_fields_per_original_sourcetype():
 	# per sourcetype, over the events the replay works on
 	assert by_st == {'fgt': ['before', 'env', 'rare', 'srcip'], 'win': ['env']}
 	# one event of each template and sender among the most recent
-	assert out['searches'][0] == ('search `tenx-events` | head 100000 | eval tenx_th=if(match(_raw, "^~[^,]"), '
-		'replace(_raw, "^~([^,]+)[\\s\\S]*$", "\\1"), "-") | dedup tenx_th index host source sourcetype '
+	assert out['searches'][0] == ('search index=* `tenx-events` | head 100000 | eval tenx_th=if(match(_raw, "^~[^,(]"), '
+		'replace(_raw, "^~([^,(]+)[\\s\\S]*$", "\\1"), "-") | dedup tenx_th index host source sourcetype '
 		'| fieldsummary | fields field')
-	assert out['searches'][1] == '| tstats max(_time) as t where `tenx-events` by index host source sourcetype'
+	assert out['searches'][1] == '| tstats max(_time) as t where index=* `tenx-events` by index host source sourcetype'
 	# the most recent event of each sender, one second of it, oldest first; a value with a backtick is left out
 	# (a macro), a double quote is escaped
-	assert out['searches'][2] == ('search `tenx-events` ((index="ix" host="fw\\"3" source="c.log" sourcetype="tenx_encoded" '
+	assert out['searches'][2] == ('search index=* `tenx-events` ((index="ix" host="fw\\"3" source="c.log" sourcetype="tenx_encoded" '
 		'earliest=1590998401 latest=1590998402) OR (index="ix" host="fw1" source="a.log" sourcetype="tenx_encoded" '
 		'earliest=1590998439 latest=1590998440)) | dedup index host source sourcetype | fieldsummary | fields field')
 	# the job reads the seconds of those senders alone
 	assert out['ranges'][2] == ['1590998401', '1590998440']
 	funcs = 'dc("app") as f0, dc("before") as f1, dc("env") as f2, dc("rare") as f3, dc("srcip") as f4'
-	assert out['searches'][3] == '| tstats %s where `tenx-events`' % funcs
-	assert out['searches'][4] == '| tstats %s where `tenx-events` by tenx_sourcetype' % funcs
+	assert out['searches'][3] == '| tstats %s where index=* `tenx-events`' % funcs
+	assert out['searches'][4] == '| tstats %s where index=* `tenx-events` by tenx_sourcetype' % funcs
 
 
 
@@ -294,7 +294,7 @@ def answer(walklex):
 			# each name with a space before it, as Splunk 10.4.3 writes them
 			return {'results': [{'field': ' ' + t} for t in ('SidHistory', 'NewSd', 'host', 'raw_only')]}
 		if 'dedup tenx_th' in s:
-			part = s.split('`tenx-events` ', 1)[1].split(' | head', 1)[0]
+			part = s.split('index=* `tenx-events` ', 1)[1].split(' | head', 1)[0]
 			return {'results': [{'field': f} for f in SAMPLED[part]]}
 		if 'fieldsummary' in s or s.startswith('| tstats max(_time)'):
 			return {'results': []}
@@ -343,8 +343,8 @@ class TestTheNamesOfEveryOriginalSourcetype:
 									  '| stats count by field | fields field')
 		assert out['warnings'] == []
 		# one sample per original sourcetype and index, and one for every other compact event
-		sample = ('search `tenx-events` %s | head 100000 | eval tenx_th=if(match(_raw, "^~[^,]"), '
-				  'replace(_raw, "^~([^,]+)[\\s\\S]*$", "\\1"), "-") | dedup tenx_th index host source sourcetype '
+		sample = ('search index=* `tenx-events` %s | head 100000 | eval tenx_th=if(match(_raw, "^~[^,(]"), '
+				  'replace(_raw, "^~([^,(]+)[\\s\\S]*$", "\\1"), "-") | dedup tenx_th index host source sourcetype '
 				  '| fieldsummary | fields field')
 		assert out['searches'][1:5] == [sample % p for p in (
 			'index=sy tenx_sourcetype::XmlWinEventLog', 'index=wx tenx_sourcetype::XmlWinEventLog',
@@ -376,9 +376,9 @@ def test_the_rebuild_reads_the_names_of_each_sourcetype_and_index():
 	assert searches[0] == ('| walklex type=field index=au index=wx | fillnull value=tenx_no_name field | stats count by field '
 						   '| fields field')
 	assert [s.split(' | head')[0] for s in searches[1:]] == [
-		'search `tenx-events` index=wx tenx_sourcetype::XmlWinEventLog',
-		'search `tenx-events` index=au tenx_sourcetype::linux:audit',
-		'search `tenx-events` NOT ((index=wx tenx_sourcetype::XmlWinEventLog) OR (index=au tenx_sourcetype::linux:audit))']
+		'search index=* `tenx-events` index=wx tenx_sourcetype::XmlWinEventLog',
+		'search index=* `tenx-events` index=au tenx_sourcetype::linux:audit',
+		'search index=* `tenx-events` NOT ((index=wx tenx_sourcetype::XmlWinEventLog) OR (index=au tenx_sourcetype::linux:audit))']
 
 
 # Each rebuild samples only what it has not sampled: a new pair, and the templates stored since the last sample.
@@ -389,7 +389,7 @@ fake = FakeSplunk([('XmlWinEventLog', 'XmlWinEventLog:Security', 'dc1', 5, 'wx',
 out = []
 def rebuild():
 	run(fake)
-	out.append({'samples': [s.split(' | head')[0][len('search `tenx-events` '):] for s, _ in fake.searches if 'dedup tenx_th' in s],
+	out.append({'samples': [s.split(' | head')[0][len('search index=* `tenx-events` '):] for s, _ in fake.searches if 'dedup tenx_th' in s],
 				'searches': len(fake.searches), 'recorded': [w for w in fake.writes if w[1] == 'tenx:sampled']})
 rebuild()
 rebuild()

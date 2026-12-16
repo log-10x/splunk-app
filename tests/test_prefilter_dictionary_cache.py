@@ -39,8 +39,8 @@ class TestTheSearch:
 	def test_a_partial_read_names_its_hours_in_the_lookup(self):
 		full = p.dictionary_search({"jsmith", "error"})
 		part = p.dictionary_search({"jsmith", "error"}, hours=["500000", "500001"])
-		assert part == full.replace("| inputlookup tenx-dml-lookup |",
-									'| inputlookup tenx-dml-lookup where (stored_hour="500000" OR stored_hour="500001") |', 1)
+		hours = ' where (stored_hour="500000" OR stored_hour="500001") |'
+		assert part == full.replace("| inputlookup tenx-dml-lookup |", '| inputlookup tenx-dml-lookup' + hours, 1)
 		assert p.dictionary_search({"x"}, hours=None) == p.dictionary_search({"x"})
 		assert p.dictionary_search({"x"}, hours=[]) == p.dictionary_search({"x"})
 

@@ -515,9 +515,17 @@ def edit_with_macro(search):
 		lead, first = first[:m.end()], first[m.end():]
 	items = chunks(first)
 	before, after = [], []
-	for k, t in enumerate(items):
-		joined = (k > 0 and items[k - 1] in ('OR', 'NOT')) or (k + 1 < len(items) and items[k + 1] == 'OR')
-		(before if _goes_before(t) and not joined else after).append(t)
+	k = 0
+	while k < len(items):
+		# a term with the terms joined to it by OR: before the macro when each of them goes before it
+		end = k + 1
+		while end + 1 < len(items) and items[end] == 'OR':
+			end += 2
+		group = items[k:end]
+		negated = k > 0 and items[k - 1] == 'NOT'
+		terms = group[::2]
+		(before if not negated and all(_goes_before(t) for t in terms) and 'NOT' not in group else after).extend(group)
+		k = end
 	body = ' '.join(before + ['`tx`'] + after)
 	return lead + body + ''.join(' | ' + p for p in parts[1:])
 

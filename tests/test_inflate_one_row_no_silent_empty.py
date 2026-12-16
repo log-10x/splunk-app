@@ -70,12 +70,12 @@ class TestNoSilentEmptyExpansion:
 
 	def guard(self, name):
 		d = inflate(name)
-		return d[d.index(' | eval tenx_expand_refused=case(isnull(tenx_log_term)') + 3:].split(' | fields', 1)[0]
+		return d[d.index(' | eval tenx_expand_refused=case(') + 3:].split(' | fields', 1)[0]
 
 	def test_both_macros_write_the_text_to_a_working_field_first(self):
 		for name in ('tenx-inflate', 'tenx-inflate-debug'):
 			d = inflate(name)
-			assert 'eval tenx_text=if(isnull(tenx_log_term)' in d and 'eval _raw=if(isnull(tenx_log_term)' not in d, name
+			assert 'if(isnull(tenx_log_term) OR coalesce(tenx_expand_refused,"")!="", null(), ' in d and 'eval _raw=if(isnull(tenx_log_term)' not in d, name
 			assert self.guard(name) == self.guard('tenx-inflate'), name
 		assert 'fields  - tenx_text, tenx_rows, tenx_n, ' in inflate('tenx-inflate')
 

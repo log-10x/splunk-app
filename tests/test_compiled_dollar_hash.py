@@ -45,6 +45,11 @@ def test_predicates_double_each_dollar_only_for_a_saved_search():
 	assert tenx_search_builder.hash_predicate('plain1', saved=True) == '"~plain1"'
 
 
+def test_a_labelled_template_id_selects_its_events_by_term():
+	assert tenx_search_builder.hash_predicate('(Ab12Cd34Ef') == 'TERM(Ab12Cd34Ef)'
+	assert tenx_search_builder.hash_clause(['(Ab12Cd34Ef', 'plain1']) == '("~plain1" OR TERM(Ab12Cd34Ef))'
+
+
 def test_the_compiled_alert_doubles_and_the_hook_does_not():
 	compiled = TenxAlertCompiler(builder()).compile(SEARCH)
 	assert compiled.strategy == AlertStrategy.NATIVE, compiled.reason

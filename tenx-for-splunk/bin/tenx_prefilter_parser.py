@@ -1076,7 +1076,12 @@ FORMAT_KEY_STEPS = (
 	' | eval tenx_tp=mvfilter(match(tenx_tp, "__TENX_TS__"))'
 	' | eval tenx_fk=if(isnull(tenx_tp), null(), if(isnotnull(mvfind(tenx_tp, "(^|[0-9])__TENX_TS__")), "1", "0")'
 	' . if(isnotnull(mvfind(tenx_tp, "__TENX_TS__([0-9]|$)")), "1", "0") . "|" . coalesce(timestamp_format, ""))'
+	# The timestamp of a labelled template, taken as touching digits on both sides.
+	' | eval tenx_fk=if(template_encoding=="labelled" AND len(timestamp_format) > 0, "11|" . timestamp_format, tenx_fk)'
 )
+
+# The fixed text of a labelled template: its literals, each part of its label_parts after the colon, apart.
+MAP_TEXT = 'mvjoin(mvmap(label_parts, replace(label_parts, "^-?\\d*:", "")), " ")'
 
 
 def timestamp_elements(fmt):
@@ -1390,6 +1395,10 @@ def dictionary_search(pieces, formats=False, hours=None):
 	pattern_search (or its pattern with the value separators removed, for a record stored before
 	that field).
 
+	A labelled template (template_encoding labelled) is read in the same store: its text is its
+	literals, and its events are selected by TERM(<id>), which the ( before it and the mark !, the
+	space or the end after it set apart as its own term.
+
 	The term is computed in SPL from the hash as the engine wrote it (pattern_hash; the record
 	key is trimmed): the runs with '*' on both sides are blanked, the text is split at the major
 	breakers, and the longest run of at least two characters with a letter or a digit is taken,
@@ -1415,9 +1424,9 @@ def dictionary_search(pieces, formats=False, hours=None):
 		head = ' | where ' + prune + ' | eval dml_hash=coalesce(pattern_hash, _key)'
 	where = (' where (' + ' OR '.join('%s="%s"' % (STORED_HOUR, h) for h in hours) + ')') if hours else ''
 	return (
-		'| inputlookup tenx-dml-lookup' + where + ' | fields _key, pattern_hash, pattern_search, pattern'
+		'| inputlookup tenx-dml-lookup' + where + ' | fields _key, pattern_hash, pattern_search, pattern, template_encoding, label_parts'
 		+ (', timestamp_format, part_0, pattern_parts, pattern_terminator' if formats else '') +
-		' | eval tenx_t=lower(coalesce(pattern_search, replace(pattern, "[$]", "")))'
+		' | eval tenx_t=lower(if(template_encoding=="labelled", ' + MAP_TEXT + ', coalesce(pattern_search, replace(pattern, "[$]", ""))))'
 		+ head +
 		' | eval ' + marks +
 		' | eval segs=split(replace(replace(replace("~" . dml_hash, "--|%[0-9A-Fa-f]{2}", " "),'
@@ -1426,7 +1435,7 @@ def dictionary_search(pieces, formats=False, hours=None):
 		' | eval best=substr(mvindex(mvsort(mvmap(cand, printf("%03d", len(cand)) . cand)), -1), 4), cand=mvdedup(cand),'
 		' tenx_pre=replace(dml_hash, "\\*[\\s\\S]*$", "")'
 		' | eval tenx_sel=mvappend(if(len(tenx_pre) > 0, "\\"~" . tenx_pre . "\\"", null()), mvmap(cand, "TERM(" . cand . ")"))'
-		' | eval h=case(NOT match(dml_hash, "\\*"), "\\"~" . dml_hash . "\\"", mvcount(tenx_sel) > 1, "(" . mvjoin(tenx_sel, " ") . ")",'
+		' | eval h=case(template_encoding=="labelled", "TERM(" . dml_hash . ")", NOT match(dml_hash, "\\*"), "\\"~" . dml_hash . "\\"", mvcount(tenx_sel) > 1, "(" . mvjoin(tenx_sel, " ") . ")",'
 		' mvcount(tenx_sel) == 1, tenx_sel, true(), "TERM(" . coalesce(best, mvindex(segs, 0)) . ")")'
 		' | stats ' + counts + (', values(tenx_fk) as tenx_formats' if formats else '')
 	)
@@ -1486,7 +1495,7 @@ DML_PATH = "/servicesNS/nobody/tenx-for-splunk/storage/collections/data/tenx_dml
 
 # A read in part answers the records of its hours here (answer_records) when there are at most this many.
 RECORDS_MOST = 5000
-RECORD_FIELDS = ("_key", "pattern_hash", "pattern_search", "pattern")
+RECORD_FIELDS = ("_key", "pattern_hash", "pattern_search", "pattern", "template_encoding", "label_parts")
 FORMAT_FIELDS = ("timestamp_format", "part_0", "pattern_parts", "pattern_terminator")
 
 
@@ -1502,6 +1511,7 @@ USABLE_PIECE = re.compile(r"^[a-z0-9*]+$")
 SELECTOR_STEPS = (re.compile(r"--|%[0-9A-Fa-f]{2}"), re.compile(r"(?<=\*)[^ !;<>{}|&?+\[\]*,()'\"]+(?=\*)"),
 				  re.compile(r"[ !;<>{}|&?+\[\]*,()'\"]"))
 TS_LEFT = re.compile(r"(^|[0-9])__TENX_TS__")
+LABEL_REF = re.compile(r"^-?[0-9]*:")
 TS_RIGHT = re.compile(r"__TENX_TS__([0-9]|$)")
 
 
@@ -1561,11 +1571,24 @@ def answer_records(records, pieces, formats):
 		for record in records:
 			if not isinstance(record, dict):
 				raise _Unread("record")
-			text = _text(record, "pattern_search")
-			if text is None:
-				pattern = _text(record, "pattern")
-				text = None if pattern is None else pattern.replace("$", "")
-			if formats:
+			labelled = record.get("template_encoding") == "labelled"
+			if labelled:
+				# as MAP_TEXT: the literals, each part after its reference and colon, apart
+				text = " ".join(LABEL_REF.sub("", v) for v in _values_of(record, ("label_parts",)))
+				if not text.isascii():
+					raise _Unread("label_parts")
+			else:
+				text = _text(record, "pattern_search")
+				if text is None:
+					pattern = _text(record, "pattern")
+					text = None if pattern is None else pattern.replace("$", "")
+			if formats and labelled:
+				fmt = record.get("timestamp_format")
+				if fmt is not None and not isinstance(fmt, str):
+					raise _Unread("timestamp_format")
+				if fmt:
+					keys.add("11|" + fmt)
+			elif formats:
 				parts = [v for v in _values_of(record, ("part_0", "pattern_parts", "pattern_terminator")) if "__TENX_TS__" in v]
 				fmt = record.get("timestamp_format")
 				if fmt is not None and not isinstance(fmt, str):
@@ -1584,7 +1607,7 @@ def answer_records(records, pieces, formats):
 				dml_hash = _text(record, "_key")
 			if dml_hash is None:
 				raise _Unread("_key")
-			selector = _selector(dml_hash)
+			selector = "TERM(%s)" % dml_hash if labelled else _selector(dml_hash)
 			for piece in carried:
 				counts[piece] += 1
 				found[piece].add(selector)
@@ -2291,8 +2314,8 @@ KV_NOT_READY = "tx: the KV store is still starting, so the template lookup canno
 SLOT = "\x00"
 BREAKER_SET = frozenset(MAJOR_CHARS + MINOR_CHARS)
 PROVABLE_TEXT = re.compile(r"^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$")
-RAW_VALUES = re.compile(r"^~[^,]+,[^,]+,[\s\S]")
-RAW_FIRST = re.compile(r"^~[^,]+,([^,]+)")
+RAW_VALUES = re.compile(r"^~[^,(]+,[^,]+,[\s\S]")
+RAW_FIRST = re.compile(r"^~[^,(]+,([^,]+)")
 
 
 def provable(node):

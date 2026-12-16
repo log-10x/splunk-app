@@ -41,12 +41,20 @@ def spl_answer(search, records):
 		has = spl_regex(re.search(r'mvfilter\(match\(tenx_tp, "(.*?)"\)\)', search).group(1))
 		left, right = [spl_regex(rx) for rx in re.findall(r'mvfind\(tenx_tp, "(.*?)"\)', search)]
 	row, keys = {}, set()
+	assert p.MAP_TEXT in search and 'template_encoding=="labelled"' in search
 	for r in records:
+		labelled = r.get('template_encoding') == 'labelled'
 		text = r.get('pattern_search')
 		if text is None and r.get('pattern') is not None:
 			text = re.sub(r'[$]', '', r['pattern'])
+		if labelled:
+			parts = r['label_parts'] if isinstance(r['label_parts'], list) else [r['label_parts']]
+			text = ' '.join(re.sub(r'^-?\d*:', '', v) for v in parts)
 		t = text.lower() if text is not None else None
-		if formats:
+		if formats and labelled:
+			if r.get('timestamp_format'):
+				keys.add('11|' + r['timestamp_format'])
+		elif formats:
 			parts = [v for f in ('part_0', 'pattern_parts', 'pattern_terminator')
 					 for v in ([r[f]] if isinstance(r.get(f), str) else r.get(f) or [])]
 			parts = [v for v in parts if has.search(v)]
@@ -63,7 +71,9 @@ def spl_answer(search, records):
 		cand = list(dict.fromkeys(x for x in segs if len(x) >= 2 and re.search(r'[A-Za-z0-9]', x)))
 		pre = re.sub(r'\*[\s\S]*$', '', dml_hash)
 		sel = (['"~%s"' % pre] if pre else []) + ['TERM(%s)' % x for x in cand]
-		if '*' not in dml_hash:
+		if labelled:
+			h = 'TERM(%s)' % dml_hash
+		elif '*' not in dml_hash:
 			h = '"~%s"' % dml_hash
 		elif sel:
 			h = sel[0] if len(sel) == 1 else '(%s)' % ' '.join(sel)
@@ -90,7 +100,19 @@ def random_text(rnd):
 	return ''.join(out)
 
 
+def random_labelled_record(rnd, i):
+	"""A labelled template as Consume KV stores it: literal parts after their references, keyed by its id."""
+	template_id = ''.join(rnd.choice('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789') for _ in range(9)) + str(i % 10)
+	parts = [':' + random_text(rnd)] + ['%d:%s' % (rnd.choice([-1, 0, 1, 2]), random_text(rnd)) for _ in range(rnd.randint(0, 3))]
+	r = {'_key': template_id, 'pattern_hash': template_id, 'template_encoding': 'labelled', 'label_parts': parts}
+	if rnd.random() < 0.6:
+		r['timestamp_format'] = rnd.choice(FORMATS)
+	return dict((k, v) for k, v in r.items() if v is not None)
+
+
 def random_record(rnd, i):
+	if rnd.random() < 0.2:
+		return random_labelled_record(rnd, i)
 	h = ''.join(rnd.choice(HASH_CHARS) for _ in range(rnd.randint(1, 12)))
 	key = h.strip() or 'k%d' % i
 	text = random_text(rnd)
@@ -127,6 +149,13 @@ class TestTheAnswerIsTheSearchs:
 			got = p.answer_records(records, pieces, formats)
 			assert got is not None, trial
 			assert as_rows(got, pieces) == as_rows(expected, pieces), (trial, pieces)
+
+	def test_a_labelled_template_is_read_by_its_literals_and_selected_by_its_id(self):
+		records = [{'_key': 'Ab12Cd34Ef', 'pattern_hash': 'Ab12Cd34Ef', 'template_encoding': 'labelled',
+					'label_parts': [':Login ', '0: FAILED', '-1:'], 'timestamp_format': '%H:%M:%S'},
+				   {'_key': 'x', 'pattern_hash': 'x', 'label_parts': [':failed'], 'pattern_search': 'nothing'}]
+		dictionary, keys = p.answer_records(records, {'failed'}, True)
+		assert dictionary['failed'] == (1, ['TERM(Ab12Cd34Ef)']) and keys == {'11|%H:%M:%S'}
 
 	def test_a_word_only_as_part_of_another_is_not_carried(self):
 		records = [{'_key': 'a', 'pattern_search': 'xfailed failedx fail-ed'}, {'_key': 'b', 'pattern_search': 'Login FAILED.'}]
@@ -170,10 +199,10 @@ class TestTheRead:
 		assert path.startswith(p.DML_PATH + '?')
 		query = dict(x.split('=', 1) for x in path.split('?', 1)[1].split('&'))
 		assert json.loads(p.urllib.parse.unquote(query['query'])) == {'stored_hour': {'$in': ['500000', '500001']}}
-		assert query['fields'] == '_key,pattern_hash,pattern_search,pattern'
+		assert query['fields'] == '_key,pattern_hash,pattern_search,pattern,template_encoding,label_parts'
 		assert query['limit'] == str(p.RECORDS_MOST + 1) and query['skip'] == '0' and query['sort'] == '_key'
 		fields = dict(x.split('=', 1) for x in p.records_path(['1'], True, 7, 1).split('?', 1)[1].split('&'))
-		assert fields['fields'] == '_key,pattern_hash,pattern_search,pattern,timestamp_format,part_0,pattern_parts,pattern_terminator'
+		assert fields['fields'] == '_key,pattern_hash,pattern_search,pattern,template_encoding,label_parts,timestamp_format,part_0,pattern_parts,pattern_terminator'
 		assert fields['skip'] == '7' and fields['limit'] == '1'
 
 	def test_the_search_reads_the_same_fields(self):
@@ -321,3 +350,16 @@ class TestTheCommand:
 			hours = p.cache_hours(dict((r['_key'], r) for r in self.kept()), {'jsmith'}, True, NOW, NOW - 86000)
 			assert out['calls'][-1] == ['search', p.dictionary_search({'jsmith'}, formats=True, hours=hours)]
 			assert out['dictionary'] == {'jsmith': [3, ['"~a"', '"~b"', '"~c"']]}
+
+
+def test_a_labelled_event_holds_the_same_terms_with_or_without_the_mark():
+	# Splunk indexes the runs between its major breakers, ! among them, and TERM(<id>), the selector of a labelled
+	# template in the prefilter and in a compiled alert, finds an event that holds the id as one run.
+	import tenx_search_builder
+	sys.path.insert(0, os.path.dirname(__file__))
+	from support import labelled
+	fixtures = json.load(open(os.path.join(os.path.dirname(__file__), 'support', 'labelled', 'events.json'), encoding='utf-8'))
+	for f in fixtures:
+		terms, marked = p.HASH_SEGMENT.findall(f['event']), p.HASH_SEGMENT.findall(labelled.marked(f['event']))
+		assert f['id'] in terms and set(marked) == set(terms)
+		assert tenx_search_builder.hash_predicate('(' + f['id']) == 'TERM(%s)' % f['id']

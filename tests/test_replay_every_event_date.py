@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 import tenx_replay_builder as b
-from test_replay_units import CHILD as UNITS_CHILD
+from test_replay_units import CHILD as UNITS_CHILD, TYPED
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -138,17 +138,21 @@ def test_the_rebuilds_find_every_event_date_and_keep_what_still_has_events():
 		assert (earliest, latest) == ('0', 'none') and '_index_earliest' not in search, search
 	# once one is recorded, every read is over every event date, held to the index-time range, except
 	# the all-time read of a sourcetype whose stanza expired, the counts of the indexed field names, held
-	# to the index time of their own counts, and the lexicons of the buckets of the last 7 days
+	# to the index time of their own counts, the lexicons of the buckets of the last 7 days, and the counts
+	# that find the sourcetypes read as typed
 	for search, earliest, latest in out['kept_jobs']:
 		if search.startswith('| walklex type=field '):
 			assert latest == 'none' and int(earliest) > 0, search
 			continue
 		assert (earliest, latest) == ('0', 'none'), search
+		if search in TYPED:
+			continue
 		assert ('_index_earliest=-7d' in search or 'tenx_sourcetype="fr:old")' in search
 				or search.startswith('| tstats dc(') and '_index_earliest=' in search), search
 	# fr:old expired by last_seen but still has events: kept, last_seen today, its unit unchanged
 	assert ['conf-', 'fr:old'] not in out['kept_writes'] and ['macro~', old] not in out['kept_writes']
-	probe = [j for j in out['kept_jobs'] if '_index_earliest' not in j[0] and not j[0].startswith(('| walklex', '| tstats dc('))]
+	probe = [j for j in out['kept_jobs'] if '_index_earliest' not in j[0] and not j[0].startswith(('| walklex', '| tstats dc('))
+			 and j[0] not in TYPED]
 	assert len(probe) == 1 and 'tenx_sourcetype="fr:old")' in probe[0][0], probe
 	assert int(out['kept_last_seen']) > 1 and out['kept_unit'] != out['no_op']
 	# with no event left it expires: its stanza goes, its unit becomes the no-op unit

@@ -4,9 +4,11 @@ an event rather than what its text looks like.
 
 It runs a list of events (dicts) through a pipeline string. It knows only what the replay macro,
 the `tx` macro and the search rewrite use: eval (if, case, coalesce, isnull, isnotnull, null,
-true, mvindex, mvcount, match, replace, len, lower, substr, split, urldecode, mvappend, mvjoin, mvdedup, mvsort; ==, !=, AND, OR, NOT), fields -, foreach,
+true, mvindex, mvcount, mvmap, mvzip, match, replace, len, lower, substr, split, urldecode, mvappend, mvjoin, mvdedup, mvsort,
+nullif, trim, tonumber, floor, printf with %d and %02d, strftime; ==, !=, AND, OR, NOT, ., +, -, *, /, %), fields -, foreach,
 rename (one literal name to another, on every event that has it), and stand-ins for extract, spath,
-lookup, typer and tags supplied by the test.
+lookup, typer and tags supplied by the test. strftime returns the event's '__strftime', or, when that is a
+function, what it returns for the time and the format.
 
 Keys starting with two underscores belong to the test, not to the event: no command sees them.
 
@@ -32,6 +34,11 @@ import urllib.parse
 
 class Unsupported(Exception):
 	pass
+
+
+def pcre(regex):
+	"""A PCRE regex as Python's re reads it: a named group written (?<name>...) becomes (?P<name>...)."""
+	return re.sub(r'\(\?<(?=[A-Za-z_])', '(?P<', regex)
 
 
 def split_top(text, sep):
@@ -67,7 +74,7 @@ def split_top(text, sep):
 
 
 TOKEN = re.compile(r'\s*(?:(?P<str>"(?:\\.|[^"\\])*")|(?P<ref>\'[^\']*\')|(?P<num>-?\d+(?:\.\d+)?)'
-				   r'|(?P<op>==|!=|>=|<=|[(),<>])|(?P<name>[A-Za-z_][A-Za-z0-9_.:@{}]*))')
+				   r'|(?P<op>==|!=|>=|<=|[(),<>.+\-*/%])|(?P<name>[A-Za-z_](?:[A-Za-z0-9_.:@{}]*[A-Za-z0-9_:@{}])?))')
 
 
 def tokens(expr):
@@ -82,7 +89,7 @@ def tokens(expr):
 		kind = m.lastgroup
 		val = m.group(kind)
 		if kind == 'str':
-			val = re.sub(r'\\(.)', r'\1', val[1:-1])
+			val = re.sub(r'\\([\\"])', r'\1', val[1:-1])
 		elif kind == 'ref':
 			val = val[1:-1]
 		out.append((kind, val))
@@ -127,10 +134,31 @@ class Expr(object):
 		return self.cmp()
 
 	def cmp(self):
-		node = self.atom()
+		node = self.add()
 		if self.peek()[0] == 'op' and self.peek()[1] in ('==', '!=', '>=', '<=', '<', '>'):
 			op = self.take()[1]
-			node = ('cmp', op, node, self.atom())
+			node = ('cmp', op, node, self.add())
+		return node
+
+	def add(self):
+		node = self.mul()
+		while True:
+			kind, val = self.peek()
+			if kind == 'op' and val in ('.', '+', '-'):
+				self.take()
+				node = ('arith', val, node, self.mul())
+			elif kind == 'num' and val.startswith('-'):
+				# `x-1` reads as x and the number -1
+				self.take()
+				node = ('arith', '-', node, ('lit', float(val[1:]) if '.' in val else int(val[1:])))
+			else:
+				return node
+
+	def mul(self):
+		node = self.atom()
+		while self.peek()[0] == 'op' and self.peek()[1] in ('*', '/', '%'):
+			op = self.take()[1]
+			node = ('arith', op, node, self.atom())
 		return node
 
 	def atom(self):
@@ -171,6 +199,24 @@ def as_bool(v):
 	return bool(v) if v is not None else False
 
 
+def number(v):
+	if isinstance(v, bool) or v is None:
+		return None
+	if isinstance(v, (int, float)):
+		return v
+	try:
+		return int(v)
+	except ValueError:
+		try:
+			return float(v)
+		except ValueError:
+			return None
+
+
+def as_text(v):
+	return ('%d' % v) if isinstance(v, float) and v == int(v) else str(v)
+
+
 def evaluate(node, event):
 	kind = node[0]
 	if kind == 'lit':
@@ -189,8 +235,25 @@ def evaluate(node, event):
 		if isinstance(a, (int, float)) != isinstance(b, (int, float)):
 			a, b = str(a), str(b)
 		return {'==': a == b, '!=': a != b, '>=': a >= b, '<=': a <= b, '<': a < b, '>': a > b}[node[1]]
+	if kind == 'arith':
+		a, b = evaluate(node[2], event), evaluate(node[3], event)
+		if a is None or b is None:
+			return None
+		if node[1] == '.':
+			return as_text(a) + as_text(b)
+		a, b = number(a), number(b)
+		if a is None or b is None:
+			return None
+		return {'+': a + b, '-': a - b, '*': a * b, '/': a / b if b else None, '%': a % b if b else None}[node[1]]
 	if kind == 'call':
 		name, args = node[1], node[2]
+		if name == 'mvmap':
+			v = evaluate(args[0], event)
+			if v is None:
+				return None
+			out = [evaluate(args[1], dict(event, **{args[0][1]: x})) for x in (v if isinstance(v, list) else [v])]
+			out = [x for x in out if x is not None]
+			return None if not out else out if len(out) > 1 else out[0]
 		if name == 'if':
 			return evaluate(args[1], event) if truth(evaluate(args[0], event)) else evaluate(args[2], event)
 		if name == 'case':
@@ -211,7 +274,31 @@ def evaluate(node, event):
 			return next((v for v in vals if v is not None), None)
 		if name == 'mvindex':
 			v = vals[0]
-			return v[vals[1]] if isinstance(v, list) else v
+			v = v if isinstance(v, list) or v is None else [v]
+			if v is None or vals[1] is None or not -len(v) <= vals[1] < len(v):
+				return None
+			if len(vals) < 3:
+				return v[vals[1]]
+			part = v[vals[1]:vals[2] + 1]
+			return None if not part else part if len(part) > 1 else part[0]
+		if name == 'nullif':
+			return None if vals[0] == vals[1] else vals[0]
+		if name == 'trim':
+			return None if vals[0] is None else str(vals[0]).strip(None if len(vals) < 2 else str(vals[1]))
+		if name == 'tonumber':
+			return number(vals[0])
+		if name == 'floor':
+			n = number(vals[0])
+			return None if n is None else int(n // 1)
+		if name == 'strftime':
+			render = event.get('__strftime')
+			if callable(render):
+				return None if number(vals[0]) is None else render(number(vals[0]), vals[1])
+			return render
+		if name == 'printf':
+			if vals[0] not in ('%d', '%02d'):
+				raise Unsupported('printf %r' % (vals[0],))
+			return None if number(vals[1]) is None else vals[0] % int(number(vals[1]))
 		if name == 'mvcount':
 			v = vals[0]
 			return None if v is None else len(v) if isinstance(v, list) else 1
@@ -232,15 +319,21 @@ def evaluate(node, event):
 			text, start = str(vals[0]), int(vals[1]) - 1
 			return text[start:] if len(vals) < 3 else text[start:start + int(vals[2])]
 		if name == 'match':
-			return None if vals[0] is None else re.search(vals[1], str(vals[0])) is not None
+			return None if vals[0] is None else re.search(pcre(vals[1]), str(vals[0])) is not None
 		if name == 'replace':
-			return None if vals[0] is None else re.sub(vals[1], str(vals[2]), str(vals[0]))
+			return None if vals[0] is None else re.sub(pcre(vals[1]), str(vals[2]), str(vals[0]))
 		if name == 'mvappend':
 			out = []
 			for v in vals:
 				if v is not None:
 					out.extend(v if isinstance(v, list) else [v])
 			return out or None
+		if name == 'mvzip':
+			if vals[0] is None or vals[1] is None:
+				return None
+			a, b = [v if isinstance(v, list) else [v] for v in vals[:2]]
+			out = [str(x) + (str(vals[2]) if len(vals) > 2 else ',') + str(y) for x, y in zip(a, b)]
+			return out if len(out) > 1 else out[0]
 		if name == 'mvjoin':
 			v = vals[0]
 			return None if v is None else str(vals[1]).join(str(x) for x in (v if isinstance(v, list) else [v]))
@@ -252,6 +345,17 @@ def evaluate(node, event):
 			return None if v is None else sorted(v if isinstance(v, list) else [v])
 		raise Unsupported('function %s' % name)
 	raise Unsupported(kind)
+
+
+def app_macro(name):
+	"""A macro of the app's macros.conf that a test does not replace: tenx-label-read and tenx-label-clear, which `tx` runs."""
+	if name not in ('tenx-label-read', 'tenx-label-clear', 'tenx-label-clear-all'):
+		raise KeyError(name)
+	import configparser
+	import os
+	conf = configparser.RawConfigParser(strict=False, interpolation=None)
+	conf.read(os.path.join(os.path.dirname(__file__), '..', '..', 'tenx-for-splunk', 'default', 'macros.conf'), encoding='utf-8')
+	return conf.get(name, 'definition')
 
 
 class Model(object):
@@ -280,7 +384,7 @@ class Model(object):
 		for _ in range(5):
 			new = re.sub(r'`([^`]+)`', lambda m: 'fields - tenx_wild' if m.group(1) == 'tenx-wild' else (
 				'fillnull value=- ' + self.plan + ' tenx_ndnone tenx_wild' if m.group(1) == 'tenx-replay-plan'
-				else self.macros[m.group(1)]), text)
+				else self.macros[m.group(1)] if m.group(1) in self.macros else app_macro(m.group(1))), text)
 			if new == text:
 				return text
 			text = new

@@ -387,10 +387,15 @@ class TestTxHoldsEveryAttachedName:
 		assert b.tx_extract_names(b.tx_extract(self.NAMES)) == sorted(self.NAMES)
 		assert b.tx_extract_names('extract') == [] and b.tx_extract_names(None) == []
 
-	def test_each_plain_name_costs_its_own_length(self):
+	def test_each_plain_name_costs_its_own_length_to_hold(self):
 		names = ['Field%02d_name' % n for n in range(92)]
-		fixed = len(b.tx_extract(['a']))
-		assert len(b.tx_extract(names)) - fixed == sum(len(n) + 1 for n in names) - 2
+		fixed = len(b.tx_extract(['a'])) - len(b.held_restore(['a']))
+		assert len(b.tx_extract(names)) - len(b.held_restore(names)) - fixed == sum(len(n) + 1 for n in names) - 2
+
+	def test_the_restore_reads_each_name_by_name(self):
+		names = ['Field%02d_name' % n for n in range(3)]
+		assert '<<MATCHSTR>>' not in b.tx_extract(names, computed=['Field00_name'])
+		assert all("'tenx_ih_%s'" % n in b.held_restore(names) for n in names)
 
 	def test_every_attached_name_comes_back_once(self):
 		attached = dict(('f%d' % n, 'v%d' % n) for n in range(60))
@@ -549,7 +554,7 @@ class TestReplayedEventTypesAreTheTypersAlone:
 	def test_the_shipped_tags_macro_clears_it_before_typer(self):
 		d = macro('tenx-replay-tags')
 		assert d == ' | '.join(b.TAGS_STEPS)
-		assert d.index('eventtype=if(isnull(tenx_rst), eventtype, null())') < d.index('typer ')
+		assert d.index('eventtype=if(isnull(tenx_rk_go), eventtype, null())') < d.index('typer ')
 
 
 class TestTheRewriteExpandsRenamedEvents:

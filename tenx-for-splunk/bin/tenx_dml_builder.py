@@ -56,7 +56,17 @@ See Also
 - collections.conf: KV store schema definition
 """
 
+import datetime
+import functools
+import hashlib
+import json
 import logging
+import re
+
+try:
+	import zoneinfo
+except ImportError:
+	zoneinfo = None
 
 logger = logging.getLogger(__name__)
 
@@ -281,6 +291,161 @@ UNSAFE_MULTIPLE_TIMESTAMPS = "multiple-timestamps"
 # The stored text does not give its template hash (tenx_template_hash.py), so it is not the text
 # the Receiver used for the key's events.
 UNSAFE_HASH_MISMATCH = "hash-mismatch"
+
+# A template in the labelled encoding, stored in tenx_dml under its id as the events name it, beside the plain
+# templates; template_encoding tells the two apart, and every reader branches on it.
+RECORD_TEMPLATE_ENCODING = "template_encoding"
+ENCODING_LABELLED = "labelled"
+LABEL_PARTS = "label_parts"
+LABEL_TIMESTAMP_FORMAT = RECORD_TIMESTAMP_FORMAT
+# The zone a labelled template's timestamp is written in, as the template record names it; absent for UTC.
+LABEL_TIMESTAMP_ZONE = "timestamp_zone"
+# The zone's offsets from UTC, which tenx-inflate adds to the epoch before it writes the timestamp: one value per
+# ZONE_BUCKET_SECONDS from the epoch's start, each "<second in the bucket>:<offset in seconds>" from the second it
+# applies, separated by spaces, the first at second 0. Absent when this search head cannot read the zone.
+LABEL_TIMESTAMP_OFFSETS = "timestamp_offsets"
+ZONE_BUCKET_SECONDS = 31536000
+# The offsets reach into the year 2100; a later timestamp in a zone keeps its compact event.
+ZONE_BUCKETS = 131
+LABEL_ID_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+LABEL_ID_LENGTH = 10
+LABEL_TIMESTAMP = -1
+
+
+def labelled_template_text(template):
+	"""The template's JSON text, with no white space and no character escaped that JSON does not require."""
+	return json.dumps(template, separators=(',', ':'), ensure_ascii=False)
+
+
+def labelled_id_text(template, timestamp_format=None, timestamp_zone=None):
+	"""
+	The text a labelled template's id is the hash of: its JSON text, then a line feed and the timestamp format when
+	it has one, then a line feed and the timestamp zone when it has one.
+	"""
+	text = labelled_template_text(template)
+	if timestamp_format is not None:
+		text += '\n' + timestamp_format
+	if timestamp_zone is not None:
+		text += '\n' + timestamp_zone
+	return text
+
+
+def labelled_template_id(template, timestamp_format=None, timestamp_zone=None):
+	"""The first 10 base62 digits, least significant first, of the SHA-256 of labelled_id_text."""
+	value = int.from_bytes(hashlib.sha256(labelled_id_text(template, timestamp_format, timestamp_zone).encode('utf-8')).digest(), 'big')
+	digits = []
+	for _ in range(LABEL_ID_LENGTH):
+		value, digit = divmod(value, 62)
+		digits.append(LABEL_ID_DIGITS[digit])
+	return ''.join(digits)
+
+
+def labelled_template_valid(template):
+	"""A list of literal texts and pair references (an index, or -1 for the timestamp), text first and last."""
+	if not isinstance(template, list) or len(template) % 2 != 1:
+		return False
+	for i, part in enumerate(template):
+		if i % 2 == 0 and not isinstance(part, str):
+			return False
+		if i % 2 == 1 and (isinstance(part, bool) or not isinstance(part, int) or part < LABEL_TIMESTAMP):
+			return False
+	return True
+
+
+def labelled_record(template_id, template, timestamp_format=None, timestamp_zone=None):
+	"""
+	The tenx_dml record of a labelled template: each part is the reference before a literal text, a colon and that
+	text, the first with no reference, so no stored value is empty. timestamp_format is the template record's; the
+	record holds it as Splunk's strftime reads it. timestamp_zone is the template record's, kept with its offsets
+	when this host can read it.
+	"""
+	parts = [':' + template[0]] + ['%d:%s' % (template[i], template[i + 1]) for i in range(1, len(template), 2)]
+	record = {
+		"_key": template_id,
+		RECORD_PATTERN_HASH: template_id,
+		RECORD_TEMPLATE_ENCODING: ENCODING_LABELLED,
+		LABEL_PARTS: parts,
+	}
+	if timestamp_format:
+		record[LABEL_TIMESTAMP_FORMAT] = to_splunk_time_format(timestamp_format)
+	if timestamp_zone:
+		record[LABEL_TIMESTAMP_ZONE] = timestamp_zone
+		offsets = zone_offsets(timestamp_zone)
+		if offsets is not None:
+			record[LABEL_TIMESTAMP_OFFSETS] = list(offsets)
+	return record
+
+
+# A zone id as java.time writes a fixed offset: +hh:mm or +hh:mm:ss, alone or after UTC, GMT or UT.
+FIXED_ZONE = re.compile(r'(?:UTC|GMT|UT)?([+-])(\d{2}):(\d{2})(?::(\d{2}))?')
+# A region zone id, such as America/New_York or Etc/GMT+5.
+REGION_ZONE = re.compile(r'[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*')
+ZONE_STEP_SECONDS = 6 * 3600
+UNIX_EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+
+
+def read_zone(name):
+	"""
+	The tzinfo of a zone id, or None when this host cannot read it. A region zone comes from Python's zoneinfo,
+	which reads the operating system's zone files or the tzdata package.
+	"""
+	fixed = FIXED_ZONE.fullmatch(name)
+	if fixed:
+		seconds = int(fixed.group(2)) * 3600 + int(fixed.group(3)) * 60 + int(fixed.group(4) or 0)
+		if seconds > 18 * 3600:
+			return None
+		return datetime.timezone(datetime.timedelta(seconds=-seconds if fixed.group(1) == '-' else seconds))
+	if zoneinfo is None or not REGION_ZONE.fullmatch(name):
+		return None
+	try:
+		return zoneinfo.ZoneInfo(name)
+	except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+		return None
+
+
+@functools.lru_cache(maxsize=None)
+def zone_offsets(name):
+	"""
+	The timestamp_offsets of a zone id (LABEL_TIMESTAMP_OFFSETS), or None when this host cannot read the zone. A
+	change of offset is found by probing every ZONE_STEP_SECONDS and then narrowing to the second.
+	"""
+	zone = read_zone(name) if isinstance(name, str) else None
+	if zone is None:
+		return None
+
+	def offset(second):
+		return int((UNIX_EPOCH + datetime.timedelta(seconds=second)).astimezone(zone).utcoffset().total_seconds())
+
+	if isinstance(zone, datetime.timezone):
+		return ('0:%d' % offset(0),) * ZONE_BUCKETS
+	result = []
+	for bucket in range(ZONE_BUCKETS):
+		start = bucket * ZONE_BUCKET_SECONDS
+		last = start + ZONE_BUCKET_SECONDS - 1
+		current = offset(start)
+		marks = ['0:%d' % current]
+		second = start
+		while second < last:
+			probe = min(second + ZONE_STEP_SECONDS, last)
+			if offset(probe) == current:
+				second = probe
+				continue
+			while probe - second > 1:
+				middle = (second + probe) // 2
+				if offset(middle) == current:
+					second = middle
+				else:
+					probe = middle
+			current = offset(probe)
+			marks.append('%d:%d' % (probe - start, current))
+			second = probe
+		result.append(' '.join(marks))
+	return tuple(result)
+
+
+def is_labelled(record):
+	"""Whether a stored tenx_dml record holds a labelled template."""
+	return isinstance(record, dict) and record.get(RECORD_TEMPLATE_ENCODING) == ENCODING_LABELLED
 
 
 class TenxDMLBuilder:

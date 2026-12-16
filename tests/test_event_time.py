@@ -4,8 +4,9 @@ Event time and timestamp rendering for compact events.
 - tenx-event-time (transforms.conf) sets _time from the epoch a compact event carries in
   its first variable, 13 digits for milliseconds or 19 for nanoseconds, or its seconds with a
   fraction, and leaves every other event at the time it arrived with; an event with the indexed
-  field tenx_time=sender keeps its sender's time. The patterns tested here are read from the conf file, so
-  the test runs the expression Splunk runs.
+  field tenx_time=sender keeps its sender's time. A labelled event (~(ID TS ...) carries the same epoch
+  after its id, and gets the same time with the mark ! after the id. The patterns tested here are
+  read from the conf file, so the test runs the expression Splunk runs.
 - tenx-inflate renders every timestamp in UTC for every viewer, a DST transition
   included. strftime renders in the viewer's zone, so everything that depends on the hour
   is computed from the epoch and spliced in as literal text before strftime runs.
@@ -36,20 +37,45 @@ def spl_strings(expr):
 	return re.findall(r'"((?:[^"\\]|\\.)*)"', expr)
 
 
-def match_pattern():
-	return [s for s in spl_strings(ingest_eval()) if s.startswith('^~') and '{13}' in s][0]
+LABELLED = '\\([A-Za-z0-9]{10}!? '
+# Labelled events with an id of 10 characters, with and without the epoch after it.
+LABELLED_EVENTS = [
+	'~(Q7f2Ab9Zx0 1759386934498 DK|web-1 _|8f2a',
+	'~(Q7f2Ab9Zx0 1759386934498123456 msg|"a b"',
+	'~(Q7f2Ab9Zx0 1759386934498',
+	'~(Q7f2Ab9Zx0 1723042099.699 _|13369',
+	'~(Q7f2Ab9Zx0 1705313472.022663733',
+	'~(Q7f2Ab9Zx0',
+	'~(Q7f2Ab9Zx0 DK|1759386934498',
+	'~(Q7f2Ab9Zx0 _|1759386934498',
+	'~(Q7f2Ab9Zx0 17593869344981',
+	'~(Q7f2Ab9Zx0 1723042099.',
+]
 
 
-def capture_pattern():
-	return [s for s in spl_strings(ingest_eval()) if s.startswith('^~') and '(\\d+)' in s][0]
+def marked(text):
+	"""A labelled event's text with the mark after its id."""
+	return text[:12] + '!' + text[12:]
 
 
-def seconds_match():
-	return [s for s in spl_strings(ingest_eval()) if s.startswith('^~') and ',\\d{10}\\.' in s][0]
+def patterns(labelled):
+	return [p for p in spl_strings(ingest_eval()) if p.startswith('^~') and (LABELLED in p) == labelled]
 
 
-def seconds_capture():
-	return [s for s in spl_strings(ingest_eval()) if s.startswith('^~') and '(\\d{10}\\.\\d{1,9})' in s][0]
+def match_pattern(labelled=False):
+	return [s for s in patterns(labelled) if '{13}' in s][0]
+
+
+def capture_pattern(labelled=False):
+	return [s for s in patterns(labelled) if '(\\d+)' in s][0]
+
+
+def seconds_match(labelled=False):
+	return [s for s in patterns(labelled) if re.search(r'[, ]\\d\{10\}\\\.', s)][0]
+
+
+def seconds_capture(labelled=False):
+	return [s for s in patterns(labelled) if '(\\d{10}\\.\\d{1,9})' in s][0]
 
 
 def event_seconds(raw, tenx_time=None):
@@ -57,12 +83,17 @@ def event_seconds(raw, tenx_time=None):
 	Event Collector sender's time, else the index time). tenx_time: the event's indexed field of that name."""
 	if tenx_time == 'sender':
 		return None
-	if re.search(match_pattern(), raw):
-		epoch = re.sub(capture_pattern(), r'\1', raw)
-		return int(epoch[:10]) + float('0.' + epoch[10:16])
-	if re.search(seconds_match(), raw):
-		return float(re.sub(seconds_capture(), r'\1', raw))
+	for labelled in (False, True):
+		if re.search(match_pattern(labelled), raw):
+			epoch = re.sub(capture_pattern(labelled), r'\1', raw)
+			return int(epoch[:10]) + float('0.' + epoch[10:16])
+		if re.search(seconds_match(labelled), raw):
+			return float(re.sub(seconds_capture(labelled), r'\1', raw))
 	return None
+
+
+def outside_strings(expr):
+	return re.sub(r'"(?:[^"\\]|\\.)*"', '""', expr)
 
 
 class TestEventTime:
@@ -103,8 +134,8 @@ class TestEventTime:
 		assert event_seconds(raw) is None
 
 	def test_every_pattern_requires_the_leading_tilde(self):
-		patterns = [s for s in spl_strings(ingest_eval()) if s.startswith('^')]
-		assert len(patterns) == 9 and all(p.startswith('^~[') for p in patterns)
+		found = [s for s in spl_strings(ingest_eval()) if s.startswith('^')]
+		assert len(found) == 18 and all(p.startswith('^~[^,(]+,') or p.startswith('^~\\(') for p in found)
 
 	@pytest.mark.parametrize('raw,seconds', [
 		# $(+%s.%f), engine 1.1.181: seconds, a dot, 1 to 9 fraction digits, as the line wrote them
@@ -116,13 +147,35 @@ class TestEventTime:
 	def test_seconds_with_a_fraction_are_the_event_time(self, raw, seconds):
 		assert event_seconds(raw) == pytest.approx(seconds, abs=1e-6)
 
+	@pytest.mark.parametrize('raw,seconds', [
+		('~(Q7f2Ab9Zx0 1759386934498 DK|web-1 _|8f2a', 1759386934.498),
+		('~(Q7f2Ab9Zx0 1759386934498123456 msg|"a b"', 1759386934.498123),
+		('~(Q7f2Ab9Zx0 1759386934498', 1759386934.498),
+		('~(Q7f2Ab9Zx0 1723042099.699 _|13369', 1723042099.699),
+		('~(Q7f2Ab9Zx0 1705313472.022663733', 1705313472.022663733),
+	])
+	def test_the_epoch_after_a_labelled_events_id_is_the_event_time(self, raw, seconds):
+		assert event_seconds(raw) == pytest.approx(seconds, abs=1e-6)
+
+	@pytest.mark.parametrize('raw', [
+		'~(Q7f2Ab9Zx0',
+		'~(Q7f2Ab9Zx0 DK|1759386934498',
+		'~(Q7f2Ab9Zx0 _|1759386934498',
+		'~(Q7f 1759386934498',
+		'~(Q7f2Ab9Zx0 17593869344981',
+		'~(Q7f2Ab9Zx0 1723042099.',
+		'~h,x(Q7f2Ab9Zx0 1759386934498',
+	])
+	def test_a_labelled_event_without_that_epoch_keeps_the_index_time(self, raw):
+		assert event_seconds(raw) is None
+
 	@pytest.mark.parametrize('raw', ['~h,1723042099.,x', '~h,1723042099.1234567890', '~h,172304209.699', '~h,x1723042099.699'])
 	def test_other_dotted_first_variables_keep_the_index_time(self, raw):
 		assert event_seconds(raw) is None
 
 	def test_the_window_is_splunks_default_for_a_timestamp(self):
 		expr = ingest_eval()
-		assert expr.count('time() - 2000*86400') == 2 and expr.count('time() + 2*86400') == 2
+		assert expr.count('time() - 2000*86400') == 4 and expr.count('time() + 2*86400') == 4
 
 	@pytest.mark.parametrize('raw', [
 		'~-3gTMRPTTYm,1759386934498,cart,7',
@@ -140,12 +193,41 @@ class TestEventTime:
 
 	def test_the_sender_mark_is_read_first_and_keeps_the_time_as_it_arrived(self):
 		assert ingest_eval().startswith('_time=if(tenx_time=="sender", _time, if(match(_raw, ')
-		assert ingest_eval().count('(') == ingest_eval().count(')')
+		assert outside_strings(ingest_eval()).count('(') == outside_strings(ingest_eval()).count(')')
 
 	def test_only_time_is_assigned(self):
 		# A working field assigned in INGEST_EVAL is licence-metered even when removed.
 		assigned = re.findall(r'(?:^|,\s*)([A-Za-z_]\w*)\s*:?=(?!=)', ingest_eval())
 		assert assigned == ['_time']
+
+	@pytest.mark.parametrize('raw', LABELLED_EVENTS)
+	def test_a_marked_labelled_event_gets_the_time_of_its_unmarked_twin(self, raw):
+		assert event_seconds(marked(raw)) == event_seconds(raw)
+
+	def test_every_rule_before_the_mark_is_removed_reads_a_marked_id(self):
+		# The rules that run before tenxi-contract see the mark on every labelled event the engine marks.
+		names = compact_event_transforms()
+		transforms = conf('transforms.conf')
+		readers = []
+		for name in names[:names.index('tenxi-contract')]:
+			text = ' '.join(transforms.get(name, k) for k in ('INGEST_EVAL', 'REGEX') if transforms.has_option(name, k))
+			after_id = re.findall(r'(?:\\\(|\[\(\])\[A-Za-z0-9\]\{10\}(..)', text)
+			if after_id:
+				readers.append(name)
+			assert all(a == '!?' for a in after_id), name
+		assert readers == ['tenx-event-time']
+
+
+def compact_event_transforms():
+	"""The index-time transforms Splunk runs on a compact event, in order: the TRANSFORMS classes of the compact
+	sourcetype and of the source stanza of the files the Receiver writes, sorted by class name."""
+	props = conf('props.conf')
+	classes = {}
+	for stanza in ('tenx_encoded', 'source::/opt/tenx/compact/events/...'):
+		for key, value in props.items(stanza):
+			if key.startswith('TRANSFORMS-'):
+				classes[key[len('TRANSFORMS-'):]] = [n.strip() for n in value.split(',')]
+	return [n for c in sorted(classes) for n in classes[c]]
 
 MACROS = ('tenx-inflate', 'tenx-inflate-debug')
 HOUR_DIRECTIVES = ('%H', '%I', '%M', '%S', '%p', '%-H', '%-I', '%-M', '%-S')

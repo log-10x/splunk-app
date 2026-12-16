@@ -76,8 +76,9 @@ def compact(code, field, value):
 
 
 class TestTheStanza:
-	def test_it_holds_the_four_calculated_fields_and_the_alias(self):
-		assert sorted(conf('props.conf').options(SYSMON)) == sorted(['EVAL-' + f for f in HASHES] + ['FIELDALIAS-tenx_eventtype'])
+	def test_it_holds_the_four_calculated_fields_the_alias_and_the_label_class(self):
+		assert sorted(conf('props.conf').options(SYSMON)) == sorted(['EVAL-' + f for f in HASHES] + ['FIELDALIAS-tenx_eventtype',
+																	  'REPORT-000tenxl_sysmon'])
 
 	@pytest.mark.parametrize('field', HASHES)
 	def test_each_reads_hashes_then_hash_with_the_add_ons_pattern(self, field):

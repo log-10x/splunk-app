@@ -65,6 +65,30 @@ def run_dictionary(search, templates):
 	return [dict((k, sorted(v) if isinstance(v, set) else v) for k, v in row.items())]
 
 
+class TestTheDictionaryReadsLabelledTemplates:
+
+	def test_labelled_templates_are_read_in_the_same_store_and_hours(self):
+		s = p.dictionary_search({"heartbeat"}, hours=[5])
+		assert s.startswith('| inputlookup tenx-dml-lookup where (stored_hour="5") | fields _key, pattern_hash, pattern_search, pattern, template_encoding, label_parts | ')
+		assert s.count('inputlookup') == 1
+		assert 'eval h=case(template_encoding=="labelled", "TERM(" . dml_hash . ")", ' in s
+
+	def test_a_labelled_templates_text_is_its_literals_kept_apart(self):
+		from support.spl_model import Model
+		step = re.search(r'eval tenx_t=.*?(?= \| )', p.dictionary_search({"heartbeat"})).group(0)
+		rows = [{'template_encoding': 'labelled', 'label_parts': [':Service ', '-1: heartbeat', '0:']},
+				{'template_encoding': 'labelled', 'label_parts': [':heart', '0:beat']},
+				{'pattern_search': 'Heart $ beat', 'label_parts': [':x']}]
+		Model().run(step, rows)
+		assert [r['tenx_t'] for r in rows] == ['service   heartbeat ', 'heart beat', 'heart $ beat']
+		piece = spl_regex(p.piece_regex('heartbeat'))
+		assert [bool(piece.search(r['tenx_t'])) for r in rows] == [True, False, False]
+
+	def test_a_labelled_template_with_a_timestamp_gives_its_format_touching_digits(self):
+		s = p.dictionary_search({"2026"}, formats=True)
+		assert '| eval tenx_fk=if(template_encoding=="labelled" AND len(timestamp_format) > 0, "11|" . timestamp_format, tenx_fk)' in s
+
+
 class TestTheDictionaryReadsTheKvStore:
 
 	def test_it_reads_the_store_tenx_inflate_expands_from(self):

@@ -70,7 +70,7 @@ class TestTemplateRecordTime:
 		view = open(os.path.join(APP, 'default', 'data', 'ui', 'views', 'tenx_health.xml')).read()
 		reads = re.findall(r'\| inputlookup tenx-kv-state-lookup[^<]*', view)
 		keys = [re.match(r'\| inputlookup tenx-kv-state-lookup \| where _key="(\w+)"[ |]', r) for r in reads]
-		assert all(keys) and sorted(k.group(1) for k in keys) == ['compile_scheduled_listed', 'consume_kv']
+		assert all(keys) and sorted(k.group(1) for k in keys) == ['compile_scheduled_listed', 'consume_kv', 'label_check']
 
 	def test_the_checkpoint_collection_is_not_replicated(self):
 		collections = conf('collections.conf')
@@ -78,4 +78,5 @@ class TestTemplateRecordTime:
 
 	def test_compact_events_keep_their_own_time_transform(self):
 		assert transforms_of('tenx_encoded') == {'TRANSFORMS-tenx_time': 'tenx-event-time',
-												 'TRANSFORMS-tenx_fields': 'tenx-windows-xml-text-fields'}
+												 'TRANSFORMS-tenx_fields': 'tenx-windows-xml-text-fields',
+												 'TRANSFORMS-tenxl': conf('props.conf').get('tenx_encoded', 'TRANSFORMS-tenxl')}

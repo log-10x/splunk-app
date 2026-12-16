@@ -250,7 +250,7 @@ class TestBuild:
 		assert outside[1].startswith('eval tenx_gox=') and ', tenx_gow=' in outside[1]
 		assert outside[2] == 'eval tenx_rst=if(isnotnull(tenx_gox), null(), tenx_rst)'
 		assert outside[3].startswith('eval tenx_go0z=')
-		assert outside[4:] == ['extract', 'fields - tenx_go*']
+		assert outside[4:] == ['extract', 'eval tenx_go0z=if(isnotnull(tenx_rst) OR isnotnull(tenx_lr),1,null())', 'fields - tenx_go*']
 		flags = re.findall(r'(tenx_go\d+z)=', outside[3])
 		assert flags == ['tenx_go0z', 'tenx_go1z', 'tenx_go2z']
 		# no flag pattern matches another flag's name, so each block runs at most once per chunk
@@ -287,10 +287,11 @@ class TestBuild:
 
 	def test_events_that_are_not_replayed_get_their_eventtypes_and_tags_back(self):
 		spl = build(DEMO, PRESENT, LOOKUPS).spl()
-		assert 'eventtype=if(isnull(tenx_rst), tenx_rk_et, eventtype)' in spl
+		assert 'eval tenx_rk_go=if(isnotnull(tenx_rst) OR isnotnull(tenx_lr), 1, null())' in spl
+		assert 'eventtype=if(isnull(tenx_rk_go), tenx_rk_et, eventtype)' in spl
 		# tag is the union of the tag::<field> values: tags does not write it inside a block
 		assert "foreach tag::* [eval tenx_rk_all=mvappend(tenx_rk_all, '<<FIELD>>')]" in spl
-		assert 'tag=if(isnull(tenx_rst), tenx_rk_tag, mvsort(mvdedup(tenx_rk_all)))' in spl
+		assert 'tag=if(isnull(tenx_rk_go), tenx_rk_tag, mvsort(mvdedup(tenx_rk_all)))' in spl
 		assert 'foreach tenx_rk_tag::* ' in spl
 		# tenx_rst is left for the caller: the search rewrite reads it after the macro.
 		assert spl.endswith('fields - tenx_rk_*] | foreach tenx_gox* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" '

@@ -19,6 +19,9 @@ Data Flow
    d. Write the records that change with batch_save, and each refused record and conflict to the
       tenx_dml_refused collection; before a write, the record `templates_stored` of `tenx_kv_state`
       takes the time (stamper)
+   e. Store each labelled template record (templateEncoding labelled) in the same collection under its id
+      when the id is the one its text gives and nothing else is stored under it; a record that fails either
+      goes to tenx_dml_refused (template-id, hash-conflict) and a stored template never changes
 5. When the run stored a new or replacing template, dispatch "Recompile Compiled Alerts" (recompile_alerts)
 
 A search that returns template records, piped to `| sendalert tenx_dml_to_kv`, has exactly
@@ -253,6 +256,21 @@ REFUSED_PER_RUN = 1000
 REFUSED_TEXT_CHARS = 2000
 REASON_HASH_MISMATCH = 'hash-mismatch'
 REASON_HASH_CONFLICT = 'hash-conflict'
+# A labelled template record whose id is not the one its text gives (tenx_dml_builder.labelled_template_id), or
+# that holds no labelled template.
+REASON_TEMPLATE_ID = 'template-id'
+
+# A template record reads {"templateHash":..,"templateEncoding":"labelled","template":[..],"timestampFormat":..,
+# "timestampZone":..} in the labelled encoding; a record without templateEncoding is plain. The export search puts
+# the marker, the labelled template as JSON text, its timestamp format and its timestamp zone in the fields below.
+ENCODING_FIELD = 'tenx_encoding'
+LABELLED_FIELD = 'tenx_labelled'
+LABELLED_FORMAT_FIELD = 'tenx_label_ts'
+LABELLED_ZONE_FIELD = 'tenx_label_tz'
+LABELLED_FIELDS_EVAL = ('eval {0}=json_extract(_raw, "templateEncoding"), {1}=if({0}=="{2}", json_extract(_raw, "template"), null()), '
+	'{3}=if({0}=="{2}", json_extract(_raw, "timestampFormat"), null()), '
+	'{4}=if({0}=="{2}", json_extract(_raw, "timestampZone"), null())').format(
+	ENCODING_FIELD, LABELLED_FIELD, tenx_dml_builder.ENCODING_LABELLED, LABELLED_FORMAT_FIELD, LABELLED_ZONE_FIELD)
 
 
 def config_flag(value):
@@ -278,8 +296,52 @@ def refused_record(record_key, pattern, reason, meta=None):
 	return record
 
 
+def labelled_of(result):
+	"""
+	(id, template, timestamp format, timestamp zone) of a labelled template record in search results, from its _raw
+	or from the fields of the export search; None when the record is plain. The template is None when its text is
+	not JSON, the format and the zone None when the record has none. A zone that is not text is returned as it is,
+	and the record is refused.
+	"""
+	raw = result.get('_raw') or ''
+	if raw.lstrip().startswith('{'):
+		try:
+			record = json.loads(raw)
+		except (ValueError, RecursionError):
+			record = None
+		if isinstance(record, dict) and 'templateHash' in record:
+			if record.get('templateEncoding') != tenx_dml_builder.ENCODING_LABELLED:
+				return None
+			fmt = record.get('timestampFormat')
+			zone = record.get('timestampZone')
+			return (str(record.get('templateHash')), record.get('template'), (fmt or None) if isinstance(fmt, str) else None,
+				None if zone in (None, '') else zone)
+	if result.get(ENCODING_FIELD) != tenx_dml_builder.ENCODING_LABELLED:
+		return None
+	try:
+		template = json.loads(result.get(LABELLED_FIELD) or '')
+	except (ValueError, RecursionError):
+		template = None
+	return (str(result.get('templateHash') or ''), template, result.get(LABELLED_FORMAT_FIELD) or None,
+		result.get(LABELLED_ZONE_FIELD) or None)
+
+
+def labelled_values(record, field):
+	"""A field of a labelled tenx_dml record as a list, None when the record has none."""
+	value = record.get(field)
+	return None if value in (None, '', []) else value if isinstance(value, list) else [value]
+
+
+def same_labelled(held, record):
+	"""Whether a stored tenx_dml record is the labelled template, timestamp format and timestamp zone of record."""
+	if not tenx_dml_builder.is_labelled(held):
+		return False
+	return all(labelled_values(held, field) == labelled_values(record, field) for field in (
+		tenx_dml_builder.LABEL_PARTS, tenx_dml_builder.LABEL_TIMESTAMP_FORMAT, tenx_dml_builder.LABEL_TIMESTAMP_ZONE))
+
+
 def record_meta(result):
-	"""Index time, host and source of a template record in search results."""
+	"""Index time, host and source of a record in search results."""
 	meta = {'host': result.get('host'), 'source': result.get('source')}
 	try:
 		meta['indexed'] = int(float(result.get('_indextime')))
@@ -367,7 +429,7 @@ def reconcile(dml_builder, existing, record_key, pattern, refresh=True, verify=F
 	inflate macro leaves its events compact. With refresh False (a record this version of the
 	app has already compared) the same text changes nothing.
 
-	A different text under the key leaves the stored record as it is (RECONCILE_CONFLICT, None),
+	A different text, or a labelled template, under the key leaves the stored record as it is (RECONCILE_CONFLICT, None),
 	and the caller lists the incoming record as a hash conflict. One case replaces the stored
 	record: with verify, a stored text that does not give its hash (a template cut on its way in,
 	or a record stored without the check) is replaced by the incoming text, which does. A text
@@ -375,6 +437,11 @@ def reconcile(dml_builder, existing, record_key, pattern, refresh=True, verify=F
 	"""
 	if not isinstance(existing, dict):
 		return RECONCILE_CREATED, dml_builder.build_kv_record_data(record_key, pattern)
+
+	if tenx_dml_builder.is_labelled(existing):
+		logger.warning("Template hash conflict on key {!r}: a labelled template is stored there; the plain template under hash {!r} was not stored.".format(
+			record_key.strip(), record_key))
+		return RECONCILE_CONFLICT, None
 
 	stored_hash = existing.get(tenx_dml_builder.RECORD_PATTERN_HASH) or record_key
 	stored_pattern = existing.get(tenx_dml_builder.RECORD_PATTERN)
@@ -420,6 +487,9 @@ class TemplateStore:
 	"""
 	def __init__(self, kv_intf, dml_builder, verify=True, refused_intf=None, before_write=None):
 		self.kv_intf = kv_intf
+		self.labelled_written = 0
+		# Labelled template records refused for their id (REASON_TEMPLATE_ID).
+		self.id_refused = 0
 		# Called before each batch_save of template records (stamper).
 		self.before_write = before_write
 		self.dml_builder = dml_builder
@@ -502,6 +572,66 @@ class TemplateStore:
 		self.written += len(writes)
 		self.note_refused(list(refused.values()))
 
+	def store_labelled(self, records):
+		"""
+		records: (id, template, timestamp format, timestamp zone, record_meta) of labelled template records, in
+		arrival order. Writes the ones not stored yet under their id. A record whose id is not the one its text gives,
+		or whose zone is not text or comes without a format, is refused (template-id); one whose id is stored, or came
+		earlier in records, with anything else is refused (hash-conflict) and the first one stays. A stored zoned
+		template is written again when this host reads offsets for its zone that differ from the stored ones. Raises
+		when the KV store cannot be read or written.
+		"""
+		for start in range(0, len(records), CHUNK_RECORDS):
+			self._store_labelled(records[start:start + CHUNK_RECORDS])
+
+	def _store_labelled(self, records):
+		if not records:
+			return
+		hour = str(int(time.time()) // 3600)
+		refused = {}
+		built = []
+		for template_id, template, fmt, zone, meta in records:
+			fields = {'templateHash': template_id, 'templateEncoding': tenx_dml_builder.ENCODING_LABELLED,
+				'template': template, 'timestampFormat': fmt}
+			if zone is not None:
+				fields['timestampZone'] = zone
+			text = json.dumps(fields, ensure_ascii=False)
+			if (not tenx_dml_builder.labelled_template_valid(template)
+					or (zone is not None and (not isinstance(zone, str) or fmt is None))
+					or tenx_dml_builder.labelled_template_id(template, fmt, zone) != template_id):
+				self.refused += 1
+				self.id_refused += 1
+				entry = refused_record(template_id, text, REASON_TEMPLATE_ID, meta)
+				refused[entry['_key']] = entry
+				continue
+			built.append((tenx_dml_builder.labelled_record(template_id, template, fmt, zone), text, meta))
+		stored = self.kv_intf.find_many(sorted(set(r['_key'] for r, _, _ in built))) if built else {}
+		new = {}
+		for record, text, meta in built:
+			key = record['_key']
+			held = new.get(key) or stored.get(key)
+			if held is None:
+				new[key] = dict(record, **{tenx_dml_builder.RECORD_STORED_HOUR: hour})
+				self.counts[RECONCILE_CREATED] += 1
+			elif same_labelled(held, record):
+				offsets = labelled_values(record, tenx_dml_builder.LABEL_TIMESTAMP_OFFSETS)
+				if offsets is not None and offsets != labelled_values(held, tenx_dml_builder.LABEL_TIMESTAMP_OFFSETS):
+					new[key] = dict(record, **{tenx_dml_builder.RECORD_STORED_HOUR: hour})
+					self.counts[RECONCILE_REFRESHED] += 1
+				else:
+					self.counts[RECONCILE_SAME] += 1
+			else:
+				self.counts[RECONCILE_CONFLICT] += 1
+				entry = refused_record(key, text, REASON_HASH_CONFLICT, meta)
+				refused[entry['_key']] = entry
+		if new and self.before_write is not None:
+			self.before_write()
+		if new and not self.kv_intf.save_many(list(new.values()), self.limits):
+			raise RuntimeError("the KV store did not take {} labelled templates".format(len(new)))
+		self.labelled_written += len(new)
+		self.written += len(new)
+		self.note_refused(list(refused.values()))
+
 	def note_refused(self, entries):
 		"""Logs and writes refused records and conflicts to tenx_dml_refused, at most REFUSED_PER_RUN a run."""
 		room = REFUSED_PER_RUN - self.refused_written
@@ -523,9 +653,9 @@ class TemplateStore:
 			logger.warning("The tenx_dml_refused collection could not be written.", exc_info=1)
 
 	def summary(self):
-		return "added={}, refreshed={}, replaced={}, conflicts={}, unchanged={}, invalid={}, refused={}; seconds find={:.1f} build={:.1f} save={:.1f}".format(
+		return "added={}, refreshed={}, replaced={}, conflicts={}, unchanged={}, invalid={}, refused={}, labelled={}; seconds find={:.1f} build={:.1f} save={:.1f}".format(
 			self.counts[RECONCILE_CREATED], self.counts[RECONCILE_REFRESHED], self.counts[RECONCILE_REPLACED],
-			self.counts[RECONCILE_CONFLICT], self.counts[RECONCILE_SAME], self.invalid, self.refused,
+			self.counts[RECONCILE_CONFLICT], self.counts[RECONCILE_SAME], self.invalid, self.refused, self.labelled_written,
 			self.seconds['find'], self.seconds['build'], self.seconds['save'])
 
 	def changed(self):
@@ -705,11 +835,19 @@ def load_since(server_connection, store, state_intf, source, start_from=None, no
 		count = 0
 		slice_began = time.time()
 		if planned:
-			search = 'search {} _index_earliest={} _index_latest={} | {} | fields templateHash, template, _indextime, host, source | fields - _raw'.format(source, int(a), int(b), NULL_TEMPLATE_EVAL)
+			search = ('search {} _index_earliest={} _index_latest={} | {} | {} '
+				'| fields templateHash, template, {}, {}, {}, {}, _indextime, host, source | fields - _raw').format(
+				source, int(a), int(b), NULL_TEMPLATE_EVAL, LABELLED_FIELDS_EVAL,
+				ENCODING_FIELD, LABELLED_FIELD, LABELLED_FORMAT_FIELD, LABELLED_ZONE_FIELD)
 			chunk = []
+			labelled = []
 			refresh = a < refresh_until
 			for result in export_results(server_connection, search):
-				chunk.append((result.get('templateHash'), result.get('template'), record_meta(result)))
+				found = labelled_of(result)
+				if found is None:
+					chunk.append((result.get('templateHash'), result.get('template'), record_meta(result)))
+				else:
+					labelled.append(found + (record_meta(result),))
 				try:
 					seen = int(float(result.get('_indextime')))
 					last = seen if last is None else max(last, seen)
@@ -719,8 +857,13 @@ def load_since(server_connection, store, state_intf, source, start_from=None, no
 					store.store(chunk, refresh)
 					count += len(chunk)
 					chunk = []
+				if len(labelled) >= CHUNK_RECORDS:
+					store.store_labelled(labelled)
+					count += len(labelled)
+					labelled = []
 			store.store(chunk, refresh)
-			count += len(chunk)
+			store.store_labelled(labelled)
+			count += len(chunk) + len(labelled)
 		read += count
 		if planned:
 			logger.info("Index time {} to {}: {} records read and stored in {:.1f} s ({}).".format(int(a), int(b), count, time.time() - slice_began, store.summary()))
@@ -754,8 +897,9 @@ RECOMPILE_SEARCH = 'Recompile Compiled Alerts'
 
 def recompile_alerts(server_connection, store):
 	"""
-	Dispatches RECOMPILE_SEARCH when this run stored a new template, or a text that replaces a stored
-	one, so compiled alerts select its events from their next run on. Returns whether it dispatched.
+	Dispatches RECOMPILE_SEARCH when this run stored a new template or a text that replaces a stored
+	one, so compiled alerts select its events from their next run on: an alert's word can be in a
+	labelled template's literals, which select its events by id. Returns whether it dispatched.
 	"""
 	stored = store.counts[RECONCILE_CREATED] + store.counts[RECONCILE_REPLACED]
 	if not stored:
@@ -846,13 +990,19 @@ def update_kv_store(settings):
 
 		if 'templateHash' in (reader.fieldnames or []):
 			records = []
+			labelled = []
 			for result in reader:
-				records.append(record_of(result) + (record_meta(result),))
+				found = labelled_of(result)
+				if found is None:
+					records.append(record_of(result) + (record_meta(result),))
+				else:
+					labelled.append(found + (record_meta(result),))
 				if len(records) >= CHUNK_RECORDS:
 					store.store(records)
 					records = []
 			store.store(records)
-			read = sum(store.counts.values()) + store.invalid
+			store.store_labelled(labelled)
+			read = sum(store.counts.values()) + store.invalid + store.id_refused
 		else:
 			source = (configuration.get('source') or DEFAULT_SOURCE).strip()
 			if source.startswith('|'):

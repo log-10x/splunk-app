@@ -37,7 +37,15 @@ def test_it_reads_every_template_record_and_every_stored_record():
 	assert '_index_latest' not in search
 	assert ' | inputlookup append=true tenx-dml-lookup | ' in search
 	# the stored key and the indexed hash meet trimmed, as Consume KV keys them
-	assert 'eval tenx_key=trim(templateHash)' in search and 'tenx_key=coalesce(tenx_key, _key)' in search
+	assert 'tenx_key=trim(templateHash)' in search and 'tenx_key=coalesce(tenx_key, _key)' in search
+
+
+def test_it_reads_labelled_template_records_by_their_marker():
+	search = integrity()
+	assert 'eval tenx_lab=if(json_extract(_raw, "templateEncoding")=="labelled", 1, null())' in search
+	assert 'tenx_lab=if(template_encoding=="labelled", 1, tenx_lab)' in search
+	assert 'case(tenx_stored=="labelled" AND tenx_texts==0, "stored, no template record in the index", ' in search
+	assert 'tenx-label-map-lookup' not in search and 'labelMap' not in search
 	# a null template is the empty template, as Consume KV reads it
 	assert 'eval template=if(template=="null" AND isnull(json_extract(_raw, "template")), "", template)' in search
 

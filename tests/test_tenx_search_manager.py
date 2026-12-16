@@ -53,11 +53,26 @@ def test_resolution_search_reads_the_kv_store(manager, monkeypatch):
 	manager.create_dml_search('"ProducerStateManager"')
 
 	assert captured['search'] == (
-		'| inputlookup tenx-dml-lookup | fields _key, pattern_hash, pattern_search, pattern'
-		' | eval tenx_t=lower(coalesce(pattern_search, replace(pattern, "[\\x{24}]", "")))'
+		'| inputlookup tenx-dml-lookup | fields _key, pattern_hash, pattern_search, pattern, template_encoding, label_parts'
+		' | eval tenx_t=lower(if(template_encoding=="labelled", mvjoin(mvmap(label_parts, replace(label_parts, "^-?\\d*:", "")), " "),'
+		' coalesce(pattern_search, replace(pattern, "[\\x{24}]", ""))))'
 		' | where match(tenx_t, "(^|[^\\p{L}\\p{N}])producerstatemanager([^\\p{L}\\p{N}]|$)")'
-		' | eval dml_hash=coalesce(pattern_hash, _key) | stats count by dml_hash')
+		' | eval dml_hash=if(template_encoding=="labelled", "(", "") . coalesce(pattern_hash, _key) | stats count by dml_hash')
 	assert captured['rf'] == 'dml_hash'
+
+
+def test_a_labelled_template_holding_the_piece_comes_back_as_its_id(manager, monkeypatch):
+	from support.spl_model import Model, split_top
+	captured = {}
+	monkeypatch.setattr(manager, 'create_search_job', lambda data: captured.update(data))
+	manager.create_dml_search('"heartbeat"')
+	steps = split_top(captured['search'], '|')
+	rows = [{'pattern_hash': 'Ab12Cd34Ef', 'template_encoding': 'labelled', 'label_parts': [':service ', '0: heartbeat ok']},
+			{'pattern_hash': 'Zz98Zz98Zz', 'template_encoding': 'labelled', 'label_parts': [':heart', '0:beat']},
+			{'pattern_hash': ' -h1', 'pattern_search': 'a heartbeat'}]
+	Model().run(' | '.join(s for s in steps if s.startswith('eval')), rows)
+	assert [r['dml_hash'] for r in rows] == ['(Ab12Cd34Ef', '(Zz98Zz98Zz', ' -h1']
+	assert [r['tenx_t'] for r in rows] == ['service   heartbeat ok', 'heart beat', 'a heartbeat']
 
 
 def test_resolution_search_reads_no_index(manager, monkeypatch):

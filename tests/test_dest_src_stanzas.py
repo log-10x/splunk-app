@@ -32,7 +32,9 @@ def meta():
 
 class TestTheStanzas:
 	def test_windows_xml_security_aliases_computer_as_dest(self):
-		assert dict(conf('props.conf').items(WINDOWS)) == {'FIELDALIAS-tenx_dest': 'Computer ASNEW dest'}
+		props = dict(conf('props.conf').items(WINDOWS))
+		assert props['FIELDALIAS-tenx_dest'] == 'Computer ASNEW dest'
+		assert sorted(props) == ['FIELDALIAS-tenx_dest', 'REPORT-000tenxl_win']
 
 	def test_windows_classic_security_aliases_computername_as_dest(self):
 		props = dict(conf('props.conf').items(CLASSIC))
@@ -55,11 +57,13 @@ class TestTheStanzas:
 
 	def test_both_set_their_fields_by_alias_alone(self):
 		# Splunk looks up the value of a search for an alias also as the source field's indexed value, which a compact
-		# event carries; a value an extraction gives is looked up only as words of the event text.
+		# event carries; a value an extraction gives is looked up only as words of the event text. A labelled event's
+		# text holds the value, so the extractions that read it may set dest.
 		props, transforms = conf('props.conf'), conf('transforms.conf')
 		for stanza in (WINDOWS, STREAM):
-			assert all(k.startswith('FIELDALIAS-') for k in props.options(stanza)), stanza
-		writes = [t for t in transforms.sections() if re.match(r'(?:dest|src)::', transforms.get(t, 'FORMAT', fallback=''))]
+			assert all(k.startswith('FIELDALIAS-') for k in props.options(stanza) if k != 'REPORT-000tenxl_win'), stanza
+		writes = [t for t in transforms.sections() if re.match(r'(?:dest|src)::', transforms.get(t, 'FORMAT', fallback=''))
+				  and not transforms.get(t, 'REGEX').startswith('\\A~\\(')]
 		assert not writes
 
 

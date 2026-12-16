@@ -214,22 +214,31 @@ def held_steps(names, cond):
 	if not hold:
 		return [], []
 	return (['eval %s=if(%s, 1, null()), %s' % (HELD, cond, ', '.join(hold))],
-			[held_restore(), 'fields - %s*' % HELD])
+			[held_restore(names), 'fields - %s*' % HELD])
 
 
-def held_restore():
+def held_restore(names):
 	"""
-	The step that puts back each field held_steps() or tx_extract() held aside: the values `extract` found, or
-	the held ones where it found none. Where it found the held values and no other, but more of them, the held
-	ones are put back, so that no value is counted twice. The values are compared line by line, since
-	`extract` can join the values two rules find into one value with a line break between them.
+	The step that puts back each field of `names` held_steps() or tx_extract() held aside: the values `extract`
+	found, or the held ones where it found none. Where it found the held values and no other, but more of them, the
+	held ones are put back, so that no value is counted twice. The values are compared line by line, since
+	`extract` can join the values two rules find into one value with a line break between them. Each name is
+	written out: a foreach over a wildcard whose body reads the matched part of a name makes Splunk extract every
+	field of every event the search reads (measured on Splunk Enterprise 10.4.3: 466 MB against 166 MB at fast
+	mode). None when no name can be written.
 	"""
-	found, held = "'<<MATCHSTR>>'", "'<<FIELD>>'"
 	lines = 'split(mvjoin(%s, urldecode("%%0A")), urldecode("%%0A"))'
 	f, h = '%sf' % HELD, '%sh' % HELD
-	return ('foreach %s_* [eval %s=%s, %s=%s, "<<MATCHSTR>>"=if(isnull(%s) OR (mvcount(%s)<mvcount(%s) AND '
-			'mvcount(mvdedup(mvappend(%s, %s)))==mvcount(mvdedup(%s)) AND mvcount(mvdedup(%s))==mvcount(mvdedup(%s))), '
-			'%s, %s)]' % (HELD, f, lines % found, h, lines % held, found, h, f, f, h, h, f, h, held, found))
+	parts = []
+	for name in sorted(set(names)):
+		try:
+			lhs, found, held = field_lhs(name), field_ref(name), field_ref('%s_%s' % (HELD, name))
+		except ReplayError:
+			continue
+		parts += ['%s=%s' % (f, lines % found), '%s=%s' % (h, lines % held),
+				  '%s=if(isnull(%s) OR (mvcount(%s)<mvcount(%s) AND mvcount(mvdedup(mvappend(%s, %s)))==mvcount(mvdedup(%s)) '
+				  'AND mvcount(mvdedup(%s))==mvcount(mvdedup(%s))), %s, %s)' % (lhs, found, h, f, f, h, h, f, h, held, found)]
+	return 'eval ' + ', '.join(parts) if parts else None
 
 
 def attached_steps(by_flag):
@@ -238,8 +247,9 @@ def attached_steps(by_flag):
 	the indexed fields that sourcetype's compact events carry, and put each back as held_restore() says.
 	Held as one list on every replayed event, they cost each event the work of every sourcetype's fields.
 	"""
-	hold = []
+	hold, every = [], set()
 	for flag, names in sorted(by_flag.items()):
+		every.update(names)
 		assigns = []
 		for name in sorted(set(names)):
 			try:
@@ -254,7 +264,7 @@ def attached_steps(by_flag):
 			hold.append(block(flag, ['eval ' + ', '.join(assigns)]))
 	if not hold:
 		return [], []
-	return hold, [held_restore(), 'fields - %s*' % HELD]
+	return hold, [held_restore(every), 'fields - %s*' % HELD]
 
 
 def held_names(names):
@@ -307,11 +317,18 @@ def tx_extract(names, computed=()):
 	if not hold:
 		return 'extract'
 	flags = 'eval %s=if(%s, 1, null())' % (HELD, TX_EXPANDED)
-	restore = [held_restore()]
+	restore = [held_restore(held)]
 	drop = 'fields - %s*' % HELD
 	if first:
 		flags += ', %s=if(isnotnull(%s) AND sourcetype==mvindex(%s,0), 1, null())' % (AS_ORIGINAL, HELD, CARRIER_FIELD)
-		restore.append('foreach %s_* [eval "<<MATCHSTR>>"=coalesce(\'<<FIELD>>\', \'<<MATCHSTR>>\')]' % KEPT)
+		back = []
+		for n in first:
+			try:
+				back.append('%s=coalesce(%s, %s)' % (field_lhs(n), field_ref('%s_%s' % (KEPT, n)), field_ref(n)))
+			except ReplayError:
+				continue
+		if back:
+			restore.append('eval ' + ', '.join(back))
 		drop += ', %s_*, %s' % (KEPT, AS_ORIGINAL)
 	return ' | '.join([flags] + hold + ['extract'] + restore + [drop])
 
@@ -428,6 +445,10 @@ def field_lhs(name):
 		# eval reads braces on the left as a field whose value names the target (measured:
 		# eval "E{@x}"=1 assigns E), so such a field cannot be written by eval.
 		raise ReplayError("field name with a brace: %s" % name)
+	if '=' in name:
+		# eval "a="=1 does not parse. walklex lists such names from text terms with "::", as in K=fe80::1
+		# of a labelled event.
+		raise ReplayError("field name with an equals sign: %s" % name)
 	return '"' + name + '"'
 
 
@@ -555,13 +576,25 @@ def pattern_regex(pattern):
 
 # This app's hint on events that carry tenx_sourcetype (props.conf [source::...]): not a rule of the original data.
 HINT_RULE = 'EVAL-tenx_hint'
+# The rules that read labelled compact events (tools/gen_label_rules.py): they match no expanded text.
+LABEL_RULES = ('REPORT-000tenxl',)
+
+
+def label_rule(key):
+	return key in LABEL_RULES
+
+
+# The text of a labelled compact event (log10x-format: "~(" and the template id).
+LABELLED = '^~\\('
 
 
 class Stanza(object):
 	"""One props stanza, holding only its search-time rules."""
 
 	def __init__(self, name, settings, default_settings=None):
-		settings = dict((k, v) for k, v in settings.items() if k != HINT_RULE)
+		# A sourcetype stanza with the label rules reads its labelled compact events as typed (label_sourcetypes()).
+		self.labelled = any(label_rule(k) for k in settings)
+		settings = dict((k, v) for k, v in settings.items() if k != HINT_RULE and not label_rule(k))
 		self.name = name
 		default_settings = default_settings or {}
 		if name == 'default':
@@ -611,14 +644,22 @@ class Stanza(object):
 			return 'isnotnull(%s)' % RST
 		if self.kind == 'sourcetype':
 			return '%s==%s' % (RST, spl_string(self.pattern))
+		return 'isnotnull(%s) AND %s' % (RST, self.where())
+
+	def where(self, sourcetype='sourcetype'):
+		"""The eval condition for 'this stanza applies to the event', read from `sourcetype`, source and host."""
+		if self.kind == 'default':
+			return 'true()'
+		if self.kind == 'sourcetype':
+			return '%s==%s' % (sourcetype, spl_string(self.pattern))
 		field = self.kind
 		if self.literal:
 			if self.kind == 'host':
-				return 'isnotnull(%s) AND lower(%s)==%s' % (RST, field, spl_string(self.pattern.lower()))
-			return 'isnotnull(%s) AND %s==%s' % (RST, field, spl_string(self.pattern))
+				return 'lower(%s)==%s' % (field, spl_string(self.pattern.lower()))
+			return '%s==%s' % (field, spl_string(self.pattern))
 		rx = self.regex()
 		prefix = '(?i)' if self.kind == 'host' and '(?-i)' not in rx else ''
-		return 'isnotnull(%s) AND match(%s, %s)' % (RST, field, spl_string(prefix + '^(?:' + rx + ')$'))
+		return 'match(%s, %s)' % (field, spl_string(prefix + '^(?:' + rx + ')$'))
 
 
 def seen_match(stanza, seen):
@@ -1312,6 +1353,272 @@ def whole_clearing_steps(keep_rx, cleared_on, originals):
 						  'null(), tenx_wf) | rename tenx_wf AS "<<FIELD>>"]' % (WHOLE, ' OR '.join(kept))])]
 
 
+def read_as_typed(counts, label_sts):
+	"""
+	(the original sourcetypes whose compact events are all read as typed, whether events sent whole under another
+	sourcetype occur) from `counts`: {(original sourcetype, sourcetype indexed under): {'all': n, 'tilde': n,
+	'labelled': n}}, the events, those with a term that begins with "~" and those with the term "~" alone. The
+	tilde is not a breaker, so a compact event in the plain form has the term "~<id>" and a labelled one "~"
+	("(" is a breaker); an event sent whole has neither. A sourcetype is read as typed when every event of it is
+	indexed under it and none is in the plain form, and its labelled events are read under a sourcetype that has
+	the label rules (`label_sts`).
+	"""
+	typed, whole = {}, False
+	for (st, under), c in counts.items():
+		total, tilde, lab = int(c.get('all') or 0), int(c.get('tilde') or 0), int(c.get('labelled') or 0)
+		if under != st and total > tilde:
+			whole = True
+		ok = total > 0 and under == st and tilde == lab and (lab == 0 or under in label_sts)
+		typed[st] = typed.get(st, True) and ok
+	return sorted(st for st, ok in typed.items() if ok), whole
+
+
+def label_clear_needed(counts, label_sts):
+	"""
+	Whether a labelled compact event in `counts` (see read_as_typed()) is read under a sourcetype other than its
+	original one, or under one without the label rules: tenx-label-read does not mark it, so tenx-label-clear has
+	to clear the fields the label rules gave it.
+	"""
+	return any(int(c.get('labelled') or 0) > 0 and (under != st or under not in label_sts) for (st, under), c in counts.items())
+
+
+def label_sourcetypes(stanzas):
+	"""
+	The sourcetypes whose labelled compact events are read as typed: those whose stanza has the label rules, which
+	give these events the fields of the original text when Splunk reads them (tools/gen_label_rules.py).
+	"""
+	return sorted(s.name for s in stanzas if s.kind == 'sourcetype' and s.labelled)
+
+
+def reads_json(stanza):
+	"""Whether Splunk reads the events of this stanza as JSON at search time (KV_MODE = json)."""
+	return str(stanza.settings.get('KV_MODE', '') or '').strip().lower() == 'json'
+
+
+def rst_step(which=''):
+	"""
+	The step that sets RST to the original sourcetype on expanded events and on events that arrived whole (text
+	that does not begin with "~"). A compact event whose template could not be applied keeps its compact text
+	and is not replayed. `which` narrows it further (a unit).
+	"""
+	return ('eval %s=if(isnotnull(%s) AND coalesce(tenx_expand_refused,"")=="" AND '
+			'(isnull(%s) OR _raw!=%s OR substr(%s,1,1)!="~")%s, mvindex(%s,0), null())' % (
+				RST, CARRIER_FIELD, COMPACT_RAW, COMPACT_RAW, COMPACT_RAW, which, CARRIER_FIELD))
+
+
+# The macro `tx` and the search rewrite run right after the expansion, ahead of tenx-label-clear and the field replay:
+# it marks LABEL_READ on each labelled compact event read under its original sourcetype when that sourcetype has
+# the label rules. tools/gen_label_rules.py writes it for the shipped stanzas, and tenxreplay rewrites it for the
+# stanzas this Splunk has (label_read_definition()), so a sourcetype given the label rules in local/props.conf counts.
+LABEL_READ_MACRO = 'tenx-label-read'
+LABEL_READ = 'tenx_lr'
+# `tx` runs tenx-label-clear after tenx-label-read. tools/gen_label_rules.py writes the clearing as
+# tenx-label-clear-all and ships tenx-label-clear as a call of it. The clearing names every field the label rules
+# give, so a search that runs it reads all of them from every labelled event, at any search mode. tenxreplay
+# rewrites tenx-label-clear to set nothing when every labelled compact event is marked (label_clear_needed()).
+LABEL_CLEAR_MACRO = 'tenx-label-clear'
+LABEL_CLEAR_ALL = 'tenx-label-clear-all'
+
+
+def label_clear_definition(needed):
+	"""The definition of LABEL_CLEAR_MACRO: the clearing when it is `needed`, else a step that sets nothing."""
+	return '`%s`' % LABEL_CLEAR_ALL if needed else 'eval tenx_lc=null()'
+
+
+def label_read_definition(label_sts):
+	"""The definition of LABEL_READ_MACRO for the sourcetypes `label_sts`."""
+	if not label_sts:
+		return 'eval %s=null()' % LABEL_READ
+	return 'eval %s=if(match(%s, %s) AND _raw!=%s AND sourcetype==mvindex(%s,0) AND match(sourcetype, %s), 1, null())' % (
+		LABEL_READ, COMPACT_RAW, spl_string(LABELLED), COMPACT_RAW, CARRIER_FIELD,
+		spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(label_sts))))
+
+
+def as_read_step():
+	"""
+	The step that marks AS_READ and WHOLE. AS_READ: an event Splunk read under the sourcetype whose rules it needs,
+	so its fields are left as read: one sent whole under its original sourcetype, and a labelled compact event
+	read under its original sourcetype when that has the label rules (LABEL_READ, which tenx-label-clear leaves as
+	read too). WHOLE: one sent whole under another sourcetype.
+	"""
+	whole = '(_raw==%s AND sourcetype==%s) OR isnotnull(%s)' % (COMPACT_RAW, RST, LABEL_READ)
+	return 'eval %s=if(isnotnull(%s) AND (%s), 1, null()), %s=if(isnotnull(%s) AND _raw==%s AND sourcetype!=%s, 1, null())' % (
+		AS_READ, RST, whole, WHOLE, RST, COMPACT_RAW, RST)
+
+
+# The mark of an event sent as its own text under an original sourcetype that indexes JSON fields at its input.
+JSON_WHOLE = 'tenx_gojz'
+
+
+def indexed_json_sourcetypes(stanzas):
+	"""The sourcetypes whose stanza indexes the keys of JSON text at the input (INDEXED_EXTRACTIONS = json)."""
+	return sorted(s.name for s in stanzas if s.kind == 'sourcetype'
+				  and str(s.settings.get('INDEXED_EXTRACTIONS', '') or '').strip().lower() == 'json')
+
+
+def whole_json_steps(sourcetypes):
+	"""
+	The steps that give an event sent as its own text under one of `sourcetypes`, which index the keys of JSON text
+	at the input, the keys of its text at search time with spath, which reads the first 5,000 characters (limits.conf
+	[spath] extraction_cutoff). Such an event arrives under the compact sourcetype, so Splunk indexes no key of it,
+	and these sourcetypes read none at search time. Each runs after as_read_step(), while RST is set.
+	"""
+	if not sourcetypes:
+		return []
+	return ['eval %s=if(isnotnull(%s) AND _raw==%s AND match(mvindex(%s,0), %s), 1, null())' % (
+				JSON_WHOLE, AS_READ, COMPACT_RAW, CARRIER_FIELD,
+				spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(sourcetypes)))),
+			block(JSON_WHOLE, ['eval tenx_wj=if(isnotnull(%s), _raw, null())' % JSON_WHOLE, 'spath input=tenx_wj',
+							   'fields - tenx_wj'])]
+
+
+# The mark of a labelled event read as typed whose sourcetype Splunk reads as JSON at search time.
+LABEL_JSON = 'tenx_golj'
+
+
+def json_text_steps(stanzas, label_sts):
+	"""
+	The steps that give a labelled event read as typed (AS_READ, LABEL_READ) of a sourcetype Splunk reads as JSON
+	at search time (KV_MODE = json) the keys of its rebuilt text that its pairs do not give. spath reads the text
+	under one outer key, so each key arrives under the prefix tenx_j.; a field the event has already keeps its
+	value. spath reads the first 5,000 characters (limits.conf [spath] extraction_cutoff).
+	"""
+	sts = sorted(s.name for s in stanzas if s.kind == 'sourcetype' and s.name in label_sts and reads_json(s))
+	if not sts:
+		return []
+	return ['eval %s=if(isnotnull(%s) AND isnotnull(%s) AND match(sourcetype, %s), 1, null())' % (
+				LABEL_JSON, AS_READ, LABEL_READ, spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sts))),
+			block(LABEL_JSON, ['eval tenx_wj=if(isnotnull(%s), "{\\"tenx_j\\":" . _raw . "}", null())' % LABEL_JSON,
+							   'spath input=tenx_wj', 'fields - tenx_wj',
+							   'foreach tenx_j.* [rename "<<MATCHSTR>>" AS tenx_jo | rename "<<FIELD>>" AS tenx_jn '
+							   '| eval tenx_jo=coalesce(tenx_jo, tenx_jn), tenx_jn=null() | rename tenx_jo AS "<<MATCHSTR>>"]'])]
+
+
+# One part of a FORMAT that gives a field with a literal name the value of a numbered group: name::$N or name::"$N".
+FORMAT_PAIR = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)::("?)\$([0-9]+)\2$')
+# The opening of a named capturing group: (?<name>, (?P<name> or (?'name'.
+NAMED_GROUP = re.compile(r"\(\?P?<([A-Za-z_][A-Za-z0-9_]*)>|\(\?'([A-Za-z_][A-Za-z0-9_]*)'")
+LEADING_FLAGS = re.compile(r'^\(\?([a-zA-Z]+)\)')
+# A regex that matches only the text of a labelled compact event: Splunk ran it when it read the event.
+LABELLED_ONLY = re.compile(r'^(?:\(\?[a-zA-Z]+\))?(?:\(\?:)?\\A(?:~\\\(|\(\?=\(~\)\\\()')
+# The working copy of a labelled event's expanded text that text_rule_steps() reads.
+TEXT = 'tenx_xt'
+
+
+def capture_groups(regex):
+	"""
+	The names of the capturing groups of a PCRE regex in the order of their numbers, None for a group without a
+	name. None when the numbering cannot be read here: \\Q quoting, a comment group or a branch reset group.
+	"""
+	if '\\Q' in regex or '(?#' in regex or '(?|' in regex:
+		return None
+	groups, i, n = [], 0, len(regex)
+	while i < n:
+		c = regex[i]
+		if c == '\\':
+			i += 2
+			continue
+		if c == '[':
+			# A character class: a ] right after [ or [^ is a literal one.
+			i += 1
+			if i < n and regex[i] == '^':
+				i += 1
+			if i < n and regex[i] == ']':
+				i += 1
+			while i < n and regex[i] != ']':
+				i += 2 if regex[i] == '\\' else 1
+			i += 1
+			continue
+		if c == '(':
+			if regex.startswith('(?', i):
+				m = NAMED_GROUP.match(regex, i)
+				if m:
+					groups.append(m.group(1) or m.group(2))
+			elif not regex.startswith('(*', i):
+				groups.append(None)
+		i += 1
+	return groups
+
+
+def text_outputs(transform):
+	"""
+	[(field, group number)] a REPORT transform writes from its regex when each field has a literal name: a FORMAT
+	of name::$N or name::"$N" parts, or, without FORMAT, the named groups of the regex (a name that begins with _
+	is a working field of Splunk's own and is not written). None for any other transform: one with DELIMS, one
+	whose field names come from the data, or one that reads a group past 9.
+	"""
+	regex = str(transform.get('REGEX', '') or '')
+	if not regex or str(transform.get('DELIMS', '') or '').strip():
+		return None
+	groups = capture_groups(regex)
+	if groups is None:
+		return None
+	fmt = str(transform.get('FORMAT', '') or '').strip()
+	out = []
+	if fmt:
+		for part in fmt.split():
+			m = FORMAT_PAIR.match(part)
+			if not m:
+				return None
+			out.append((m.group(1), int(m.group(3))))
+	else:
+		for number, name in enumerate(groups, 1):
+			if name and name.startswith(('_KEY_', '_VAL_')):
+				return None
+			if name and not name.startswith('_'):
+				out.append((name, number))
+	if not out or any(g < 1 or g > 9 or g > len(groups) for _, g in out):
+		return None
+	return out
+
+
+def text_rule_steps(stanzas, transforms, label_sts):
+	"""
+	The step that gives a labelled event read as typed (AS_READ) the fields whose value is a part of the original
+	text: the REPORT transforms of the stanzas that apply to it which read the text (SOURCE_KEY _raw), or a field
+	one of those gives, and write groups of their regex to fields with literal names (text_outputs()), such as the
+	Windows add-on's System_Props_Xml and EventData_Xml. A field the event has already keeps its value. Each
+	value is the first match, without the white space around it, as Splunk extracts it, read with the regex's own
+	flags; an empty one gives no field, as in Splunk. Transforms run in ASCII order of their class names, and in
+	the order listed in a class.
+	"""
+	if not label_sts:
+		return []
+	applies = [s for s in stanzas if (s.kind == 'sourcetype' and s.name in label_sts) or s.kind in ('source', 'host')]
+	classes = []
+	for s in applies:
+		for key in s.settings:
+			if key.startswith('REPORT-'):
+				classes.append((key, s))
+	written, parts = set(), []
+	for key, s in sorted(classes, key=lambda c: (c[0], c[1].sort_key())):
+		for name in (n.strip() for n in str(s.settings[key] or '').split(',') if n.strip()):
+			t = (transforms or {}).get(name) or {}
+			outputs = text_outputs(t)
+			regex = str(t.get('REGEX', '') or '')
+			source = str(t.get('SOURCE_KEY', '_raw') or '_raw').strip()
+			if (not outputs or not safe_text(regex) or LABELLED_ONLY.match(regex)
+					or (source != '_raw' and source not in written)):
+				continue
+			src = TEXT if source == '_raw' else field_ref(source)
+			# The regex's leading flags scope its own group, so the text around it is read as any characters.
+			flags = LEADING_FLAGS.match(regex)
+			inner = '(?%s:%s)' % (flags.group(1), regex[flags.end():]) if flags else '(?:%s)' % regex
+			pattern = '\\A[\\s\\S]*?%s[\\s\\S]*' % inner
+			for field, group in outputs:
+				try:
+					lhs, ref = field_lhs(field), field_ref(field)
+				except ReplayError:
+					continue
+				parts.append('%s=if(isnull(%s) AND isnotnull(%s) AND %s AND match(%s, %s), nullif(trim(replace(%s, %s, "\\%d")), ""), %s)' % (
+					lhs, ref, TEXT, s.where(), src, spl_string(regex), src, spl_string(pattern), group, ref))
+				written.add(field)
+	if not parts:
+		return []
+	return [block(LABEL_READ, ['eval %s=if(isnotnull(%s) AND isnotnull(%s), _raw, null())' % (TEXT, AS_READ, LABEL_READ),
+							   'eval ' + ', '.join(parts), 'fields - %s' % TEXT])]
+
+
 def masking_rules(stanzas, transforms=None):
 	"""
 	The index-time rules among `stanzas` that change an event's text: every SEDCMD- key, and every
@@ -1415,13 +1722,28 @@ def effective_sourcetypes(stanzas, transforms, sourcetypes):
 	return steps, effective, warnings
 
 
+def _typed_info(replay, sourcetypes):
+	"""The per_sourcetype entries of sourcetypes read as typed: no rule of theirs is written."""
+	for st in sourcetypes:
+		replay.per_sourcetype[st] = {'stanzas': [], 'aliases': 0, 'calculated': 0, 'lookups': 0, 'computed': [],
+									 'aliased': [], 'warnings': [], 'sources': [], 'flag': '', 'typed': True}
+
+
 def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True, rejected=None, bad_lookups=None,
-		  transforms=None, only=False, seen=None, with_tags=True, keep_by_sourcetype=None, select=False, recorded=None):
+		  transforms=None, only=False, seen=None, with_tags=True, keep_by_sourcetype=None, select=False, recorded=None,
+		  typed=(), whole=True):
 	"""
 	Build the replay pipeline.
 
 	stanzas        Stanza objects for every props stanza the search can see.
 	present        [(original sourcetype, source, host)] seen in the compact events.
+	typed          original sourcetypes of `present` whose compact events are all read as typed (AS_READ): labelled
+	               and read under a sourcetype that has the label rules, or sent whole under their original
+	               sourcetype. None of their rules is written: the macro marks their events, gives them the
+	               fields text_rule_steps() reads from the text and, with `with_tags`, the event types and tags of
+	               that text, and an event of theirs that is compact all the same is expanded and extracted only.
+	whole          whether events sent whole under another sourcetype (WHOLE) may occur; without them the step
+	               that clears such an event's fields (whole_clearing_steps()) is not written.
 	lookup_fields  {lookup definition name: [its fields]} for the lookups this app can see; a
 	               lookup missing from it is skipped with a warning. None skips the check.
 	keep_fields    indexed fields kept through the clearing step on every replayed event. Without
@@ -1457,11 +1779,31 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 	refused = sorted(set(p[0] for p in present if not usable_sourcetype(p[0])))
 	replay.warnings.extend('original sourcetype %r is not written into the macro' % st for st in refused)
 	present = [p for p in present if usable_sourcetype(p[0])]
+	label_sts = label_sourcetypes(stanzas)
+	as_typed = sorted(set(p[0] for p in present) & set(typed or ()))
+	json_sts = sorted(set(p[0] for p in present) & set(indexed_json_sourcetypes(stanzas)))
+	present = [p for p in present if p[0] not in as_typed]
 	if not present:
 		# Nothing to replay: the macro is the plain `extract` that `tx` runs. A unit also
 		# drops tenx_rst, so in the search rewrite, after an earlier unit, its extract skips the
 		# events that unit replayed (see compose_units()).
-		if only:
+		if as_typed:
+			which = ''
+			if only:
+				which = ' AND (%s)' % ' OR '.join('mvindex(%s,0)==%s' % (CARRIER_FIELD, spl_string(st)) for st in as_typed)
+			replay.steps.append(rst_step(which))
+			replay.steps.append(as_read_step())
+			replay.steps.extend(whole_json_steps(json_sts))
+			replay.steps.append('eval %s=null()' % RST)
+			read = [x for x in stanzas if x.kind not in ('source', 'host') or seen is None or seen_match(x, seen)]
+			replay.steps.extend(text_rule_steps(read, transforms, [st for st in label_sts if st in as_typed]))
+			replay.steps.extend(json_text_steps(read, [st for st in label_sts if st in as_typed]))
+			if with_tags:
+				replay.steps.extend(TAGS_STEPS)
+			replay.steps.append(block(AS_READ, ['eval %s=if(isnotnull(%s) AND isnotnull(%s), 1, %s)' % (AS_IS, HIDE, AS_READ, AS_IS)]))
+			replay.steps.append('fields - tenx_go*')
+			_typed_info(replay, as_typed)
+		elif only:
 			replay.steps.append('eval %s=null()' % RST)
 		replay.steps.extend(UNCHANGED)
 		return replay
@@ -1519,17 +1861,13 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 	which = ''
 	if only:
 		which = ' AND (%s)' % ' OR '.join('mvindex(%s,0)==%s' % (CARRIER_FIELD, spl_string(st)) for st in originals)
-	# Expanded events, and events that arrived whole (text that does not begin with "~"). A compact
-	# event whose template could not be applied keeps its compact text and is not replayed.
-	steps.append('eval %s=if(isnotnull(%s) AND coalesce(tenx_expand_refused,"")=="" AND '
-		'(isnull(%s) OR _raw!=%s OR substr(%s,1,1)!="~")%s, mvindex(%s,0), null())' % (
-			RST, CARRIER_FIELD, COMPACT_RAW, COMPACT_RAW, COMPACT_RAW, which, CARRIER_FIELD))
+	steps.append(rst_step(which))
 	steps.extend(eff_steps)
-	# A whole event read under the sourcetype whose rules it needs is left as read (AS_READ); one
-	# read under another sourcetype is replayed with every field it was read with cleared (WHOLE).
-	steps.append('eval %s=if(isnotnull(%s) AND _raw==%s AND sourcetype==%s, 1, null()), %s=if(isnotnull(%s) AND '
-				 '_raw==%s AND sourcetype!=%s, 1, null())' % (AS_READ, RST, COMPACT_RAW, RST, WHOLE, RST, COMPACT_RAW, RST))
+	steps.append(as_read_step())
+	steps.extend(whole_json_steps(json_sts))
 	steps.append('eval %s=if(isnotnull(%s), null(), %s)' % (RST, AS_READ, RST))
+	steps.extend(text_rule_steps(stanzas, transforms, label_sts))
+	steps.extend(json_text_steps(stanzas, label_sts))
 	steps.append('eval %s=if(isnotnull(%s),1,null()), ' % (ANY, RST) + ', '.join(
 		'%s=if(%s==%s,1,null())' % (flags[st], RST, spl_string(st)) for st in sourcetypes))
 	# Clear what Splunk set on the unexpanded text, re-type, and drop the _kv mark on these events
@@ -1543,7 +1881,8 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 	if dynamic:
 		replay.warnings.append('some fields set when compact events are read take their names from the data '
 							   'and are not cleared on replayed events')
-	steps.extend(whole_clearing_steps(keep_rx, cleared_on, originals))
+	if whole:
+		steps.extend(whole_clearing_steps(keep_rx, cleared_on, originals))
 	steps.append(block(ANY, clearing_steps(names, keep_rx, replay.warnings, compact=seen is not None,
 											cleared_on=cleared_on)
 					   + read_rule_steps(stanzas, originals + sourcetypes, lookup_fields) + [
@@ -1602,10 +1941,14 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 			info[st]['warnings'].append('masked at index time for this sourcetype: %s; compact events of it hold '
 										'those values as sent, unmasked (mask them before compaction)'
 										% ', '.join(info[st]['masking']))
+	_typed_info(replay, as_typed)
 	replay.warnings[:] = sorted(set(replay.warnings))
 
 	if with_tags:
-		steps.append(tags_block() if sel is None else every_rule(list(TAGS_STEPS)))
+		if sel is None:
+			steps.extend(['eval %s=if(isnotnull(%s) OR isnotnull(%s),1,null())' % (ANY, RST, LABEL_READ), tags_block()])
+		else:
+			steps.append(every_rule(list(TAGS_STEPS)))
 	steps.append(block(AS_READ, ['eval %s=if(isnotnull(%s) AND isnotnull(%s), 1, %s)' % (AS_IS, HIDE, AS_READ, AS_IS)]))
 	# tenx_rst and AS_IS stay: the search rewrite reads them after the macro. Callers remove them.
 	steps.append('fields - tenx_go*')
@@ -1624,16 +1967,18 @@ def generation(steps, rules):
 
 def tags_block():
 	"""
-	Event types and tags, recomputed on the replayed events (tenx_rst set); in a chunk that also
-	holds events that were not replayed, those get back what they had. Runs only on a chunk
-	with a replayed event (the block of tenx_go0z).
+	Event types and tags, recomputed on the replayed events (tenx_rst set) and on the labelled events read as typed
+	(LABEL_READ), whose event types Splunk found on the compact text; in a chunk that also holds other events,
+	those get back what they had. Runs only on a chunk with an event of either kind (the block of tenx_go0z).
 	"""
+	keep = 'isnull(%s)' % RETAGGED
 	return block(ANY, [
-		# A replayed event's eventtype is cleared first, so that an eventtype key of its text is not kept beside
+		'eval %s=if(isnotnull(%s) OR isnotnull(%s), 1, null())' % (RETAGGED, RST, LABEL_READ),
+		# A recomputed event's eventtype is cleared first, so that an eventtype key of its text is not kept beside
 		# the event types typer finds; on a raw event the event types replace it.
-		'eval tenx_rk_et=if(isnull(%s), eventtype, null()), tenx_rk_tag=if(isnull(%s), tag, null()), '
-		'eventtype=if(isnull(%s), eventtype, null())' % (RST, RST, RST),
-		'foreach tag::* [eval "tenx_rk_<<FIELD>>"=if(isnull(%s), \'<<FIELD>>\', null())]' % RST,
+		'eval tenx_rk_et=if(%s, eventtype, null()), tenx_rk_tag=if(%s, tag, null()), '
+		'eventtype=if(%s, eventtype, null())' % (keep, keep, keep),
+		'foreach tag::* [eval "tenx_rk_<<FIELD>>"=if(%s, \'<<FIELD>>\', null())]' % keep,
 		# No subsearch as typer's argument: union refuses one.
 		'typer',
 		'tags',
@@ -1641,18 +1986,21 @@ def tags_block():
 		# (measured: 0 events had tag inside the block, 786 with the same steps outside it), so
 		# tag is built here as the union of the tag::<field> values.
 		'foreach tag::* [eval tenx_rk_all=mvappend(tenx_rk_all, \'<<FIELD>>\')]',
-		'eval eventtype=if(isnull(%s), tenx_rk_et, eventtype), tag=if(isnull(%s), tenx_rk_tag, mvsort(mvdedup(tenx_rk_all)))' % (RST, RST),
-		'foreach tag::* [eval "<<FIELD>>"=if(isnull(%s), null(), \'<<FIELD>>\')]' % RST,
-		'foreach tenx_rk_tag::* [eval "tag::<<MATCHSTR>>"=if(isnull(%s), \'<<FIELD>>\', \'tag::<<MATCHSTR>>\')]' % RST,
+		'eval eventtype=if(%s, tenx_rk_et, eventtype), tag=if(%s, tenx_rk_tag, mvsort(mvdedup(tenx_rk_all)))' % (keep, keep),
+		'foreach tag::* [eval "<<FIELD>>"=if(%s, null(), \'<<FIELD>>\')]' % keep,
+		'foreach tenx_rk_tag::* [eval "tag::<<MATCHSTR>>"=if(%s, \'<<FIELD>>\', \'tag::<<MATCHSTR>>\')]' % keep,
 		'fields - tenx_rk_*'])
 
 
+# tags_block()'s mark on the events whose event types and tags it recomputes.
+RETAGGED = 'tenx_rk_go'
 # The shipped `tenx-replay-tags` macro (default/macros.conf; a test keeps the two equal): event
-# types and tags of every replayed event, once, after the units of a search (the search rewrite). It
-# does nothing on a chunk without a replayed event, or on events that carry tenx_ndnotags
-# (tenx_replay_plan.NOTAGS, put there by tenx-replay-plan).
+# types and tags of every replayed event and every labelled event read as typed, once, after the units of a
+# search (the search rewrite). It does nothing on a chunk without such an event, or on events that carry
+# tenx_ndnotags (tenx_replay_plan.NOTAGS, put there by tenx-replay-plan).
 TAGS_MACRO = 'tenx-replay-tags'
-TAGS_STEPS = ('eval %s=if(isnotnull(%s) AND isnull(%s),1,null())' % (ANY, RST, plan.NOTAGS), tags_block(), 'fields - %s' % ANY)
+TAGS_STEPS = ('eval %s=if((isnotnull(%s) OR isnotnull(%s)) AND isnull(%s),1,null())' % (ANY, RST, LABEL_READ, plan.NOTAGS),
+			  tags_block(), 'fields - %s' % ANY)
 
 
 NARROWING_STANZA = 'tenx:narrowing'
@@ -1988,7 +2336,7 @@ def _size(replay, limit):
 
 
 def build_unit(stanzas, sourcetype, seen, lookup_fields=None, keep_fields=(), rejected=None, bad_lookups=None,
-			   transforms=None, limit=0, keep_by_sourcetype=None):
+			   transforms=None, limit=0, keep_by_sourcetype=None, typed=(), whole=True):
 	"""
 	The unit of one original sourcetype (see the notes above unit_macro()). `seen` is its entry of
 	coverage(). Past `limit` characters (replay_max_macro_chars, 0 for none) or REPLAY_MAX_COMMANDS the
@@ -1997,7 +2345,7 @@ def build_unit(stanzas, sourcetype, seen, lookup_fields=None, keep_fields=(), re
 	sourcetype's compact events.
 	"""
 	unit = build(stanzas, [(sourcetype, '', '')], lookup_fields, keep_fields, False, rejected, bad_lookups, transforms,
-				 only=True, seen=seen, with_tags=False, keep_by_sourcetype=keep_by_sourcetype)
+				 only=True, seen=seen, with_tags=False, keep_by_sourcetype=keep_by_sourcetype, typed=typed, whole=whole)
 	if over_limits(unit, limit):
 		cut = build(stanzas, [], only=True)
 		cut.warnings.append('the unit of %r is over its limits (%s) and replays nothing' % (sourcetype, _size(unit, limit)))
@@ -2043,12 +2391,12 @@ def unit_sourcetypes(present, last_seen=None, settings=None):
 
 
 def build_units(stanzas, cov, sourcetypes, lookup_fields=None, keep_fields=(), settings=None, rejected=None,
-				bad_lookups=None, transforms=None, keep_by_sourcetype=None):
+				bad_lookups=None, transforms=None, keep_by_sourcetype=None, typed=(), whole=True):
 	"""{original sourcetype: its unit} for each of `sourcetypes` (those the `tenx-replay` macro covers)."""
 	settings = settings or DEFAULT_SETTINGS
 	return dict((st, build_unit(stanzas, st, cov.get(st) or {'sources': set(), 'hosts': set(), 'indexes': set()},
 								lookup_fields, keep_fields, rejected, bad_lookups, transforms,
-								settings['replay_max_macro_chars'], keep_by_sourcetype)) for st in sorted(sourcetypes))
+								settings['replay_max_macro_chars'], keep_by_sourcetype, typed, whole)) for st in sorted(sourcetypes))
 
 
 def all_rules(replay, units):
@@ -2426,7 +2774,8 @@ def _listed(names, n=20):
 
 
 def build_capped(stanzas, present, lookup_fields=None, keep_fields=(), settings=None, last_seen=None,
-				 rejected=None, bad_lookups=None, transforms=None, keep_by_sourcetype=None, select=False, recorded=None):
+				 rejected=None, bad_lookups=None, transforms=None, keep_by_sourcetype=None, select=False, recorded=None,
+				 typed=(), whole=True):
 	"""
 	build(), held to replay_max_sourcetypes, to replay_max_macro_chars when it is set, and to
 	REPLAY_MAX_COMMANDS. Past the sourcetype cap the least busy sourcetypes are left out. Past a size
@@ -2451,7 +2800,7 @@ def build_capped(stanzas, present, lookup_fields=None, keep_fields=(), settings=
 		keep = set(names)
 		return build(stanzas, [p for p in present if p[0] in keep], lookup_fields, keep_fields, all_shared,
 					 rejected, bad_lookups, transforms, keep_by_sourcetype=keep_by_sourcetype, select=select,
-					 recorded=recorded)
+					 recorded=recorded, typed=typed, whole=whole)
 
 	replay = attempt(ranked, True)
 	limit = settings['replay_max_macro_chars']
