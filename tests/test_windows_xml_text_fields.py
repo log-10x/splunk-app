@@ -242,6 +242,14 @@ class TestLabelledEvents:
 		found = labelled.Rules('source::' + SOURCE, cls='REPORT-000tenxl_win').fields(labelled_event(EVENTS[name]))
 		assert all(len(v) == 1 for v in found.values())
 
+	@pytest.mark.parametrize('name', sorted(EVENTS))
+	def test_a_marked_event_with_its_pairs_indexed_gets_the_raw_events_values(self, name):
+		marked = labelled.marked(labelled_event(EVENTS[name]))
+		rules = {'tenx-label-win': dict(conf('transforms.conf').items('tenx-label-win'))}
+		got = labelled.search_time({'REPORT-000tenxl_win': ['tenx-label-win']}, rules, marked,
+								   labelled.IndexedRules().fields(marked))
+		assert dict((f, got[f][0]) for f in LABELLED if f in got) == raw_labelled_fields(EVENTS[name])
+
 	def test_the_firewall_rule_events_get_object_attrs_and_every_event_its_system_time(self):
 		# 4946 and 4957: the add-on reads object_attrs from RuleName in the XML text.
 		assert labelled_fields(labelled_event(EVENTS['4946']))['object_attrs'] == 'Allow inbound port 445'

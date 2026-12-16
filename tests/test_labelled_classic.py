@@ -198,6 +198,15 @@ def test_a_labelled_event_has_the_fields_of_its_raw_text(code):
 	assert lab == raw
 
 
+@pytest.mark.parametrize('code', sorted(EVENTS))
+def test_a_marked_event_with_its_pairs_indexed_has_the_fields_of_its_raw_text(code):
+	marked = labelled.marked(labelled_text(code))
+	classes, rules = classes_and_transforms()
+	out = labelled.search_time(classes, rules, marked, labelled.IndexedRules().fields(marked))
+	assert dict((k, v) for k, v in out.items() if '.' not in k and not k.startswith('_') and k != 'Message') == \
+		fields(raw_text(code))
+
+
 def test_a_key_under_several_sections_is_one_field_in_the_order_of_the_text():
 	got = fields(labelled_text('4624'))
 	assert got['Account_Name'] == ['admin', 'alice']

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, 'tenx-for-splunk', 'bin'))
 sys.path.insert(0, os.path.join(ROOT, 'tests'))
 
 import tenx_replay_builder as b  # noqa: E402
-from support.spl_model import Model  # noqa: E402
+from support.spl_model import Model, visible  # noqa: E402
 
 LABEL = {'REPORT-000tenxl': 'tenxl, tenxl-2, tenxl-any'}
 CLASSIC = ('11/23/2020 01:01:37 PM\nLogName=Security\nEventCode=5156\nComputerName=dc1\n'
@@ -278,13 +278,101 @@ def test_an_event_sent_as_its_own_text_under_an_indexed_json_sourcetype_gets_its
 			   'sourcetype': '_json', 'source': 's', 'host': 'h', 'tenx_sourcetype': '_json', 'stream': 'stderr',
 			   'tenx_hide_others': '1'}
 	replay = b.build(indexed_json_stanzas(), [('_json', 's', 'h')], {}, transforms={}, typed=typed).spl()
+	read = 'eval tenx_lr=null() | ' + b.label_read_definition(b.label_sourcetypes(indexed_json_stanzas()))
 	Model(commands={'extract': extract, 'spath': spath, 'typer': lambda e, _: None, 'tags': lambda e, _: None}).run(
-		replay, [whole, compact])
+		read + ' | ' + replay, [whole, compact])
 	assert (whole['stream'], whole['log']) == ('stdout', 'x')
-	assert compact['stream'] == 'stderr' and 'log' not in compact
-	assert not any(k.startswith('tenx_go') or k == 'tenx_wj' for k in list(whole) + list(compact))
+	# The marked event keeps its indexed pair and gets the key its pairs do not give.
+	assert (compact['stream'], compact['log']) == ('stderr', 'y')
+	assert not any(k.startswith('tenx_go') or k.startswith('tenx_j') or k == 'tenx_wj' for k in list(whole) + list(compact))
 
 
 def test_no_json_step_without_an_indexed_json_sourcetype():
 	assert 'spath' not in b.build(classic_stanzas(), [('WinEventLog', 'WinEventLog:Security', 'h')], {},
 								  transforms=TRANSFORMS).spl()
+
+
+# --- marked and unmarked twins of one JSON event through `tx` -------------------------------------------------
+
+TWIN = ('{"stream":"stderr","log":"payment failed: error","kubernetes":{"namespace_name":"shop","pod_name":"pay-1",'
+		'"labels":{"app":"pay"}},"ports":[1,2]}')
+# The fields Splunk gives the raw event: every key of its JSON, indexed under _json or read under KV_MODE = json.
+RAW_FIELDS = {'stream': 'stderr', 'log': 'payment failed: error', 'kubernetes.namespace_name': 'shop',
+			  'kubernetes.pod_name': 'pay-1', 'kubernetes.labels.app': 'pay', 'ports{}': ['1', '2']}
+
+
+def twin_stanzas():
+	return [stanza('default'), stanza('k8s', **dict(LABEL, KV_MODE='json')),
+			stanza('_json', INDEXED_EXTRACTIONS='json', KV_MODE='none')]
+
+
+def twin(sourcetype, compact):
+	"""
+	A labelled compact event as Splunk reads it: its pairs stream and kubernetes.namespace_name are search-time fields
+	of an unmarked event and indexed fields of a marked one, the same names and values.
+	"""
+	return {'_raw': compact, 'tenx_compact_raw': compact, 'sourcetype': sourcetype, 'source': 's', 'host': 'h',
+			'tenx_sourcetype': sourcetype, 'stream': 'stderr', 'kubernetes.namespace_name': 'shop'}
+
+
+def json_typer(event, _):
+	if 'error' in str(event.get('_raw')):
+		event['eventtype'] = 'app_error'
+
+
+def json_tags(event, _):
+	if event.get('eventtype') == 'app_error':
+		event['tag::eventtype'] = ['error']
+
+
+@pytest.mark.parametrize('typed', [['k8s'], []])
+def test_marked_and_unmarked_twins_of_a_json_event_get_the_fields_of_the_raw_event_through_tx(typed):
+	from test_replay_indexed_per_sourcetype import macros_conf, tx_steps
+	sts = twin_stanzas()
+	unmarked = twin('k8s', '~(abcdEFGH12 1700000000000 DL|stderr DM|shop')
+	marked = twin('_json', '~(abcdEFGH12! 1700000000000 DL|stderr DM|shop')
+	conf = macros_conf()
+	macros = dict((n, conf.get(n, 'definition')) for n in ('tenx-whole-hide', 'tenx-whole-restore'))
+	macros.update({'tenx-inflate': 'eval _raw=%s' % b.spl_string(TWIN), 'tenx-extract': 'extract',
+				   'tenx-label-read': b.label_read_definition(b.label_sourcetypes(sts)),
+				   'tenx-replay': b.build(sts, [('k8s', 's', 'h'), ('_json', 's', 'h')], {}, transforms={},
+										  typed=typed).spl()})
+	Model(commands={'extract': extract, 'spath': spath, 'typer': json_typer, 'tags': json_tags}, macros=macros).run(
+		tx_steps('`tenx-replay`'), [unmarked, marked])
+	for event in (unmarked, marked):
+		got = visible(event)
+		assert got['_raw'] == TWIN
+		assert dict((k, got.get(k)) for k in RAW_FIELDS) == RAW_FIELDS
+		assert (got['eventtype'], got['tag']) == ('app_error', ['error'])
+		assert not any(k.startswith(('tenx_j', 'tenx_go', 'tenx_wj', 'tenx_lr', 'tenx_lc')) for k in got)
+	same = lambda e: dict((k, v) for k, v in visible(e).items() if k not in ('sourcetype', 'tenx_sourcetype',
+																			 'tenx_compact_raw'))
+	assert same(unmarked) == same(marked)
+
+
+def test_a_marked_event_of_a_listed_sourcetype_not_read_as_json_keeps_its_indexed_fields_through_tx():
+	from test_replay_indexed_per_sourcetype import macros_conf, tx_steps
+	sts = [stanza('default'), stanza('csv', INDEXED_EXTRACTIONS='csv', KV_MODE='none')]
+	event = {'_raw': '~(abcdEFGH12! 1700000000000 action|allow srcip|10.0.0.5', 'sourcetype': 'csv', 'source': 's',
+			 'host': 'h', 'tenx_sourcetype': 'csv', 'action': 'allow', 'srcip': '10.0.0.5'}
+	conf = macros_conf()
+	macros = dict((n, conf.get(n, 'definition')) for n in ('tenx-whole-hide', 'tenx-whole-restore'))
+	macros.update({'tenx-inflate': 'eval _raw="allow,10.0.0.5"', 'tenx-extract': 'extract',
+				   'tenx-label-read': b.label_read_definition(b.label_sourcetypes(sts)),
+				   'tenx-replay': b.build(sts, [('csv', 's', 'h')], {}, transforms={}).spl()})
+	Model(commands={'extract': extract, 'spath': spath, 'typer': lambda e, _: None, 'tags': lambda e, _: None},
+		  macros=macros).run(tx_steps('`tenx-replay`'), [event])
+	got = visible(event)
+	assert (got['_raw'], got['action'], got['srcip']) == ('allow,10.0.0.5', 'allow', '10.0.0.5')
+	assert not event.get('__extracted')
+	assert not any(k.startswith(('tenx_j', 'tenx_go', 'tenx_lr')) for k in got)
+
+
+def test_an_unmarked_event_under_a_sourcetype_without_the_label_rules_is_not_read_as_typed():
+	event = twin('_json', '~(abcdEFGH12 1700000000000 DL|stderr DM|shop')
+	event['_raw'] = TWIN
+	Model().run('eval tenx_lr=null() | ' + b.label_read_definition(b.label_sourcetypes(twin_stanzas())), [event])
+	assert event.get('tenx_lr') is None
+	marked = dict(event, tenx_compact_raw='~(abcdEFGH12! 1700000000000 DL|stderr DM|shop')
+	Model().run(b.label_read_definition([]), [marked])
+	assert marked.get('tenx_lr') in (1, '1')
