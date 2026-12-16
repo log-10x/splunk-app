@@ -237,6 +237,12 @@ class TestClearingSafeNames:
 		got = visible(out[0])
 		assert got["o'brien"] == 'v' and got['a{b}'] == 'w' and 'fine' not in got and got['y'] == 'st'
 
+	def test_a_lexicon_name_with_an_equals_sign_is_not_held(self):
+		# walklex reads the term K=fe80::1 of a labelled event as the field "k=fe80"; eval "k=fe80"=1 does not parse
+		before, after = b.held_steps(['k=fe80', 'sourceaddress=', 'fe80'], 'isnotnull(x)')
+		assert 'fe80' in before[0] and '=fe80"' not in before[0] and 'sourceaddress=' not in before[0]
+		assert b.held_steps(['k=fe80'], 'isnotnull(x)') == ([], [])
+
 	def test_names_taken_from_the_data_are_reported(self):
 		read_time = [stanza('source::x', **{'REPORT-kv': 'dyn'})]
 		r = b.build(read_time + [stanza('st', **{'EVAL-y': '1'})], [('st', 's', 'h')],

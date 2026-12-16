@@ -106,8 +106,8 @@ out['digests'] = digests
 print(json.dumps(out))
 '''
 
-MERGED = '| tstats fillnull_value=tenx_no_carrier count max(_time) as t where `tenx-events` by index host source sourcetype tenx_sourcetype'
-SENDERS = '| tstats max(_time) as t where `tenx-events` by index host source sourcetype'
+MERGED = '| tstats fillnull_value=tenx_no_carrier count max(_time) as t where index=* `tenx-events` by index host source sourcetype tenx_sourcetype'
+SENDERS = '| tstats max(_time) as t where index=* `tenx-events` by index host source sourcetype'
 
 
 RAN = {}

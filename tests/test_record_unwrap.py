@@ -140,7 +140,7 @@ class TestWhereTheRuleRuns:
 		props = conf('props.conf')
 		assert props.get('tenx_encoded', 'TRANSFORMS-tenx_time') == 'tenx-event-time'
 		assert [k for k, _ in props.items('tenx_encoded') if k.startswith('TRANSFORMS-')] == \
-			['TRANSFORMS-tenx_time', 'TRANSFORMS-tenx_fields']
+			['TRANSFORMS-tenx_time', 'TRANSFORMS-tenx_fields', 'TRANSFORMS-tenxl']
 		assert RULE not in props.get('tenx_encoded', 'TRANSFORMS-tenx_fields')
 
 	def test_the_class_sorts_before_event_time(self):

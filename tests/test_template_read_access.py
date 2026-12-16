@@ -56,7 +56,7 @@ def section():
 
 
 def template_objects():
-	"""(kind, name) of every collection that stores template text, and of every lookup on one."""
+	"""(kind, name) of every collection that stores template text, plain or labelled, and of every lookup on one."""
 	collections = conf('collections.conf')
 	holding = [c for c in collections.sections() if collections.has_option(c, 'field.pattern')]
 	transforms = conf('transforms.conf')
@@ -111,6 +111,8 @@ def test_the_lookups_are_shared_with_every_app_and_the_template_collection_repli
 	collections = conf('collections.conf')
 	replicated = [c for c in collections.sections() if collections.get(c, 'replicate', fallback='false') == 'true']
 	assert replicated == ['tenx_dml']
+	assert collections.get('tenx_dml', 'field.template_encoding') == 'string'
+	assert 'template_encoding' in conf('transforms.conf').get('tenx-dml-lookup', 'fields_list').split(',')
 
 
 @pytest.mark.parametrize('kind,name', template_objects())

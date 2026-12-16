@@ -84,14 +84,14 @@ class TestConsumeKV:
 		reads = [q for q in splunk.searches if 'fields templateHash' in q]
 		assert reads
 		for q in reads:
-			assert ' | ' + tenx_dml_to_kv.NULL_TEMPLATE_EVAL + ' | fields templateHash, template, _indextime, host, source | fields - _raw' in q
+			assert ' | ' + tenx_dml_to_kv.NULL_TEMPLATE_EVAL + ' | ' + tenx_dml_to_kv.LABELLED_FIELDS_EVAL + ' | fields templateHash, template, tenx_encoding, tenx_labelled, tenx_label_ts, tenx_label_tz, _indextime, host, source | fields - _raw' in q
 
 
 class TestTheInflateGuard:
 
 	def guard(self, name):
 		d = inflate(name)
-		return d[d.index(' | eval tenx_expand_refused=case(isnull(tenx_log_term)') + 3:].split(' | fields', 1)[0]
+		return d[d.index(' | eval tenx_expand_refused=case(') + 3:].split(' | fields', 1)[0]
 
 	def run(self, name='tenx-inflate', **event):
 		return Model().run(self.guard(name), [dict(_raw='~h', **event)])[0]

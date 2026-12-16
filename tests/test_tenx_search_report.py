@@ -85,9 +85,12 @@ class TestEdit:
 	def test_host_and_source_before(self):
 		assert r.edit_with_macro('host=a source="s:1" error') == 'host=a source="s:1" `tx` error'
 
-	def test_terms_joined_by_or_or_not_stay_after(self):
+	def test_index_terms_joined_by_or_go_before_and_a_negated_term_stays_after(self):
 		e = r.edit_with_macro('index=a OR index=b NOT host=c x')
-		assert e == '`tx` index=a OR index=b NOT host=c x'
+		assert e == 'index=a OR index=b `tx` NOT host=c x'
+
+	def test_an_or_group_with_a_word_stays_after(self):
+		assert r.edit_with_macro('index=w index=a OR error x') == 'index=w `tx` index=a OR error x'
 
 	def test_search_keyword_kept(self):
 		assert r.edit_with_macro('search index=w x') == 'search index=w `tx` x'

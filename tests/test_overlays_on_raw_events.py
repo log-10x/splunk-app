@@ -1,7 +1,7 @@
 """
 The search-time settings of the Windows Security, Sysmon and Splunk Stream stanzas in props.conf, as they meet a raw
 event of those sources: each calculated field returns a raw event's own value, each extraction reads only fields that
-a raw event gets later in Splunk's order, and the settings left that can act on a raw event are the four aliases.
+a raw event gets later in Splunk's order or matches only a labelled event's text, and the settings left that can act on a raw event are the four aliases.
 """
 import configparser
 import os
@@ -24,6 +24,11 @@ LATER_CLASSES = ('MESSAGE', '0MESSAGE', '0dest_for_windows_security', '0dest_for
 	'0group_change_groupname', '0privilege_for_windows_security_xml', 'Subject_Security_ID_as_src', 'subject_fields',
 	'src_nt_domain_for_windows_security')
 EXTRACTED_ON_RAW = {'Caller_Domain', 'Client_Domain', 'Account_Domain', 'Subject_Security_ID'}
+# A raw event's text never starts with a labelled event's ~(, nor with a space. A rule that reads every pair of a
+# labelled event starts each match where the last one ended (\G), which for the first match is the start of the text,
+# and needs a space there.
+LABELLED = '\\A~\\('
+EACH_PAIR = re.compile(r'\(\?:\\A~\\\([^|]*\|\\G\)(?:\(\?> | )')
 
 # The settings that act on a raw event of their source as on a compact one (README, Sources and Routes).
 ALIASES = {(WINDOWS, 'FIELDALIAS-tenx_dest'), (CLASSIC, 'FIELDALIAS-tenx_dest'), (STREAM, 'FIELDALIAS-tenx_src_dest'),
@@ -36,6 +41,12 @@ def conf(name):
 	with open(os.path.join(APP, 'default', name), encoding='utf-8') as f:
 		parser.read_file(f)
 	return parser
+
+
+def reads_only_labelled(transforms, t):
+	regex = transforms.get(t, 'REGEX')
+	return transforms.get(t, 'SOURCE_KEY', fallback='_raw') == '_raw' and (
+		regex.startswith(LABELLED) or EACH_PAIR.match(regex) is not None)
 
 
 def settings(prefix):
@@ -54,9 +65,12 @@ class TestCalculatedFields:
 
 class TestExtractions:
 	def test_each_class_sorts_before_splunks_and_the_add_ons_first_extractions(self):
+		transforms = conf('transforms.conf')
 		reports = settings('REPORT-')
 		assert reports
-		for stanza, key, _ in reports:
+		for stanza, key, value in reports:
+			if all(reads_only_labelled(transforms, t.strip()) for t in value.split(',')):
+				continue
 			cls = key[len('REPORT-'):]
 			assert all(cls < later for later in LATER_CLASSES), cls
 
@@ -65,7 +79,15 @@ class TestExtractions:
 		named = [t.strip() for _, _, value in settings('REPORT-') for t in value.split(',')]
 		assert named
 		for t in named:
+			if reads_only_labelled(transforms, t):
+				continue
 			assert transforms.get(t, 'SOURCE_KEY', fallback='_raw') in EXTRACTED_ON_RAW, t
+
+	def test_a_transform_that_reads_the_event_text_matches_only_a_labelled_event(self):
+		transforms = conf('transforms.conf')
+		named = [t.strip() for _, _, value in settings('REPORT-') for t in value.split(',')]
+		text = [t for t in named if transforms.get(t, 'SOURCE_KEY', fallback='_raw') == '_raw']
+		assert text and all(reads_only_labelled(transforms, t) for t in text)
 
 	def test_no_inline_extraction_reads_the_event_text(self):
 		assert settings('EXTRACT-') == []

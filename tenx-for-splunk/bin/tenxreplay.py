@@ -17,7 +17,7 @@ This command writes that macro from the running instance's own
 configuration (see tenx_replay_builder.py for the rules and their order):
 
 1. the original sourcetypes, sources, hosts and indexes present in the compact events, over the
-   search's time range (`| tstats ... where `tenx-events` by tenx_sourcetype, source, host,
+   search's time range (`| tstats ... where index=* `tenx-events` by tenx_sourcetype, source, host,
    index`), and over all time for a sourcetype the replay does not cover yet. With
    by_index_time the range selects the events indexed in it, over every event date (all time,
    no end), so events dated a year ago or ahead of now are found when they are indexed;
@@ -107,6 +107,9 @@ MACRO = 'tenx-replay'
 TX_EXTRACT = 'tenx-extract'
 # The compact events (macros.conf [tenx-events]).
 EVENTS_MACRO = 'tenx-events'
+# Every index, narrowed by the indexes the macro names when it names any: with no index term, a search reads only the
+# default indexes of the user who runs it.
+EVENTS = 'index=* `tenx-events`'
 CONF = 'tenx_replay'
 # default/savedsearches.conf: rewrites every managed compiled alert whose compiled text changed.
 RECOMPILE_SEARCH = 'Recompile Compiled Alerts'
@@ -239,8 +242,8 @@ class TenxReplayCommand(GeneratingCommand):
 		is then all time, see generate). all_time: every compact event of the index-time range too.
 		"""
 		if self.index_range is None or all_time:
-			return '`tenx-events`'
-		return '`tenx-events` ' + builder.index_time_terms(*self.index_range)
+			return EVENTS
+		return EVENTS + ' ' + builder.index_time_terms(*self.index_range)
 
 	def _stanzas(self):
 		default = dict((e['name'], e['content']) for e in
@@ -463,7 +466,7 @@ class TenxReplayCommand(GeneratingCommand):
 		found = set()
 		for part in reads:
 			found.update(r.get('field') for r in self._oneshot(
-				'search %s | head %d | eval tenx_th=if(match(_raw, "^~[^,]"), replace(_raw, "^~([^,]+)[\\s\\S]*$", "\\1"), "-") '
+				'search %s | head %d | eval tenx_th=if(match(_raw, "^~[^,(]"), replace(_raw, "^~([^,(]+)[\\s\\S]*$", "\\1"), "-") '
 				'| dedup tenx_th index host source sourcetype | fieldsummary | fields field' % (
 					' '.join(t for t in (self._events(), part) if t), SAMPLE_EVENTS), earliest, latest))
 		self.sampled_pairs = set(parts) if reads or set(parts) - set(sampled) or began is None else None
@@ -638,6 +641,21 @@ class TenxReplayCommand(GeneratingCommand):
 							 earliest, latest)
 		return sorted(set(r[builder.CARRIER_FIELD] for r in rows
 						  if r.get(builder.CARRIER_FIELD) and r.get(builder.CARRIER_FIELD) == r.get('sourcetype')))
+
+	def _typed(self, stanzas):
+		"""
+		(the original sourcetypes read as typed, whether events sent whole under another sourcetype occur): see
+		tenx_replay_builder.read_as_typed(), and whether tenx-label-clear has to clear
+		(tenx_replay_builder.label_clear_needed()). Three tstats over every compact event of any date.
+		"""
+		counts = {}
+		for key, term in (('all', ''), ('tilde', ' TERM(~*)'), ('labelled', ' TERM(~)')):
+			for r in self._oneshot('| tstats count where %s%s by %s, sourcetype' % (
+					self._events(all_time=True), term, builder.CARRIER_FIELD), *ALL_TIME):
+				if r.get(builder.CARRIER_FIELD):
+					counts.setdefault((r[builder.CARRIER_FIELD], r.get('sourcetype', '')), {})[key] = r.get('count', 0)
+		label_sts = builder.label_sourcetypes(stanzas)
+		return builder.read_as_typed(counts, label_sts) + (builder.label_clear_needed(counts, label_sts),)
 
 	def _config(self):
 		"""tenx_config.conf [config]: the replay limits and field_narrowing. Unreadable: the defaults."""
@@ -829,8 +847,26 @@ class TenxReplayCommand(GeneratingCommand):
 		self._rest(self._ns('configs/conf-macros/%s' % urllib.parse.quote(TX_EXTRACT, safe='')), {'definition': definition})
 		return [TX_EXTRACT]
 
+	def _write_label_read(self, name, definition):
+		"""
+		Writes tenx-label-read or tenx-label-clear when its definition changed and it runs cleanly here; returns the
+		names written. The replay leaves as read the events tenx-label-read marks, so both are written before the
+		replay macros.
+		"""
+		try:
+			if self._macro_definition(name) == definition:
+				return []
+		except (OSError, ValueError):
+			pass
+		error = self._dry_run('| makeresults | eval _raw="x", tenx_compact_raw="~(x" | %s | stats count' % definition)
+		if error:
+			self.logger.warning("tenxreplay: the %s macro does not run (%s); the previous one is kept", name, error)
+			return []
+		self._rest(self._ns('configs/conf-macros/%s' % urllib.parse.quote(name, safe='')), {'definition': definition})
+		return [name]
+
 	def _write(self, replay, not_in_text, last_seen, narrowing, units=None, cov=None, failed=(), now=None,
-			   settings=None, nocarrier=None, tx_extract=None, renamed=()):
+			   settings=None, nocarrier=None, tx_extract=None, renamed=(), label_read=None, label_clear=None):
 		try:
 			existing = dict((e['name'], e.get('content', {})) for e in
 				self._rest(self._ns('configs/conf-%s?count=0' % CONF)).get('entry', []))
@@ -838,8 +874,10 @@ class TenxReplayCommand(GeneratingCommand):
 			existing = {}
 		had = dict((k, str(v)) for k, v in (existing.get(builder.RETIRED_STANZA) or {}).items()
 				   if k.startswith(builder.UNIT_PREFIX))
+		changed = self._write_label_read(builder.LABEL_READ_MACRO, label_read) if label_read is not None else []
+		changed += self._write_label_read(builder.LABEL_CLEAR_MACRO, label_clear) if label_clear is not None else []
 		# Units first: a tenx_replay.conf stanza tells the search rewrite that its unit exists.
-		changed = self._write_units(units or {}, keep=set(builder.unit_macro(st) for st in failed), retired=had,
+		changed += self._write_units(units or {}, keep=set(builder.unit_macro(st) for st in failed), retired=had,
 									now=now, settings=settings)
 		changed += self._write_retired(had, dict((k, str(v)) for k, v in self.retired.items()),
 									   builder.RETIRED_STANZA in existing)
@@ -1081,13 +1119,14 @@ class TenxReplayCommand(GeneratingCommand):
 				sampled=sampled, began=began, now=now, record=self._count_record(), whole=self.full)
 			not_raw = self._indexed_value_false()
 			renamed = self._renamed(earliest, latest)
+			typed, whole, clear = self._typed(stanzas)
 		except Exception as e:
 			self.logger.exception("tenxreplay: reading the configuration failed")
 			self.error_exit(e, "tenxreplay: could not read the instance's configuration (%s); nothing was written." % e)
 			return
 		last_seen = builder.last_seen_of(present, covered, now)
 		replay = builder.build_capped(stanzas, present, lookups, keep, settings, last_seen, transforms=transforms,
-									  keep_by_sourcetype=keep_by_st, select=True, recorded=cov)
+									  keep_by_sourcetype=keep_by_st, select=True, recorded=cov, typed=typed, whole=whole)
 		# Every covered sourcetype gets a unit, including those the macro's size limits leave out of it:
 		# their units are what the search rewrite replays them with.
 		unit_sts = builder.unit_sourcetypes(present, last_seen, settings)
@@ -1099,17 +1138,18 @@ class TenxReplayCommand(GeneratingCommand):
 				bad_lookups = self._lookup_problems()
 				replay = builder.build_capped(stanzas, present, lookups, keep, settings, last_seen,
 											  bad_lookups=bad_lookups, transforms=transforms, keep_by_sourcetype=keep_by_st,
-											  select=True, recorded=cov)
+											  select=True, recorded=cov, typed=typed, whole=whole)
 				units = builder.build_units(stanzas, cov, unit_sts, lookups, keep, settings,
-											bad_lookups=bad_lookups, transforms=transforms, keep_by_sourcetype=keep_by_st)
+											bad_lookups=bad_lookups, transforms=transforms, keep_by_sourcetype=keep_by_st,
+												typed=typed, whole=whole)
 				rejected = builder.failing_rules(builder.all_rules(replay, units), self._dry_run)
 				if rejected:
 					replay = builder.build_capped(stanzas, present, lookups, keep, settings, last_seen,
 												  rejected=rejected, bad_lookups=bad_lookups, transforms=transforms,
-												  keep_by_sourcetype=keep_by_st, select=True, recorded=cov)
+												  keep_by_sourcetype=keep_by_st, select=True, recorded=cov, typed=typed, whole=whole)
 					units = builder.build_units(stanzas, cov, unit_sts, lookups, keep, settings,
 												rejected=rejected, bad_lookups=bad_lookups, transforms=transforms,
-												keep_by_sourcetype=keep_by_st)
+												keep_by_sourcetype=keep_by_st, typed=typed, whole=whole)
 				error = self._dry_run(builder.macro_dry_run(replay))
 				bad_units = {} if error else builder.failing_units(units, self._dry_run, settings['replay_max_macro_chars'] or 262144)
 			except Exception as e:
@@ -1150,7 +1190,9 @@ class TenxReplayCommand(GeneratingCommand):
 		if self.apply:
 			try:
 				written = self._write(replay, not_in_text, last_seen, builder.narrowing_wanted(config, replay), units, cov,
-									  failed, now, settings, nocarrier, builder.tx_extract(keep_all, computed), renamed)
+									  failed, now, settings, nocarrier, builder.tx_extract(keep_all, computed), renamed,
+									  builder.label_read_definition(builder.label_sourcetypes(stanzas)),
+									  builder.label_clear_definition(clear))
 			except Exception as e:
 				self.logger.exception("tenxreplay: writing the macro failed")
 				self._recompile_alerts()
@@ -1186,6 +1228,7 @@ class TenxReplayCommand(GeneratingCommand):
 				'written': 'yes' if written else ('no change' if self.apply else 'dry run'),
 				'recompile_dispatched': 'yes' if self.dispatched else 'no',
 				'left_out': self._left_out(st, replay, units),
+				'read_as_typed': 'yes' if st in typed else 'no',
 			}
 			if not self.apply:
 				row['definition'] = replay.spl()

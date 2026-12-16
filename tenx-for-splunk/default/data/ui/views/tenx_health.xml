@@ -1,6 +1,6 @@
 <form version="1.1" theme="light">
   <label>Health</label>
-  <description>Seven checks that compact events arrive, their templates are stored as indexed and events expand to their original text.</description>
+  <description>Nine checks that compact events arrive, their templates are stored as indexed, events expand to their original text and get their field replay and indexed fields.</description>
   <fieldset submitButton="false">
     <input type="time" token="t" searchWhenChanged="true">
       <label>Time range</label>
@@ -66,7 +66,7 @@
       <title>4. Templates received and not yet stored</title>
       <single>
         <search>
-          <query>index=tenx_dml sourcetype=tenx_dml_raw_json _index_latest=-10m | eval tenx_key=trim(templateHash) | stats count by tenx_key | lookup tenx-dml-lookup _key AS tenx_key OUTPUT pattern_hash AS tenx_stored | lookup tenx-dml-refused-lookup template_key AS tenx_key OUTPUT reason AS tenx_refused | stats count as indexed, count(tenx_stored) as stored, count(eval(isnull(tenx_stored) AND isnotnull(tenx_refused))) as refused | eval missing=indexed-stored-refused | table missing</query>
+          <query>index=tenx_dml sourcetype=tenx_dml_raw_json _index_latest=-10m | eval tenx_key=trim(templateHash), tenx_lab=if(json_extract(_raw, "templateEncoding")=="labelled", 1, null()) | stats count, max(tenx_lab) as tenx_lab by tenx_key | lookup tenx-dml-lookup _key AS tenx_key OUTPUT pattern_hash AS tenx_stored | lookup tenx-dml-refused-lookup template_key AS tenx_key OUTPUT reason AS tenx_refused | stats count as indexed, count(tenx_stored) as stored, count(eval(isnull(tenx_stored) AND isnotnull(tenx_refused))) as refused, count(tenx_lab) as labelled, count(eval(isnotnull(tenx_lab) AND isnotnull(tenx_stored))) as labelled_stored | eval missing=indexed-stored-refused | table missing</query>
           <earliest>0</earliest>
           <latest></latest>
         </search>
@@ -76,6 +76,18 @@
         <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
         <option name="rangeValues">[0.5]</option>
         <option name="underLabel">should be 0; the store loads every 5 minutes</option>
+      </single>
+    </panel>
+    <panel>
+      <title>Labelled templates received and stored</title>
+      <single>
+        <search>
+          <query>index=tenx_dml sourcetype=tenx_dml_raw_json _index_latest=-10m | eval tenx_key=trim(templateHash), tenx_lab=if(json_extract(_raw, "templateEncoding")=="labelled", 1, null()) | stats count, max(tenx_lab) as tenx_lab by tenx_key | lookup tenx-dml-lookup _key AS tenx_key OUTPUT pattern_hash AS tenx_stored | lookup tenx-dml-refused-lookup template_key AS tenx_key OUTPUT reason AS tenx_refused | stats count as indexed, count(tenx_stored) as stored, count(eval(isnull(tenx_stored) AND isnotnull(tenx_refused))) as refused, count(tenx_lab) as labelled, count(eval(isnotnull(tenx_lab) AND isnotnull(tenx_stored))) as labelled_stored | eval missing=indexed-stored-refused | eval stored=labelled_stored." of ".labelled | table stored</query>
+          <earliest>0</earliest>
+          <latest></latest>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="underLabel">labelled templates stored, of those indexed</option>
       </single>
     </panel>
     <panel>
@@ -117,7 +129,7 @@
         <choice value="0">Run check 7</choice>
       </input>
       <search id="integrity">
-        <query>index=tenx_dml sourcetype=tenx_dml_raw_json | eval template=if(template=="null" AND isnull(json_extract(_raw, "template")), "", template) | eval tenx_key=trim(templateHash), tenx_md5=md5(coalesce(template, "")) | stats min(_indextime) as tenx_first, earliest(host) as tenx_host, earliest(source) as tenx_source, count as tenx_records by tenx_key, tenx_md5 | eval tenx_row=tenx_md5."|".tenx_first."|".tenx_records."|".tenx_host."|".tenx_source | fields tenx_key, tenx_md5, tenx_row | inputlookup append=true tenx-dml-lookup | eval tenx_key=coalesce(tenx_key, _key), tenx_stored=if(isnull(tenx_row), md5(coalesce(pattern, "")), null()) | stats values(tenx_row) as tenx_rows, dc(tenx_md5) as tenx_texts, values(tenx_stored) as tenx_stored by tenx_key | eval tenx_finding=case(isnotnull(tenx_stored) AND tenx_texts==0, "stored, no template record in the index", isnotnull(tenx_stored) AND isnull(mvfind(tenx_rows, "^".tenx_stored)), "stored text differs from every indexed text", tenx_texts&gt;1, "two or more texts indexed under one hash") | where isnotnull(tenx_finding) | eval tenx_rows=coalesce(tenx_rows, "-||||") | mvexpand tenx_rows | rex field=tenx_rows "^(?&lt;tenx_md5&gt;[^|]*)\|(?&lt;tenx_first&gt;[^|]*)\|(?&lt;tenx_records&gt;[^|]*)\|(?&lt;tenx_host&gt;[^|]*)\|(?&lt;tenx_source&gt;.*)$" | eval tenx_seen=strftime(tonumber(tenx_first), "%Y-%m-%d %H:%M:%S"), tenx_in_store=case(tenx_md5=="-", "", tenx_md5==tenx_stored, "yes", true(), "no") | rename tenx_key as Template, tenx_finding as Finding, tenx_seen as "First indexed", tenx_host as Host, tenx_source as Source, tenx_records as Records, tenx_in_store as "Text stored", tenx_md5 as "Text MD5" | table Template Finding "First indexed" Host Source Records "Text stored" "Text MD5"</query>
+        <query>index=tenx_dml sourcetype=tenx_dml_raw_json | eval template=if(template=="null" AND isnull(json_extract(_raw, "template")), "", template) | eval tenx_lab=if(json_extract(_raw, "templateEncoding")=="labelled", 1, null()) | eval tenx_key=trim(templateHash), tenx_md5=if(isnotnull(tenx_lab), md5(coalesce(json_extract(_raw, "template"), "")."|".coalesce(json_extract(_raw, "timestampFormat"), "")), md5(coalesce(template, ""))) | stats min(_indextime) as tenx_first, earliest(host) as tenx_host, earliest(source) as tenx_source, count as tenx_records, max(tenx_lab) as tenx_lab by tenx_key, tenx_md5 | eval tenx_row=tenx_md5."|".tenx_first."|".tenx_records."|".tenx_host."|".tenx_source | fields tenx_key, tenx_md5, tenx_row, tenx_lab | inputlookup append=true tenx-dml-lookup | eval tenx_key=coalesce(tenx_key, _key), tenx_lab=if(template_encoding=="labelled", 1, tenx_lab), tenx_stored=if(isnull(tenx_row), if(template_encoding=="labelled", "labelled", md5(coalesce(pattern, ""))), null()) | stats values(tenx_row) as tenx_rows, dc(tenx_md5) as tenx_texts, values(tenx_stored) as tenx_stored, max(tenx_lab) as tenx_lab by tenx_key | eval tenx_finding=case(tenx_stored=="labelled" AND tenx_texts==0, "stored, no template record in the index", isnotnull(tenx_lab) AND tenx_texts&gt;1, "two or more texts indexed under one hash", isnotnull(tenx_lab), null(), isnotnull(tenx_stored) AND tenx_texts==0, "stored, no template record in the index", isnotnull(tenx_stored) AND isnull(mvfind(tenx_rows, "^".tenx_stored)), "stored text differs from every indexed text", tenx_texts&gt;1, "two or more texts indexed under one hash") | where isnotnull(tenx_finding) | eval tenx_rows=coalesce(tenx_rows, "-||||") | mvexpand tenx_rows | rex field=tenx_rows "^(?&lt;tenx_md5&gt;[^|]*)\|(?&lt;tenx_first&gt;[^|]*)\|(?&lt;tenx_records&gt;[^|]*)\|(?&lt;tenx_host&gt;[^|]*)\|(?&lt;tenx_source&gt;.*)$" | eval tenx_seen=strftime(tonumber(tenx_first), "%Y-%m-%d %H:%M:%S"), tenx_in_store=case(tenx_md5=="-" OR isnotnull(tenx_lab), "", tenx_md5==tenx_stored, "yes", true(), "no") | rename tenx_key as Template, tenx_finding as Finding, tenx_seen as "First indexed", tenx_host as Host, tenx_source as Source, tenx_records as Records, tenx_in_store as "Text stored", tenx_md5 as "Text MD5" | table Template Finding "First indexed" Host Source Records "Text stored" "Text MD5"</query>
         <earliest>$integrity_from$</earliest>
         <latest></latest>
         <done>
@@ -141,6 +153,70 @@
         <option name="underLabel">template hashes whose stored text and indexed records disagree; should be 0</option>
       </single>
     </panel>
+    <panel>
+      <title>8. Source types tx reads without their field replay</title>
+      <search id="replay">
+        <query>| tstats count as seen where index=* tenx_sourcetype::* by tenx_sourcetype | append [| tstats count as read where index=* `tenx-events` by tenx_sourcetype] | append [| rest splunk_server=local /servicesNS/nobody/tenx-for-splunk/configs/conf-tenx_replay count=0 | eval tenx_sourcetype=title, built=1 | fields tenx_sourcetype built] | stats sum(seen) as seen, sum(read) as read, max(built) as built by tenx_sourcetype | where seen&gt;0 AND (coalesce(read, 0)&lt;seen OR isnull(built)) | eval "Compact events"=seen, "In the tenx-events indexes"=coalesce(read, 0), "Field replay"=if(isnull(built), "not built", "built") | rename tenx_sourcetype as "Original sourcetype" | table "Original sourcetype" "Compact events" "In the tenx-events indexes" "Field replay"</query>
+        <earliest>$t.earliest$</earliest>
+        <latest>$t.latest$</latest>
+        <done>
+          <condition match="'job.resultCount' == 0">
+            <unset token="show_replay"></unset>
+          </condition>
+          <condition>
+            <set token="show_replay">1</set>
+          </condition>
+        </done>
+      </search>
+      <single>
+        <search base="replay">
+          <query>stats count</query>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="colorMode">block</option>
+        <option name="useColors">1</option>
+        <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
+        <option name="rangeValues">[0.5]</option>
+        <option name="underLabel">should be 0; to give their events the fields of their original sourcetype through tx, add their indexes to the tenx-events macro when it names indexes, then run | tenxreplay</option>
+      </single>
+    </panel>
+    <panel>
+      <title>9. Source types indexed raw whose compact events index no fields</title>
+      <search id="indexed">
+        <query>| tstats count as seen where index=* tenx_sourcetype::* by tenx_sourcetype | append [| rest splunk_server=* /servicesNS/-/-/configs/conf-props count=0 f=title f=INDEXED_EXTRACTIONS f=XML_INDEXED_EXTRACTIONS_PIPELINE | where len(INDEXED_EXTRACTIONS)&gt;0 AND (NOT match(INDEXED_EXTRACTIONS, "^(?i)xmlkv") OR XML_INDEXED_EXTRACTIONS_PIPELINE=="typing") | eval tenx_sourcetype=title, raw_indexed=1 | fields tenx_sourcetype raw_indexed] | append [| inputlookup tenx_indexed_sourcetypes_site | eval tenx_sourcetype=sourcetype, site=indexed | fields tenx_sourcetype site] | append [| inputlookup tenx_indexed_sourcetypes | eval tenx_sourcetype=sourcetype, shipped=indexed | fields tenx_sourcetype shipped] | stats sum(seen) as seen, max(raw_indexed) as raw_indexed, first(site) as site, first(shipped) as shipped by tenx_sourcetype | where seen&gt;0 AND raw_indexed==1 AND coalesce(site, shipped, "0")!="1" | eval "Row to add to the site lookup"=tenx_sourcetype.",1" | rename tenx_sourcetype as "Original sourcetype" | table "Original sourcetype" "Row to add to the site lookup"</query>
+        <earliest>$t.earliest$</earliest>
+        <latest>$t.latest$</latest>
+        <done>
+          <condition match="'job.resultCount' == 0">
+            <unset token="show_indexed"></unset>
+          </condition>
+          <condition>
+            <set token="show_indexed">1</set>
+          </condition>
+        </done>
+      </search>
+      <single>
+        <search base="indexed">
+          <query>stats count</query>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="colorMode">block</option>
+        <option name="useColors">1</option>
+        <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
+        <option name="rangeValues">[0.5]</option>
+        <option name="underLabel">should be 0; source types whose props index fields with INDEXED_EXTRACTIONS and that the indexed-sourcetypes lookups do not list (README, Labelled Compact Events)</option>
+      </single>
+    </panel>
+    <panel depends="$show_replay$">
+      <title>Source types tx reads without their field replay</title>
+      <table>
+        <search base="replay">
+          <query>fields *</query>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="count">20</option>
+      </table>
+    </panel>
     <panel depends="$show_integrity$">
       <title>Template store findings</title>
       <table>
@@ -149,6 +225,16 @@
         </search>
         <option name="drilldown">none</option>
         <option name="wrap">true</option>
+        <option name="count">20</option>
+      </table>
+    </panel>
+    <panel depends="$show_indexed$">
+      <title>Source types indexed raw whose compact events index no fields</title>
+      <table>
+        <search base="indexed">
+          <query>fields *</query>
+        </search>
+        <option name="drilldown">none</option>
         <option name="count">20</option>
       </table>
     </panel>
@@ -186,6 +272,15 @@
       <table>
         <search>
           <query>| inputlookup tenx-kv-state-lookup | where _key="consume_kv" | eval "Last load"=strftime(updated, "%Y-%m-%d %H:%M:%S"), "Loaded through"=strftime(loaded_through, "%Y-%m-%d %H:%M:%S") | rename status as Status, records as "Records in last load", detail as Detail | table "Last load" Status "Loaded through" "Records in last load" Detail</query>
+        </search>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+    <panel>
+      <title>Labelled field check</title>
+      <table>
+        <search>
+          <query>| inputlookup tenx-kv-state-lookup | where _key="label_check" | eval "Last run"=strftime(updated, "%Y-%m-%d %H:%M:%S") | rename status as Status, records as "Source types", detail as Detail | table "Last run" Status "Source types" Detail</query>
         </search>
         <option name="drilldown">none</option>
       </table>

@@ -782,3 +782,297 @@ def test_a_run_that_writes_a_template_stamps_when_and_one_that_writes_none_does_
 
 	fill(monkeypatch, tmp_path, [('-Abc123xyz', TEMPLATE_A)], kv=kv)
 	assert 'templates_stored' not in fill_rows.state.records and kv.writes == ['-Abc123xyz']
+
+
+# Labelled template records: a labelled output sends {"templateHash":<id>,"templateEncoding":"labelled","template":[..]}
+# with a timestampFormat when the template holds the timestamp, and the template is stored in tenx_dml under its id,
+# marked template_encoding labelled.
+LABELLED = ['srcip=', 0, ' action=', 2, ' msg="', 1, '"']
+LABELLED_TS = ['', -1, ' srcip=', 0, ' joined=', 0, '']
+LABEL_TS = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+
+
+def label_stores(monkeypatch, splunk=None):
+	"""(template store, refused) of one run, the collections the action writes by name."""
+	kv, refused, state = StoreKV(), StoreKV(), StoreKV()
+	collections = {'tenx_kv_state': state, 'tenx_dml_refused': refused}
+	config = dict(tenx_consts.DEFAULT_CONFIG)
+	config[tenx_util.CONFIG_LOADED] = True
+	config['verify_template_hash'] = 'false'
+	monkeypatch.setattr(tenx_util, 'get_tenx_config', lambda **kwargs: config)
+	monkeypatch.setattr(tenx_util, 'ServerConnection', lambda **kwargs: splunk or Dispatches())
+	monkeypatch.setattr(tenx_dml_to_kv.tenx_kv_intf, 'TenxKVInterface',
+		lambda collection_name=None, **k: collections.get(collection_name, kv))
+	return kv, refused
+
+
+def pipe(tmp_path, records):
+	import csv, gzip
+	path = tmp_path / 'results.csv.gz'
+	with gzip.open(path, 'wt', newline='') as f:
+		writer = csv.DictWriter(f, fieldnames=['_raw', 'templateHash', 'template'])
+		writer.writeheader()
+		for record in records:
+			template = record.get('template', '')
+			writer.writerow({'_raw': json.dumps(record), 'templateHash': record.get('templateHash', ''),
+				'template': template if isinstance(template, str) else ''})
+	return tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path)})
+
+
+def labelled_record(template=LABELLED, template_id=None, fmt=None, zone=None):
+	import tenx_dml_builder
+	record = {'templateHash': template_id or tenx_dml_builder.labelled_template_id(template, fmt, zone),
+		'templateEncoding': 'labelled', 'template': template}
+	if fmt is not None:
+		record['timestampFormat'] = fmt
+	if zone is not None:
+		record['timestampZone'] = zone
+	return record
+
+
+def test_a_labelled_template_is_stored_in_the_template_store_under_its_id(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record()
+
+	assert pipe(tmp_path, [record]) == 1
+
+	key = record['templateHash']
+	assert len(key) == 10 and list(kv.records) == [key]
+	assert kv.records[key]['label_parts'] == [':srcip=', '0: action=', '2: msg="', '1:"']
+	assert kv.records[key]['template_encoding'] == 'labelled' and kv.records[key]['stored_hour']
+	assert 'timestamp_format' not in kv.records[key] and 'pattern' not in kv.records[key] and refused.records == {}
+
+
+def test_a_labelled_templates_timestamp_format_is_stored_as_splunk_reads_it(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record(LABELLED_TS, fmt=LABEL_TS)
+
+	pipe(tmp_path, [record])
+
+	stored = kv.records[record['templateHash']]
+	assert stored['timestamp_format'] == '%Y-%m-%dT%H:%M:%S.%3QZ'
+	assert stored['label_parts'] == [':', '-1: srcip=', '0: joined=', '0:']
+
+
+LOCAL_TS = 'MMM dd HH:mm:ss'
+
+
+def test_a_labelled_templates_zone_is_stored_with_its_offsets(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record(LABELLED_TS, fmt=LOCAL_TS, zone='America/New_York')
+
+	assert pipe(tmp_path, [record]) == 1
+
+	stored = kv.records[record['templateHash']]
+	assert stored['timestamp_format'] == '%b %d %H:%M:%S' and stored['timestamp_zone'] == 'America/New_York'
+	assert len(stored['timestamp_offsets']) == 131
+	# the bucket of 2026: EST, EDT from 2026-03-08 07:00 UTC, EST from 2026-11-01 06:00 UTC
+	assert stored['timestamp_offsets'][56] == '0:-18000 6937200:-14400 27496800:-18000'
+	assert refused.records == {}
+
+
+def test_a_labelled_template_without_a_zone_stores_none(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record(LABELLED_TS, fmt=LOCAL_TS)
+
+	pipe(tmp_path, [record])
+
+	stored = kv.records[record['templateHash']]
+	assert 'timestamp_zone' not in stored and 'timestamp_offsets' not in stored
+
+
+def test_the_zone_is_part_of_the_id(monkeypatch, tmp_path):
+	import tenx_dml_builder
+	kv, refused = label_stores(monkeypatch)
+	no_zone = tenx_dml_builder.labelled_template_id(LABELLED_TS, LOCAL_TS)
+	zoned = tenx_dml_builder.labelled_template_id(LABELLED_TS, LOCAL_TS, 'America/New_York')
+	assert no_zone != zoned
+
+	pipe(tmp_path, [labelled_record(LABELLED_TS, template_id=no_zone, fmt=LOCAL_TS, zone='America/New_York'),
+		labelled_record(LABELLED_TS, template_id=zoned, fmt=LOCAL_TS)])
+
+	assert kv.records == {}
+	assert sorted((r['template_key'], r['reason']) for r in refused.records.values()) == sorted([
+		(no_zone, 'template-id'), (zoned, 'template-id')])
+
+
+@pytest.mark.parametrize('zone,fmt', [(5, LOCAL_TS), ({'id': 'America/New_York'}, LOCAL_TS), ('America/New_York', None)])
+def test_a_zone_that_is_not_text_or_comes_without_a_format_is_refused(monkeypatch, tmp_path, zone, fmt):
+	import tenx_dml_builder
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record(LABELLED, fmt=fmt)
+	record['timestampZone'] = zone
+	if isinstance(zone, str):
+		record['templateHash'] = tenx_dml_builder.labelled_template_id(LABELLED, fmt, zone)
+
+	pipe(tmp_path, [record])
+
+	assert kv.records == {} and [r['reason'] for r in refused.records.values()] == ['template-id']
+
+
+@pytest.mark.parametrize('zone', ['Nowhere/Zone', '../../etc/passwd', 'America', '+19:00'])
+def test_a_zone_this_host_cannot_read_is_stored_without_offsets(monkeypatch, tmp_path, zone):
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record(LABELLED_TS, fmt=LOCAL_TS, zone=zone)
+
+	pipe(tmp_path, [record])
+
+	stored = kv.records[record['templateHash']]
+	assert stored['timestamp_zone'] == zone and 'timestamp_offsets' not in stored and refused.records == {}
+
+
+def test_a_zone_read_later_gets_its_offsets(monkeypatch, tmp_path):
+	import tenx_dml_builder
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record(LABELLED_TS, fmt=LOCAL_TS, zone='America/New_York')
+	real = tenx_dml_builder.zone_offsets
+	monkeypatch.setattr(tenx_dml_builder, 'zone_offsets', lambda name: None)
+	pipe(tmp_path, [record])
+	assert 'timestamp_offsets' not in kv.records[record['templateHash']]
+
+	monkeypatch.setattr(tenx_dml_builder, 'zone_offsets', real)
+	pipe(tmp_path, [record])
+	pipe(tmp_path, [record])
+
+	assert kv.writes == [record['templateHash']] * 2
+	assert kv.records[record['templateHash']]['timestamp_offsets'] == list(real('America/New_York'))
+
+
+def test_a_stored_zoned_template_is_kept_when_this_host_cannot_read_the_zone(monkeypatch, tmp_path):
+	import tenx_dml_builder
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record(LABELLED_TS, fmt=LOCAL_TS, zone='America/New_York')
+	pipe(tmp_path, [record])
+	monkeypatch.setattr(tenx_dml_builder, 'zone_offsets', lambda name: None)
+
+	pipe(tmp_path, [record])
+
+	assert kv.writes == [record['templateHash']] and len(kv.records[record['templateHash']]['timestamp_offsets']) == 131
+
+
+def test_a_labelled_template_whose_id_is_not_its_texts_is_refused(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+
+	pipe(tmp_path, [labelled_record(template_id='Zz99Zz99Zz'), labelled_record(['a', 'b', 'c'], template_id='Zz98Zz98Zz')])
+
+	assert kv.records == {}
+	assert sorted((r['template_key'], r['reason']) for r in refused.records.values()) == [
+		('Zz98Zz98Zz', 'template-id'), ('Zz99Zz99Zz', 'template-id')]
+
+
+def test_a_labelled_template_sent_again_is_written_once(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record()
+
+	pipe(tmp_path, [record, record])
+	pipe(tmp_path, [record])
+
+	assert kv.writes == [record['templateHash']] and refused.records == {}
+
+
+def test_two_labelled_templates_under_one_id_keep_the_first_and_refuse_the_second(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	first = labelled_record()
+	other = dict(first, template=['srcip=', 0, ' action=', 1, ' msg="', 2, '"'])
+	monkeypatch.setattr(tenx_dml_to_kv.tenx_dml_builder, 'labelled_template_id', lambda template, fmt=None, zone=None: first['templateHash'])
+
+	pipe(tmp_path, [first, other])
+	pipe(tmp_path, [dict(first, timestampFormat=LABEL_TS)])
+
+	key = first['templateHash']
+	assert kv.writes == [key] and kv.records[key]['label_parts'][1] == '0: action='
+	assert sorted(r['reason'] for r in refused.records.values()) == ['hash-conflict'] * 2
+	assert all(r['template_key'] == key for r in refused.records.values())
+
+
+def test_a_plain_and_a_labelled_template_under_one_key_keep_the_first(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	labelled = labelled_record()
+	key = labelled['templateHash']
+
+	pipe(tmp_path, [labelled])
+	pipe(tmp_path, [{'templateHash': key, 'template': TEMPLATE_A}])
+	assert kv.writes == [key] and kv.records[key]['template_encoding'] == 'labelled'
+
+	kv2, refused2 = label_stores(monkeypatch)
+	pipe(tmp_path, [{'templateHash': key, 'template': TEMPLATE_A}])
+	pipe(tmp_path, [labelled])
+	assert kv2.writes == [key] and kv2.records[key]['pattern'] == TEMPLATE_A and 'template_encoding' not in kv2.records[key]
+
+	assert [r['reason'] for r in refused.records.values()] == ['hash-conflict']
+	assert [r['reason'] for r in refused2.records.values()] == ['hash-conflict']
+
+
+def test_plain_and_labelled_template_records_load_in_one_run(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	record = labelled_record()
+
+	assert pipe(tmp_path, [{'templateHash': '-Plain', 'template': TEMPLATE_A}, record]) == 2
+
+	assert sorted(kv.records) == sorted(['-Plain', record['templateHash']])
+	assert 'template_encoding' not in kv.records['-Plain']
+
+
+def test_a_record_without_the_marker_is_plain_whatever_its_key_looks_like(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+
+	pipe(tmp_path, [{'templateHash': 'Q7f2Ab9Zx0', 'template': TEMPLATE_A}])
+
+	assert kv.records['Q7f2Ab9Zx0']['pattern'] == TEMPLATE_A and 'template_encoding' not in kv.records['Q7f2Ab9Zx0']
+
+
+class LabelledSplunk(FakeSplunk):
+	"""The export search of a run, giving the members of a labelled template record in the fields its eval writes."""
+
+	def post(self, url, data, params=None, output_mode='json', read_result=True):
+		out = super().post(url, data, params, output_mode, read_result)
+		if 'json_extract(_raw, "templateEncoding")' not in data.get('search', ''):
+			return out
+		rows = []
+		for line in out:
+			row = json.loads(line)
+			result = row.get('result', {})
+			if result.get('templateHash') == 'LABELLED':
+				record = labelled_record(LABELLED_TS, fmt=LABEL_TS)
+				result = {'templateHash': record['templateHash'], 'tenx_encoding': 'labelled',
+					'tenx_labelled': json.dumps(LABELLED_TS), 'tenx_label_ts': LABEL_TS, '_indextime': result['_indextime']}
+				row['result'] = result
+			rows.append((json.dumps(row) + '\n').encode())
+		return rows
+
+
+def test_a_run_reads_labelled_template_records_from_the_export_searchs_fields(monkeypatch, tmp_path):
+	import gzip
+	base = int(time.time()) - 3600
+	splunk = LabelledSplunk([(base, '-Plain', TEMPLATE_A), (base, 'LABELLED', '')])
+	kv, refused = label_stores(monkeypatch, splunk)
+	path = tmp_path / 'trigger.csv.gz'
+	with gzip.open(path, 'wt') as f:
+		f.write('_time\n1794850000\n')
+
+	assert tenx_dml_to_kv.update_kv_store({'server_uri': 'https://x', 'session_key': 'k', 'results_file': str(path)}) == 2
+
+	key = labelled_record(LABELLED_TS, fmt=LABEL_TS)['templateHash']
+	assert sorted(kv.records) == sorted(['-Plain', key])
+	assert kv.records[key]['timestamp_format'] == '%Y-%m-%dT%H:%M:%S.%3QZ'
+	assert any('| eval tenx_encoding=json_extract(_raw, "templateEncoding"), '
+			   'tenx_labelled=if(tenx_encoding=="labelled", json_extract(_raw, "template"), null()), '
+			   'tenx_label_ts=if(tenx_encoding=="labelled", json_extract(_raw, "timestampFormat"), null()), '
+			   'tenx_label_tz=if(tenx_encoding=="labelled", json_extract(_raw, "timestampZone"), null()) '
+			   '| fields templateHash, template, tenx_encoding, tenx_labelled, tenx_label_ts, tenx_label_tz,'
+			   in s for s in splunk.searches)
+
+
+def test_a_run_that_stores_a_new_labelled_template_stamps_and_dispatches_the_recompile(monkeypatch, tmp_path):
+	kv, refused = label_stores(monkeypatch)
+	state = tenx_dml_to_kv.tenx_kv_intf.TenxKVInterface(collection_name='tenx_kv_state')
+	record = labelled_record()
+
+	pipe(tmp_path, [record])
+	assert Dispatches.last.posts == [DISPATCH]
+	assert abs(state.records['templates_stored']['stored_at'] - time.time()) < 5
+
+	# the same template again stores nothing, stamps nothing and dispatches nothing
+	del state.records['templates_stored']
+	pipe(tmp_path, [record])
+	assert Dispatches.last.posts == [] and 'templates_stored' not in state.records

@@ -63,6 +63,7 @@ import urllib.error
 
 logger = logging.getLogger(__name__)
 
+import tenx_prefilter_parser
 import tenx_util
 
 from enum import Enum, auto
@@ -341,7 +342,9 @@ class TenxSearchManager:
 		from, as the `tx` prefilter's dictionary does (tenx_prefilter_parser.dictionary_search). The text
 		is the record's pattern_search (or its pattern with the value separators removed, for a record
 		stored before that field); the hash is pattern_hash as the engine wrote it (the record key is
-		trimmed).
+		trimmed). A labelled template (template_encoding labelled) is read in the same store, its text
+		being its literals, and one that holds the piece comes back as "(<id>", which
+		tenx_search_builder.hash_predicate selects by its id.
 
 		The job runs over all time, as the lookup ignores the time range anyway, and fetches the
 		dml_hash field for get_dml_results. Returns the search job SID, or None in case of errors.
@@ -351,12 +354,12 @@ class TenxSearchManager:
 			'earliest_time': '0',
 			'latest_time': 'now',
 			'rf': self.dml_key,
-			'search': ('| inputlookup %s | fields _key, pattern_hash, pattern_search, pattern'
-				' | eval tenx_t=lower(coalesce(pattern_search, replace(pattern, "[%s]", "")))'
+			'search': ('| inputlookup %s | fields _key, pattern_hash, pattern_search, pattern, template_encoding, label_parts'
+				' | eval tenx_t=lower(if(template_encoding=="labelled", %s, coalesce(pattern_search, replace(pattern, "[%s]", ""))))'
 				' | where match(tenx_t, "%s")'
-				' | eval %s=coalesce(pattern_hash, _key) | stats count by %s') % (
-				DML_LOOKUP, ''.join('\\x{%02x}' % ord(c) for c in separator), piece_regex(term_piece(dml_search)),
-				self.dml_key, self.dml_key)
+				' | eval %s=if(template_encoding=="labelled", "(", "") . coalesce(pattern_hash, _key) | stats count by %s') % (
+				DML_LOOKUP, tenx_prefilter_parser.MAP_TEXT, ''.join('\\x{%02x}' % ord(c) for c in separator),
+				piece_regex(term_piece(dml_search)), self.dml_key, self.dml_key)
 		}
 
 		return self.create_search_job(search_data)

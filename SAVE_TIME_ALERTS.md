@@ -80,10 +80,8 @@ A run lists the scheduled, enabled saved searches of every app that the user it 
 compiles each one the app does not manage yet in the app it lives in, as the `/tenx-alert` endpoint does
 with `app` and `owner`. It leaves alone a search that calls `tx`, `tenxsearch` or a `tenx-` macro, a
 real-time search, an accelerated report, the app's own saved searches, and a search whose
-`tenx_auto_compile` is `off`. Dispatched through the REST API on Splunk Cloud Platform 10.8.0.2, the
-saved search as shipped ran as `splunk-system-user`, and compiled detections of two apps whose macros
-were shared with every app (see
-[Detections Compiled in One Pass](tenx-for-splunk/README.md#detections-compiled-in-one-pass)).
+`tenx_auto_compile` is `off`. Dispatched as shipped, the saved search runs as `splunk-system-user`
+and compiles the detections of every app whose macros are shared with every app.
 
 A run compiles only a search that can read compact events. A run skips the saved searches of the apps
 that ship with Splunk for the platform's own work, such as `splunk_instrumentation`,
@@ -154,13 +152,9 @@ search, so a search put back as its app ships it keeps `tenx_shipped_search`, an
 writes a later search of the app as written while the saved search still equals the recorded one. Setting
 `tenx_auto_compile = off` on any saved search keeps runs away from it.
 
-A run decides from the compile alone, before any search runs. Over 87 Windows Security detections of
-Splunk's security_content, on compact events indexed under their original sourcetype, one run compiled
-the 72 whose leading search reads the `wineventlog_security` macro and left the 15 `tstats` detections
-as written, and 86 of 87 then returned the raw index's rows with the wide field list and 76 of 87 with
-the shipped one;
-[Detections Compiled in One Pass](tenx-for-splunk/README.md#detections-compiled-in-one-pass) gives the
-stack, the events and each difference.
+A run decides from the compile alone, before any search runs: it compiles a search whose compile is
+native, such as a detection whose leading search reads the `wineventlog_security` macro, and leaves as
+written a search the compile passes through, such as one that opens with `| tstats` on a data model.
 
 ## Strategies
 

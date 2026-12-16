@@ -522,3 +522,118 @@ class TestExpandUnsafeDetection:
 	def test_record_is_empty_for_a_safe_pattern(self, builder):
 		record = builder.build_kv_record_data('hash2', 'pod-$ started')
 		assert record[RECORD_EXPAND_UNSAFE] == ''
+
+
+class TestLabelledTemplates:
+	"""A template in the labelled encoding: its id, its check, and the record Consume KV stores for it."""
+
+	# Ids as the engine computes them (SHA-256 of the template's UTF-8 JSON text, base62 digits least significant first).
+	@pytest.mark.parametrize('template,template_id', [
+		(['a'], 'u1jRvp2kZ5'),
+		(['x=', 0, ' y ', -1, 'é\t'], '6Ii0MrHbPb'),
+	])
+	def test_the_id_is_the_engines(self, template, template_id):
+		import tenx_dml_builder as b
+		assert b.labelled_template_id(template) == template_id
+
+	def test_the_id_of_a_template_with_a_timestamp_format_hashes_the_template_a_line_feed_and_the_format(self):
+		import tenx_dml_builder as b
+		assert b.labelled_id_text(['', -1, ' x=', 0, ''], 'MMM dd HH:mm:ss') == '["",-1," x=",0,""]\nMMM dd HH:mm:ss'
+		assert b.labelled_template_id(['', -1, ' x=', 0, ''], 'MMM dd HH:mm:ss') == '1WTnHPgUJE'
+		assert b.labelled_template_id(['', -1, ' x=', 0, '']) == 'YiwUEf1bBz'
+
+	def test_the_text_has_no_white_space_and_escapes_only_what_json_requires(self):
+		import tenx_dml_builder as b
+		assert b.labelled_template_text(['a "b"/é', 3, '\x01\n']) == '["a \\"b\\"/é",3,"\\u0001\\n"]'
+
+	@pytest.mark.parametrize('template', [['a'], ['a', 0, 'b'], ['', -1, '', 12, '']])
+	def test_text_and_references_alternate(self, template):
+		import tenx_dml_builder as b
+		assert b.labelled_template_valid(template)
+
+	@pytest.mark.parametrize('template', [[], 'a', ['a', 0], [0], ['a', 'b', 'c'], ['a', -2, 'b'], ['a', True, 'b'],
+		['a', 1.0, 'b'], ['a', 0, 1], None])
+	def test_anything_else_is_not_a_labelled_template(self, template):
+		import tenx_dml_builder as b
+		assert not b.labelled_template_valid(template)
+
+	def test_each_part_is_the_reference_before_its_text(self):
+		import tenx_dml_builder as b
+		record = b.labelled_record('Q7f2Ab9Zx0', ['', -1, ' ', 0, ':', 0, ''])
+		assert record == {'_key': 'Q7f2Ab9Zx0', 'pattern_hash': 'Q7f2Ab9Zx0', 'template_encoding': 'labelled',
+			'label_parts': [':', '-1: ', '0::', '0:']}
+		assert b.is_labelled(record) and not b.is_labelled({'pattern': 'x'})
+
+	def test_the_record_holds_the_timestamp_format_as_splunk_reads_it(self):
+		import tenx_dml_builder as b
+		record = b.labelled_record('Q7f2Ab9Zx0', ['', -1, ''], "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+		assert record['timestamp_format'] == '%Y-%m-%dT%H:%M:%S.%3QZ'
+		assert b.labelled_record('Q7f2Ab9Zx0', ['', -1, ''], 'epoch')['timestamp_format'] == '__TENX_EPOCH__'
+
+	def test_the_id_of_a_template_with_a_zone_hashes_a_line_feed_and_the_zone_after_the_format(self):
+		import tenx_dml_builder as b
+		template = ['', -1, ' x=', 0, '']
+		assert b.labelled_id_text(template, 'MMM dd HH:mm:ss', 'America/New_York') == (
+			'["",-1," x=",0,""]\nMMM dd HH:mm:ss\nAmerica/New_York')
+		# ids as the engine's LabelLayout computes them
+		assert b.labelled_template_id(template, 'MMM dd HH:mm:ss', 'America/New_York') == 'hYxeVpIPOx'
+		assert b.labelled_template_id(['', -1, ' devname=', 0, ''], 'MMM dd HH:mm:ss', 'America/New_York') == '70MOI44tXW'
+		assert b.labelled_template_id(template, 'MMM dd HH:mm:ss') == '1WTnHPgUJE'
+
+	def test_the_record_holds_the_zone_and_its_offsets(self):
+		import tenx_dml_builder as b
+		record = b.labelled_record('Q7f2Ab9Zx0', ['', -1, ''], 'MMM dd HH:mm:ss', 'America/New_York')
+		assert record['timestamp_zone'] == 'America/New_York'
+		assert record['timestamp_offsets'] == list(b.zone_offsets('America/New_York'))
+		assert 'timestamp_zone' not in b.labelled_record('Q7f2Ab9Zx0', ['', -1, ''], 'MMM dd HH:mm:ss')
+
+	@pytest.mark.parametrize('epoch,offset', [
+		(1786390605, -14400),
+		(1793511000, -14400),
+		(1793512799, -14400),
+		(1793512800, -18000),
+		(1772953199, -18000),
+		(1772953200, -14400),
+		(0, -18000),
+		(4131215999, -18000),
+	])
+	def test_the_offsets_give_the_zones_offset_at_each_instant(self, epoch, offset):
+		import tenx_dml_builder as b
+		bucket = b.zone_offsets('America/New_York')[epoch // b.ZONE_BUCKET_SECONDS]
+		second = epoch % b.ZONE_BUCKET_SECONDS
+		marks = [tuple(int(n) for n in mark.split(':')) for mark in bucket.split(' ')]
+		assert marks[0][0] == 0 and [m[0] for m in marks] == sorted(m[0] for m in marks)
+		assert [o for start, o in marks if start <= second][-1] == offset
+
+	@pytest.mark.parametrize('zone,seconds', [
+		('+05:30', 19800), ('-03:00', -10800), ('UTC+01:00', 3600), ('GMT-09:30', -34200), ('+05:45:30', 20730),
+	])
+	def test_a_fixed_offset_zone_has_one_offset(self, zone, seconds):
+		import tenx_dml_builder as b
+		assert set(b.zone_offsets(zone)) == {'0:%d' % seconds}
+
+	@pytest.mark.parametrize('zone', ['Nowhere/Zone', '../../etc/passwd', 'America', '+19:00', '', 'America/New York'])
+	def test_a_zone_that_cannot_be_read_has_no_offsets(self, zone):
+		import tenx_dml_builder as b
+		assert b.zone_offsets(zone) is None
+
+	def test_without_zone_data_no_region_zone_is_read(self, monkeypatch):
+		import tenx_dml_builder as b
+		monkeypatch.setattr(b, 'zoneinfo', None)
+		assert b.read_zone('America/New_York') is None and b.read_zone('+05:30') is not None
+
+	def test_a_host_with_no_zone_files_and_no_tzdata_package_reads_no_region_zone(self):
+		# Windows has no zone files; zoneinfo then reads only the tzdata package
+		import importlib.util
+		import zoneinfo
+		import tenx_dml_builder as b
+		if importlib.util.find_spec('tzdata') is not None:
+			pytest.skip('the tzdata package is installed')
+		path = zoneinfo.TZPATH
+		zoneinfo.reset_tzpath(to=[])
+		zoneinfo.ZoneInfo.clear_cache()
+		try:
+			assert b.read_zone('America/New_York') is None
+		finally:
+			zoneinfo.reset_tzpath(to=path)
+			zoneinfo.ZoneInfo.clear_cache()

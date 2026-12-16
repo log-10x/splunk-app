@@ -6,6 +6,7 @@ so the first character decides: every rule that reads a compact event requires t
 
 - the search-time extraction gives a text line no tenx_hash, so no part of its text is looked up as a hash;
 - tenx-inflate reads values only from a line that starts with "~", and leaves a text line unmarked;
+- a labelled line ("~(<id> ...") gets no tenx_hash and no plain values read from its pairs;
 - tenx-event-time leaves a text line at the time it arrived with (test_event_time.py);
 - the dashboard counts text events as one row of their own and no template.
 """
@@ -48,6 +49,7 @@ class TestTheExtraction:
 
 	@pytest.mark.parametrize('raw', [
 		'h1,1759386934498,a,b',
+		'~(abcdEFGH12 1759386934498 C3|a,b AD|"x, y"',
 		'2025-11-10T10:00:00.000Z web01 auth: user alice logged in',
 		'date=2026-11-10 time=10:00:00 devname="fw1" type="traffic"',
 		'<Event xmlns="x"><System>',
@@ -64,6 +66,7 @@ class TestTheInflateMacros:
 			assert match.startswith('^~[') and replace.startswith('^~[')
 			assert re.match(match, '~h,1759386934498,a,b')
 			assert not re.match(match, 'h,1759386934498,a,b')
+			assert not re.match(match, '~(abcdEFGH12 C3|a,b')
 
 	@pytest.mark.parametrize('name', INFLATE)
 	def test_no_optional_tilde_is_left(self, name):

@@ -64,7 +64,7 @@ class TestDashboardsFindCompactEvents:
 		# mark, extract does nothing and every field=value term on key=value text returns 0.
 		macros = conf('macros.conf')
 		tx = macros.get('tx', 'definition')
-		assert '| `tenx-inflate` | fields - _kv | `tenx-whole-hide` | `tenx-replay-plan` |' in tx
+		assert '| `tenx-inflate` | `tenx-label-read` | `tenx-label-clear` | fields - _kv | `tenx-whole-hide` | `tenx-replay-plan` |' in tx
 		# spath on non-JSON text invents fields, and on JSON doubles what extract finds.
 		assert 'spath' not in tx
 		# The shipped replay is the plain extraction; tenxreplay writes the rest.

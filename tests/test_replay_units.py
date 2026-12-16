@@ -47,10 +47,10 @@ HIDE_REPLAYED = (' | eval tenx_h_raw=if(%s, _raw, null()), tenx_h_st=if(%s, sour
 RESTORE_REPLAYED = (' | eval _raw=coalesce(tenx_h_raw, _raw), sourcetype=coalesce(tenx_h_st, sourcetype), '
 					'source=coalesce(tenx_h_src, source), host=coalesce(tenx_h_host, host)')
 TX_DEFINITION = ('((`tenx-events`) OR (`tenx-raw-events`)) [| tenxprefilter] | eval tenx_compact_raw=_raw, '
-				 'tenx_passed=if(match(_raw, "^~") OR isnotnull(tenx_sourcetype), null(), 1) | `tenx-inflate` | fields - _kv | '
+				 'tenx_passed=if(match(_raw, "^~") OR isnotnull(tenx_sourcetype), null(), 1) | `tenx-inflate` | `tenx-label-read` | `tenx-label-clear` | fields - _kv | '
 				 '`tenx-whole-hide` | `tenx-replay-plan` | eval tenx_hide_others=1 | `tenx-replay` | fields - tenx_hide_others'
 				 + HIDE_REPLAYED + ' | `tenx-extract`' + RESTORE_REPLAYED + ' | `tenx-whole-restore` | '
-				 'fields - tenx_h_*, tenx_compact_raw, tenx_rst, tenx_asis, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*, tenx_hint'
+				 'fields - tenx_h_*, tenx_compact_raw, tenx_rst, tenx_asis, tenx_lr, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*, tenx_hint'
 				 + REFUSED_STEP + WILD_STEP + ' | search *')
 # The macro `tx` calls in place of `extract`, shipped as `extract` (test_original_sourcetype.py).
 EXTRACT_CALL = '`tenx-extract`'
@@ -226,6 +226,40 @@ def without_hash_check(text):
 	return text.replace(*REFUSAL_LINES)
 
 
+# The labelled branch of both inflate macros, and the comment above them that says what it reads
+# (test_labelled_inflate.py).
+LABELLED_NOTE = '# Labelled events. An event that reads ~(ID[!][ TS]( KEY|VALUE)*, a KEY being a name or codes joined with +, is'
+LABELLED_TEXT = ('if(tenx_lab==1, case(isnull(tenx_ltext), null(), NOT match(tenx_ltext, "__TENX_TS__"), tenx_ltext, '
+	'isnull(tenx_var_0) OR coalesce(tenx_ts_f, "")=="", null(), true(), replace(tenx_ltext, "__TENX_TS__", '
+	'if(tenx_ts_f=="__TENX_EPOCH__", tenx_var_0, strftime(tenx_ts_utc, tenx_ts_fmt)))), ')
+LABELLED_CASE = ('tenx_lab==1 AND isnull(tenx_lrows), "no-template", tenx_lab==1 AND isnull(tenx_ltext), "label-values", '
+	'tenx_lab==1 AND isnull(tenx_text) AND coalesce(tenx_ts_f, "")=="", "no-timestamp-format", '
+	'tenx_lab==1 AND isnull(tenx_text), "label-values", tenx_lab==1, tenx_expand_refused, ')
+LABELLED_FIELDS = 'tenx_lab, tenx_lkey, tenx_lv, tenx_lrows, tenx_ln, tenx_lparts, tenx_lts_f, tenx_lzone, tenx_lzo, tenx_ltext, '
+# The steps that add a labelled template's zone offset to the epoch, and their fields (test_labelled_inflate.py).
+ZONE_STEPS = re.compile(r' \| eval tenx_ts_zb=.*?(?= \| eval tenx_ts_n=)')
+ZONE_FIELDS = 'tenx_ts_zb, tenx_ts_zs, tenx_ts_off, '
+LAST_CR_STEP = ' | eval tenx_text=replace(tenx_text, "\\r(?![\\s\\S])", "")'
+
+
+def without_labelled(text):
+	lines = text.split('\n')
+	if LABELLED_NOTE in lines:
+		start = lines.index(LABELLED_NOTE)
+		end = lines.index('#', start)
+		lines = lines[:start] + lines[end + 1:]
+	text = '\n'.join(lines)
+	text = re.sub(r' \| eval tenx_lab=.*? \| eval tenx_ltext=if\(match\(tenx_ltext, "__TENX_NO_VALUE__"\), null\(\), tenx_ltext\)[^|]*?(?= \|)', '', text)
+	if LABELLED_TEXT in text:
+		i = text.index(LABELLED_TEXT)
+		j = text.index(LAST_CR_STEP, i)
+		assert text[j - 1] == ')'
+		text = text[:i] + text[i + len(LABELLED_TEXT):j - 1] + text[j:]
+	text = ZONE_STEPS.sub('', text).replace(ZONE_FIELDS, '')
+	return (text.replace(LABELLED_CASE, '').replace(LABELLED_FIELDS, '')
+			.replace('"^~[^,(]+', '"^~[^,]+').replace('"^~[^,(]"', '"^~[^,]"').replace('"^~([^,(]+)', '"^~([^,]+)'))
+
+
 def macros():
 	conf = configparser.RawConfigParser(strict=False)
 	conf.read(MACROS)
@@ -303,12 +337,13 @@ class TestTxIsTheShippedMacro:
 		# macros differ by the empty-expansion guard (test_inflate_one_row_no_silent_empty.py), by the
 		# values read from _raw (test_inflate_values_from_raw.py), by the step that drops the last CR
 		# (test_inflate_trailing_cr.py), by the split of the values (test_inflate_values_from_raw.py), by the hash
-		# read from _raw (test_original_sourcetype.py), by the sub-second step and by the note on the hash check; tenx-events by its marker term
+		# read from _raw (test_original_sourcetype.py), by the sub-second step, by the note on the hash check and by the
+		# labelled branch (test_labelled_inflate.py); tenx-events by its marker term
 		# and by its index default; tenx-templates is removed with the copy it named
 		for name in shipped.sections():
 			if name not in ('tx', 'tenx-templates'):
 				assert without_marker(without_index_default(without_split(without_values_from_raw(without_empty_guard(without_subsecond(
-					without_text_events(without_trailing_cr(without_hash_step(without_hash_check(stanza_text(ours, name))))))))))) == (
+					without_text_events(without_trailing_cr(without_hash_step(without_hash_check(without_labelled(stanza_text(ours, name)))))))))))) == (
 					stanza_text(base.stdout, name)), name
 
 	def test_only_tx_is_shipped_for_users(self):
@@ -914,6 +949,10 @@ print(json.dumps(out))
 '''
 
 
+# the counts that find the sourcetypes whose labelled events are read as typed, over every compact event
+TYPED = ['| tstats count where index=* `tenx-events`%s by tenx_sourcetype, sourcetype' % t for t in ('', ' TERM(~*)', ' TERM(~)')]
+
+
 def test_the_command_writes_units_and_what_they_cover():
 	with tempfile.TemporaryDirectory() as home:
 		proc = subprocess.run([sys.executable, '-c', CHILD, ROOT, home], capture_output=True, text=True, timeout=120)
@@ -923,11 +962,14 @@ def test_the_command_writes_units_and_what_they_cover():
 	assert out['rows'] == [['app:json', js, 'shared', 'yes'], ['app:kv', kv, 'app,app_old', 'yes']]
 	# both sourcetypes are new, so their sources, hosts and indexes are read over all time once; the indexed
 	# field names are read over all time too
-	new_st = [s for s in out['all_time'] if not s.startswith(('| walklex type=field ', '| tstats dc('))]
+	new_st = [s for s in out['all_time'] if not s.startswith(('| walklex type=field ', '| tstats dc(')) and s not in TYPED]
 	assert len(new_st) == 1 and 'tenx_sourcetype="app:json" OR tenx_sourcetype="app:kv"' in new_st[0]
-	# the units, then the macro; every new macro shared with every app
+	# the label read for the sourcetypes these props give label rules (here none) and the label clear, here
+	# off, as no labelled event is counted; the units, then the macro;
+	# every new macro shared with every app
 	writes = [w for w in out['writes_first'] if w[0].startswith('macro')]
-	assert writes == [['macro+', n] for n in sorted([js, kv])] + [['macro~', 'tenx-replay']]
+	assert writes == [['macro~', 'tenx-label-read'], ['macro~', 'tenx-label-clear']] + [['macro+', n] for n in sorted([js, kv])] + [
+		['macro~', 'tenx-replay']]
 	assert out['acl'] == [[n, 'global'] for n in sorted([js, kv])]
 	assert out['conf']['app:kv']['hosts'] == 'web-0,web-1' and out['conf']['app:kv']['indexes'] == 'app,app_old'
 	assert out['conf']['app:kv']['sources'] == '/var/app/a.log,/var/app/old.log' and out['conf']['app:kv']['unit'] == kv

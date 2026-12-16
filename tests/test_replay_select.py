@@ -374,9 +374,11 @@ class TestTheModel:
 		units = b.build_units(STANZAS, cov, ['fw:traffic'], LOOKUPS)
 		assert 'tenx_nd' not in units['fw:traffic'].spl() and 'typer' not in units['fw:traffic'].spl()
 
-	def test_commands_at_the_top_level_grow_by_two(self):
+	def test_commands_at_the_top_level_grow_by_one(self):
+		# The plan's gate opens the replay and holds the tags step with its own flag; without a plan the tags flag is
+		# set at the top level.
 		plain, guarded = b.build(STANZAS, PRESENT, LOOKUPS).spl(), selected().spl()
-		assert b.top_level_commands(guarded) == b.top_level_commands(plain) + 2
+		assert b.top_level_commands(guarded) == b.top_level_commands(plain) + 1
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -631,7 +633,8 @@ class TestTheIndexesNarrowWhatTheFieldsCannot:
 
 	def test_the_tags_step_is_gated_and_the_rewrite_never_sets_the_gate(self):
 		d = macros().get('tenx-replay-tags', 'definition')
-		assert d.startswith('eval tenx_go0z=if(isnotnull(tenx_rst) AND isnull(tenx_ndnotags),1,null()) | foreach tenx_go0z*')
+		assert d.startswith('eval tenx_go0z=if((isnotnull(tenx_rst) OR isnotnull(tenx_lr)) AND isnull(tenx_ndnotags),1,null()) | '
+							'foreach tenx_go0z*')
 		assert ' | '.join(b.TAGS_STEPS) == d
 		import glob
 		for f in glob.glob(os.path.join(ROOT, 'tenx-for-splunk', 'bin', '*.py')):
@@ -694,7 +697,7 @@ class TestTheMacros:
 	def test_tx_reads_the_plan_right_before_the_replay_and_removes_it_after(self):
 		d = macros().get('tx', 'definition')
 		assert '| `tenx-replay-plan` | eval tenx_hide_others=1 | `tenx-replay` |' in d
-		assert 'tenx_compact_raw, tenx_rst, tenx_asis, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*, tenx_hint |' in d
+		assert 'tenx_compact_raw, tenx_rst, tenx_asis, tenx_lr, tenx_hash, tenx_var_0, tenx_vars, tenx_nd*, tenx_hint |' in d
 		assert 'AND isnull(tenx_ndnotags)' in macros().get('tenx-replay-tags', 'definition')
 		# the plan step puts the word marks on the events, so the wildcard step reads them without a subsearch
 		assert d.endswith(' | `tenx-wild` | search *')

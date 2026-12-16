@@ -145,3 +145,19 @@ export = system
 [macros/tenx-whole-restore]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
+
+[macros/tenx-label-read]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[macros/tenx-label-clear]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[macros/tenx-label-clear-all]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[commands/tenxlabelcheck]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = none

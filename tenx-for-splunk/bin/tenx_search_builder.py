@@ -137,6 +137,9 @@ XML_AND_KV_STEPS = (' | `tenx-whole-hide` | fields - _kv | extract | `tenx-whole
 # the replay leaves as read (tenx_replay_builder.AS_IS). Those steps on such an event added every
 # field an extraction with MV_ADD gives a second time.
 REPLAY_HELD = 'isnotnull(tenx_rst) OR isnotnull(%s)' % tenx_replay_builder.AS_IS
+# Before the replay, as in the `tx` macro: mark the labelled events read as typed, which the replay leaves as read, and
+# clear the fields the label rules gave every other rebuilt labelled event (macros.conf tenx-label-read, tenx-label-clear).
+LABEL_STEPS = ' | `%s` | `tenx-label-clear`' % tenx_replay_builder.LABEL_READ_MACRO
 
 # A search term written as TERM(<x>) or CASE(<x>).
 TERM_CALL = re.compile(r'^(TERM|CASE)\((.*)\)$', re.S)
@@ -432,8 +435,14 @@ def hash_predicate(dml_hash, saved=False):
 	Before, such a hash was selected by the phrase of the text before its first '*', or by
 	tenx_hash="<hash>" when fewer than two characters preceded it. That field predicate found
 	none of the events of 6 of 74 such templates on 17,011 events (Splunk 10.4.3).
+
+	"(<id>" stands for the labelled events of one labelled template (tenx_search_manager.create_dml_search),
+	selected by TERM(<id>): the ( before the id and the mark !, the space or the end after it set it apart as its
+	own term, all major breakers.
 	"""
-	if '*' not in dml_hash:
+	if dml_hash.startswith('('):
+		predicate = 'TERM(' + dml_hash[1:] + ')'
+	elif '*' not in dml_hash:
 		predicate = quoted_term('~' + dml_hash)
 	else:
 		predicate = 'TERM(' + tenx_prefilter_parser.hash_term(dml_hash) + ')'
@@ -1224,7 +1233,7 @@ class TenxSearchCommand(TenxSplCommand):
 		Different macro chosen if we're running in debug mode or not, either 'tenx-inflate' or 'tenx-inflate-debug'
 
 		The compact text is copied to tenx_compact_raw first, and the `tenx-replay` macro runs
-		right after the inflate macro. On a compact event whose sender recorded its original
+		right after the inflate macro and the two label steps of `tx` (LABEL_STEPS). On a compact event whose sender recorded its original
 		sourcetype (the indexed field tenx_sourcetype) the macro clears what Splunk found on the
 		compact text, re-types the event and applies that sourcetype's search-time rules (see
 		tenx_replay_builder.py), and leaves tenx_rst set. Every step it runs is guarded, and
@@ -1247,7 +1256,7 @@ class TenxSearchCommand(TenxSplCommand):
 			return (" | eval " + WHOLE_MARK + " | " + tenx_util.splunk_inflate_macro(self.debug) + XML_AND_KV_STEPS)
 		held = REPLAY_HELD
 		return (" | eval tenx_compact_raw=_raw, " + WHOLE_MARK_REPLAY + " | " + tenx_util.splunk_inflate_macro(self.debug)
-				+ " | eval tenx_hide_others=1 | " + replay + " | fields - tenx_hide_others"
+				+ LABEL_STEPS + " | eval tenx_hide_others=1 | " + replay + " | fields - tenx_hide_others"
 				+ " | eval tenx_h_raw=if(%s, _raw, null()), tenx_h_st=if(%s, sourcetype, null()),"
 				  " tenx_h_src=if(%s, source, null()), tenx_h_host=if(%s, host, null())" % ((held,) * 4)
 				+ " | eval _raw=if(%s, \"\", _raw), sourcetype=if(%s, \"tenx_replayed\", sourcetype),"
@@ -1280,7 +1289,7 @@ class TenxSearchCommand(TenxSplCommand):
 		return (" | eval _raw=coalesce(tenx_h_raw, _raw), sourcetype=coalesce(tenx_h_st, sourcetype),"
 				" source=coalesce(tenx_h_src, source), host=coalesce(tenx_h_host, host)"
 				" | fields - tenx_h_raw, tenx_h_st, tenx_h_src, tenx_h_host, tenx_compact_raw, tenx_rst, "
-				+ tenx_replay_builder.AS_IS)
+				+ tenx_replay_builder.AS_IS + ", " + tenx_replay_builder.LABEL_READ)
 
 	def field_extraction(self):
 		"""Nothing: the fields come from the event's own extraction in inflate_suffix (a generic

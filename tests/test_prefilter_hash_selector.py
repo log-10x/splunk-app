@@ -81,7 +81,7 @@ class TestTheSelector:
 		s = p.dictionary_search({"x"})
 		chain = re.search(r'eval segs=split\(replace\(replace\(replace\("~" \. dml_hash, "(.*?)", " "\), "(.*?)", " "\), "(.*?)", " "\), " "\)', s)
 		pats = [re.compile(g.replace('\\"', '"')) for g in chain.groups()]
-		assert 'eval h=case(NOT match(dml_hash, "\\*"), "\\"~" . dml_hash . "\\"", mvcount(tenx_sel) > 1,' in s
+		assert 'eval h=case(template_encoding=="labelled", "TERM(" . dml_hash . ")", NOT match(dml_hash, "\\*"), "\\"~" . dml_hash . "\\"", mvcount(tenx_sel) > 1,' in s
 		assert 'cand=mvdedup(cand), tenx_pre=replace(dml_hash, "\\*[\\s\\S]*$", "")' in s
 
 		def spl(dml_hash):

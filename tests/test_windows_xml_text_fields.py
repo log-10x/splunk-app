@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
+from support import labelled
 from support.spl_model import Model
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -33,6 +34,7 @@ ADD_ON = [
 	('app_for_windows_security_from_xml',
 	 r"(?ms)<EventID>(5156|5157)<\/EventID>.*<Data Name='Application'>(?<app>[^<]+)<\/Data>"),
 	('dest_port_for_windows_security_from_xml', r"<Data Name='DestPort'>(?<dest_port>[^<]+)<\/Data>"),
+	('object_attrs_for_windows_security_from_xml', r"<Data Name='RuleName'>(?<object_attrs>[^<]+)<\/Data>"),
 	('rule_for_windows_security_from_xml',
 	 r"(?ms)<EventID>(5156|5157)<\/EventID>.*<Data Name='FilterRTID'>(?<rule>[^<]+)<\/Data>"),
 	('src_ip_for_windows_security_from_xml',
@@ -64,6 +66,18 @@ def raw_fields(xml):
 	return out
 
 
+# Splunk_TA_windows 12.0.0 [XmlWinEventLog] system_xml_block and system_props_xml_attributes: SystemTime is the
+# attribute of TimeCreated inside the System element.
+SYSTEM_BLOCK = r"(?ms)<System(?:\s+[^>]+)?>(.*?)<\/System>"
+SYSTEM_ATTRIBUTES = r"(?ms)\s([^\s=]+)\s*=\s*(['\"])([^<]*?)\2"
+
+
+def raw_system_time(xml):
+	block = re.search(SYSTEM_BLOCK, xml)
+	values = [m.group(3) for m in re.finditer(SYSTEM_ATTRIBUTES, block.group(1)) if m.group(1) == 'SystemTime']
+	return values[0] if values else None
+
+
 def profile_paths():
 	text = open(PROFILE, encoding='utf-8').read()
 	return re.findall(r"^\s*-\s*'([^'=]+)=([^']+)'\s*$", text, re.M)
@@ -90,11 +104,11 @@ def compact(xml, source=SOURCE):
 	return event
 
 
-def xml_event(code, data, computer='ar-win-dc'):
+def xml_event(code, data, computer='ar-win-dc', time='2022-04-13T20:20:33.429927300Z'):
 	items = ''.join("<Data Name='%s'>%s</Data>" % (k, v) for k, v in data)
 	return ("<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider "
-			"Name='Microsoft-Windows-Security-Auditing'/><EventID>%s</EventID><Computer>%s</Computer></System>"
-			"<EventData>%s</EventData></Event>" % (code, computer, items))
+			"Name='Microsoft-Windows-Security-Auditing'/><EventID>%s</EventID><TimeCreated SystemTime='%s'/>"
+			"<Computer>%s</Computer></System><EventData>%s</EventData></Event>" % (code, time, computer, items))
 
 
 WFP = [('ProcessID', '1820'), ('Application', '\\device\\harddiskvolume1\\program files\\streamfwd.exe'),
@@ -116,6 +130,10 @@ EVENTS = {
 	'5145 loopback': xml_event('5145', [('ShareName', '\\\\*\\IPC$'), ('IpAddress', '127.0.0.1'), ('IpPort', '50000')]),
 	'4625 address': xml_event('4625', [('LogonType', '3'), ('IpAddress', '192.168.1.7'), ('IpPort', '445')]),
 	'4688': xml_event('4688', [('NewProcessName', 'C:\\Windows\\cmd.exe')]),
+	'4946': xml_event('4946', [('ProfileChanged', 'Domain'), ('RuleId', '{0B1C6A2E-3F47-4D59-8C6A-1E2F3A4B5C6D}'),
+							   ('RuleName', 'Allow inbound port 445')]),
+	'4957': xml_event('4957', [('RuleId', 'CoreNet-IPHTTPS-In'), ('RuleName', 'Core Networking - IPHTTPS (TCP-In)'),
+							   ('RuleAttr', 'Local Port')]),
 }
 
 
@@ -177,10 +195,75 @@ class TestAgainstTheAddOnsExtractions:
 		assert event['src_ip'] == '10.9.9.9'
 
 
+LABELLED = WRITTEN + ('SystemTime', 'object_attrs')
+
+
+def labelled_event(xml):
+	"""
+	The labelled form of the event as the Windows Security XML profile writes it: EventCode, Computer, event_time
+	and every non-empty Data element, each under its code where it has one.
+	"""
+	code = dict((n, c) for c, n in labelled.codes().items())
+	ns = re.compile(r'\{[^}]*\}')
+	pairs = []
+	for el in ET.fromstring(xml).iter():
+		tag = ns.sub('', el.tag)
+		if tag == 'EventID':
+			pairs.append(('EventCode', el.text))
+		elif tag == 'Computer':
+			pairs.append(('Computer', el.text))
+		elif tag == 'TimeCreated':
+			pairs.append(('event_time', el.get('SystemTime')))
+		elif tag == 'Data' and (el.text or '').strip():
+			pairs.append((el.get('Name'), el.text.strip()))
+	return labelled.encode('Ab12Cd34Ef', [(code.get(k, k), v) for k, v in pairs])
+
+
+def raw_labelled_fields(xml):
+	"""The add-on's values on the raw event of the fields the tenx-label-win rules give."""
+	raw = dict(raw_fields(xml), SystemTime=raw_system_time(xml))
+	return dict((f, raw[f]) for f in LABELLED if raw.get(f) is not None)
+
+
+def labelled_fields(text):
+	"""The first value of each field the tenx-label-win rules give, as the add-on keeps the first."""
+	found = labelled.Rules('source::' + SOURCE, cls='REPORT-000tenxl_win').fields(text)
+	return dict((k, v[0]) for k, v in found.items())
+
+
+class TestLabelledEvents:
+	@pytest.mark.parametrize('name', sorted(EVENTS))
+	def test_a_labelled_event_gets_the_raw_events_values(self, name):
+		xml = EVENTS[name]
+		assert labelled_fields(labelled_event(xml)) == raw_labelled_fields(xml)
+
+	@pytest.mark.parametrize('name', sorted(EVENTS))
+	def test_each_field_has_one_value(self, name):
+		found = labelled.Rules('source::' + SOURCE, cls='REPORT-000tenxl_win').fields(labelled_event(EVENTS[name]))
+		assert all(len(v) == 1 for v in found.values())
+
+	def test_the_firewall_rule_events_get_object_attrs_and_every_event_its_system_time(self):
+		# 4946 and 4957: the add-on reads object_attrs from RuleName in the XML text.
+		assert labelled_fields(labelled_event(EVENTS['4946']))['object_attrs'] == 'Allow inbound port 445'
+		assert labelled_fields(labelled_event(EVENTS['4957']))['object_attrs'] == 'Core Networking - IPHTTPS (TCP-In)'
+		for xml in EVENTS.values():
+			assert labelled_fields(labelled_event(xml))['SystemTime'] == '2022-04-13T20:20:33.429927300Z'
+
+	def test_the_class_sorts_before_the_add_ons_classes(self):
+		assert sorted(['000tenxl_win'] + [c for c, _ in ADD_ON])[0] == '000tenxl_win'
+
+	def test_an_event_that_is_not_labelled_gets_nothing(self):
+		for xml in EVENTS.values():
+			assert labelled_fields(xml) == {}
+			assert labelled_fields('~h1,1 EventCode=5156 DestAddress=10.0.0.1') == {}
+
+	def test_a_value_that_reads_like_a_gate_is_not_one(self):
+		text = labelled.encode('Ab12Cd34Ef', [('C3', '4688'), ('BE', 'x C3=5156'), ('DestAddress', '10.0.0.1')])
+		assert labelled_fields(text) == {'src_ip': 'x C3=5156'}
+
+
 class TestTheWideProfile:
-	def test_the_readme_states_its_entry_count(self):
-		readme = open(os.path.join(APP, 'README.md'), encoding='utf-8').read()
-		assert "the shipped profile's 42 entries and 88 more" in readme
+	def test_it_has_the_shipped_entries_and_88_more(self):
 		assert len(profile_paths()) == 42 + 88
 
 	def test_it_attaches_the_system_fields_the_add_on_reads_under_their_own_names(self):

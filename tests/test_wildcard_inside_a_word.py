@@ -276,10 +276,11 @@ class TestTheMacroStep:
 		# and rex refuse a subsearch argument ("The expression is malformed", Splunk Enterprise 10.4.3): the macros
 		# inside | union [...] failed on 1.2.2. search and fillnull accept one.
 		import configparser
+		from support.spl_model import split_top
 		conf = configparser.RawConfigParser(strict=False)
 		conf.read(os.path.join(APP, 'default', 'macros.conf'))
 		for name in conf.sections():
-			for command in re.split(r'\|', conf.get(name, 'definition')):
+			for command in split_top(conf.get(name, 'definition'), '|'):
 				words = command.split()
 				if words and words[0] in ('eval', 'where', 'rex'):
 					# outside quoted strings, a bracket in these commands can only open a subsearch
