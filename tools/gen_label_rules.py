@@ -42,7 +42,9 @@ MARKED = r'^~\([A-Za-z0-9]{10}!'
 SEP = '|'
 S = re.escape(SEP)
 # A quoted value ends at the first " followed by the end of the text or by a space, a key and SEP.
-BODY = r'(?:[^"]|"(?! %s%s|$))' % (ANY_KEY, S)
+BODY_CHAR = r'(?:[^"]|"(?! %s%s|$))' % (ANY_KEY, S)
+# The same text in runs, for a possessive repeat only: BODY*+ matches what BODY_CHAR*+ does.
+BODY = r'(?:[^"]++|"(?! %s%s|$))' % (ANY_KEY, S)
 BARE = r'[^ \t\n\v\f\r"%s]' % S
 PAIR = r' %s%s(?:"%s*+"|%s++)' % (ANY_KEY, S, BODY, BARE)
 # Either form of a value, never empty: after SEP" the quoted text, after SEP a bare value.
@@ -212,7 +214,7 @@ def codes_regex(codes, head=HEAD):
 	"""
 	One pass over the pairs of a text that starts with ~(. Group N holds the value of the Nth written code: the first nonempty value of a key that is the code or holds it as one element of a
 	joined key. The groups after those are only called. Codes are matched by first character, then by the class of the
-	second, then by the second.
+	second, then by the second. A key whose first character starts none of the codes goes straight to CODE_SHAPE.
 	"""
 	listed = written(codes)
 	pre, val, post = len(listed) + 1, len(listed) + 2, len(listed) + 3
@@ -229,7 +231,7 @@ def codes_regex(codes, head=HEAD):
 			if leaves:
 				by_class.append('(?=[%s])(?:%s)' % (second, '|'.join(leaves)))
 		by_first.append('%s(?:%s)' % (first, '|'.join(by_class)))
-	element = '(?:%s|%s)' % ('|'.join(by_first), CODE_SHAPE)
+	element = '(?:(?=[%s])(?:%s)|%s)' % (''.join(firsts), '|'.join(by_first), CODE_SHAPE)
 	pair = r' (?:(?:%s(?:\+(?=[A-Za-z])|(?=%s)))+|%s)%s(?:"%s*+"|%s++)' % (element, S, ANY_KEY, S, BODY, BARE)
 	define = r'(?(DEFINE)(%s)(%s)(%s))' % (r'[A-Za-z0-9+]*%s"?' % S, VALUE_BODY, r'"?(?= |$)')
 	return r'%s(?:%s)*+%s' % (head, pair, define)
@@ -392,7 +394,7 @@ def windows_xml_format():
 def registry_value_regex(codes):
 	"""A quoted Details value of the form TYPE (DATA): TYPE in $1, DATA in $2, as the add-on's two regexes read it."""
 	walk = r'(?>%s)*? ' % PAIR
-	return DERIVED_HEAD + walk + key_of(codes, 'Details') + r'%s"(\w+)\s\((%s+)\)"(?= %s%s|$)' % (S, BODY, ANY_KEY, S)
+	return DERIVED_HEAD + walk + key_of(codes, 'Details') + r'%s"(\w+)\s\((%s+)\)"(?= %s%s|$)' % (S, BODY_CHAR, ANY_KEY, S)
 
 
 def classic_names(codes):
@@ -450,18 +452,54 @@ def classic_keys(codes):
 	return out
 
 
+def key_text(codes, name):
+	return dict((n, c) for c, n in written(codes)).get(name, name)
+
+
+def by_first(keys):
+	"""{first character: [rest of each key]}, in the order the keys come."""
+	out = {}
+	for key in keys:
+		out.setdefault(key[0], []).append(key[1:])
+	return out
+
+
+def rest_of(rests):
+	if all(len(r) == 1 for r in rests):
+		return '[%s]' % ''.join(re.escape(r) for r in sorted(rests))
+	return '(?:%s)' % '|'.join(re.escape(r) for r in rests)
+
+
+def classic_key_branches(codes):
+	"""[(first character, [(key, rest of its key texts)])]: each key under every first character its codes start with."""
+	out = []
+	for key, names in classic_keys(codes):
+		for first, rests in by_first([key_text(codes, n) for n in names]).items():
+			if not out or all(f != first for f, _ in out):
+				out.append((first, []))
+			next(b for f, b in out if f == first).append((key, rests))
+	return out
+
+
 def classic_keys_regex(codes):
-	"""Every pair of a classic name with a value, one per match: group N is the value of a name of the Nth key."""
-	groups = classic_keys(codes)
-	every = keys_of(codes, [n for _, names in groups for n in names])
+	"""
+	Every pair of a classic name with a value, one per match: group N is the value of the Nth key of
+	classic_keys_format(). Keys are matched by first character, then by the rest.
+	"""
+	every = '(?:%s)' % '|'.join(re.escape(f) + rest_of(r) for f, r in by_first(
+		[key_text(codes, n) for _, names in classic_keys(codes) for n in names]).items())
 	skip = r'(?>%s| %s%s""(?= %s%s|$))*+' % (pair_not_of(every), every, S, ANY_KEY, S)
-	value = len(groups) + 1
-	pairs = '|'.join('%s%s"?((?%d))' % (keys_of(codes, names), S, value) for _, names in groups)
+	branches = classic_key_branches(codes)
+	value = sum(len(b) for _, b in branches) + 1
+	pairs = '|'.join('%s(?:%s)' % (re.escape(first), '|'.join('%s%s"?((?%d))' % (rest_of(rests), S, value) for _, rests in b))
+		for first, b in branches)
 	return r'(?:%s|\G)%s (?:%s)"?(?= |$)(?(DEFINE)(%s))' % (DERIVED_HEAD, skip, pairs, VALUE_BODY)
 
 
 def classic_keys_format(codes):
-	return ' '.join('%s::$%d' % (key, n) for n, (key, _) in enumerate(classic_keys(codes), 1))
+	"""A key whose codes start with more than one character has a group under each."""
+	keys = [key for _, b in classic_key_branches(codes) for key, _ in b]
+	return ' '.join('%s::$%d' % (key, n) for n, key in enumerate(keys, 1))
 
 
 def classic_section_regex(codes, heading, fields, skipped):
@@ -590,7 +628,8 @@ def clear_macro(codes):
 	"""
 	names = [n for _, n in written(codes)]
 	for _, _, fmt, _ in classic_transforms(codes) + [(None, None, 'msad_action::$1', None)]:
-		names += [n for n in re.findall(r'(\w+)::', fmt) if n not in names]
+		names += re.findall(r'(\w+)::', fmt)
+	names = list(dict.fromkeys(names))
 	sets = ', '.join('"%s"=if(tenx_lc==1, null(), \'%s\')' % (n, n) for n in names)
 	return ['[tenx-label-clear]', 'definition = `tenx-label-clear-all`', '', '[tenx-label-clear-all]', 'definition = eval tenx_lc=if(match(tenx_compact_raw, "%s") AND _raw!=tenx_compact_raw AND '
 			'isnull(tenx_lr), 1, null()) | foreach tenx_lc* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" [eval %s] '
