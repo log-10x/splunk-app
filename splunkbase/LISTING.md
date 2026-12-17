@@ -204,7 +204,7 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 1.4.2:
 
-> - Data-model searches over compact Windows Security events in classic text run in less time. On Splunk Enterprise 10.4.3, over 23,724 such events, the Change.All_Changes search took 2.3 seconds where 1.4.1 took 4.5, and the Authentication search 1.6 where 1.4.1 took 2.5. Each event gets the fields and values 1.4.1 gives it.
+> - Data-model searches over compact Windows Security events in classic text, such as Change and Authentication, run faster.
 
 1.4.1:
 
