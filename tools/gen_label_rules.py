@@ -42,6 +42,8 @@ MARKED = r'^~\([A-Za-z0-9]{10}!'
 SEP = '|'
 S = re.escape(SEP)
 # A quoted value ends at the first " followed by the end of the text or by a space, a key and SEP.
+BODY_CHAR = r'(?:[^"]|"(?! %s%s|$))' % (ANY_KEY, S)
+# The same text in runs, for a possessive repeat only: BODY*+ matches what BODY_CHAR*+ does.
 BODY = r'(?:[^"]++|"(?! %s%s|$))' % (ANY_KEY, S)
 BARE = r'[^ \t\n\v\f\r"%s]' % S
 PAIR = r' %s%s(?:"%s*+"|%s++)' % (ANY_KEY, S, BODY, BARE)
@@ -392,7 +394,7 @@ def windows_xml_format():
 def registry_value_regex(codes):
 	"""A quoted Details value of the form TYPE (DATA): TYPE in $1, DATA in $2, as the add-on's two regexes read it."""
 	walk = r'(?>%s)*? ' % PAIR
-	return DERIVED_HEAD + walk + key_of(codes, 'Details') + r'%s"(\w+)\s\((%s+)\)"(?= %s%s|$)' % (S, BODY, ANY_KEY, S)
+	return DERIVED_HEAD + walk + key_of(codes, 'Details') + r'%s"(\w+)\s\((%s+)\)"(?= %s%s|$)' % (S, BODY_CHAR, ANY_KEY, S)
 
 
 def classic_names(codes):
