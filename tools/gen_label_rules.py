@@ -450,18 +450,54 @@ def classic_keys(codes):
 	return out
 
 
+def key_text(codes, name):
+	return dict((n, c) for c, n in written(codes)).get(name, name)
+
+
+def by_first(keys):
+	"""{first character: [rest of each key]}, in the order the keys come."""
+	out = {}
+	for key in keys:
+		out.setdefault(key[0], []).append(key[1:])
+	return out
+
+
+def rest_of(rests):
+	if all(len(r) == 1 for r in rests):
+		return '[%s]' % ''.join(re.escape(r) for r in sorted(rests))
+	return '(?:%s)' % '|'.join(re.escape(r) for r in rests)
+
+
+def classic_key_branches(codes):
+	"""[(first character, [(key, rest of its key texts)])]: each key under every first character its codes start with."""
+	out = []
+	for key, names in classic_keys(codes):
+		for first, rests in by_first([key_text(codes, n) for n in names]).items():
+			if not out or all(f != first for f, _ in out):
+				out.append((first, []))
+			next(b for f, b in out if f == first).append((key, rests))
+	return out
+
+
 def classic_keys_regex(codes):
-	"""Every pair of a classic name with a value, one per match: group N is the value of a name of the Nth key."""
-	groups = classic_keys(codes)
-	every = keys_of(codes, [n for _, names in groups for n in names])
+	"""
+	Every pair of a classic name with a value, one per match: group N is the value of the Nth key of
+	classic_keys_format(). Keys are matched by first character, then by the rest.
+	"""
+	every = '(?:%s)' % '|'.join(re.escape(f) + rest_of(r) for f, r in by_first(
+		[key_text(codes, n) for _, names in classic_keys(codes) for n in names]).items())
 	skip = r'(?>%s| %s%s""(?= %s%s|$))*+' % (pair_not_of(every), every, S, ANY_KEY, S)
-	value = len(groups) + 1
-	pairs = '|'.join('%s%s"?((?%d))' % (keys_of(codes, names), S, value) for _, names in groups)
+	branches = classic_key_branches(codes)
+	value = sum(len(b) for _, b in branches) + 1
+	pairs = '|'.join('%s(?:%s)' % (re.escape(first), '|'.join('%s%s"?((?%d))' % (rest_of(rests), S, value) for _, rests in b))
+		for first, b in branches)
 	return r'(?:%s|\G)%s (?:%s)"?(?= |$)(?(DEFINE)(%s))' % (DERIVED_HEAD, skip, pairs, VALUE_BODY)
 
 
 def classic_keys_format(codes):
-	return ' '.join('%s::$%d' % (key, n) for n, (key, _) in enumerate(classic_keys(codes), 1))
+	"""A key whose codes start with more than one character has a group under each."""
+	keys = [key for _, b in classic_key_branches(codes) for key, _ in b]
+	return ' '.join('%s::$%d' % (key, n) for n, key in enumerate(keys, 1))
 
 
 def classic_section_regex(codes, heading, fields, skipped):
@@ -590,8 +626,9 @@ def clear_macro(codes):
 	"""
 	names = [n for _, n in written(codes)]
 	for _, _, fmt, _ in classic_transforms(codes) + [(None, None, 'msad_action::$1', None)]:
-		names += [n for n in re.findall(r'(\w+)::', fmt) if n not in names]
-	sets = ', '.join('"%s"=if(tenx_lc==1, null(), \'%s\')' % (n, n) for n in names)
+		names += re.findall(r'(\w+)::', fmt)
+	names = list(dict.fromkeys(names))
+	sets =', '.join('"%s"=if(tenx_lc==1, null(), \'%s\')' % (n, n) for n in names)
 	return ['[tenx-label-clear]', 'definition = `tenx-label-clear-all`', '', '[tenx-label-clear-all]', 'definition = eval tenx_lc=if(match(tenx_compact_raw, "%s") AND _raw!=tenx_compact_raw AND '
 			'isnull(tenx_lr), 1, null()) | foreach tenx_lc* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" [eval %s] '
 			'| fields - tenx_lc' % (LABELLED, sets)]

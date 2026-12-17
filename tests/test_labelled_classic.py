@@ -275,7 +275,7 @@ class TestTheClasses:
 		transforms = labelled.conf('transforms.conf')
 		assert transforms.get(gen.CLASSIC_KEYS_RULE, 'MV_ADD') == 'true'
 		keys = re.findall(r'(\w+)::\$\d+', transforms.get(gen.CLASSIC_KEYS_RULE, 'FORMAT'))
-		assert keys == list(dict.fromkeys(n.split('.')[1] for n in names))
+		assert set(keys) == set(n.split('.')[1] for n in names)
 
 	def test_tx_clears_every_field_the_classic_rules_give(self):
 		macro = labelled.conf('macros.conf').get('tenx-label-clear-all', 'definition')
