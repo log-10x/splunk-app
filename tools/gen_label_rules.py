@@ -630,7 +630,7 @@ def clear_macro(codes):
 	for _, _, fmt, _ in classic_transforms(codes) + [(None, None, 'msad_action::$1', None)]:
 		names += re.findall(r'(\w+)::', fmt)
 	names = list(dict.fromkeys(names))
-	sets =', '.join('"%s"=if(tenx_lc==1, null(), \'%s\')' % (n, n) for n in names)
+	sets = ', '.join('"%s"=if(tenx_lc==1, null(), \'%s\')' % (n, n) for n in names)
 	return ['[tenx-label-clear]', 'definition = `tenx-label-clear-all`', '', '[tenx-label-clear-all]', 'definition = eval tenx_lc=if(match(tenx_compact_raw, "%s") AND _raw!=tenx_compact_raw AND '
 			'isnull(tenx_lr), 1, null()) | foreach tenx_lc* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" [eval %s] '
 			'| fields - tenx_lc' % (LABELLED, sets)]
