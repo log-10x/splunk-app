@@ -42,7 +42,7 @@ MARKED = r'^~\([A-Za-z0-9]{10}!'
 SEP = '|'
 S = re.escape(SEP)
 # A quoted value ends at the first " followed by the end of the text or by a space, a key and SEP.
-BODY = r'(?:[^"]|"(?! %s%s|$))' % (ANY_KEY, S)
+BODY = r'(?:[^"]++|"(?! %s%s|$))' % (ANY_KEY, S)
 BARE = r'[^ \t\n\v\f\r"%s]' % S
 PAIR = r' %s%s(?:"%s*+"|%s++)' % (ANY_KEY, S, BODY, BARE)
 # Either form of a value, never empty: after SEP" the quoted text, after SEP a bare value.
@@ -212,7 +212,7 @@ def codes_regex(codes, head=HEAD):
 	"""
 	One pass over the pairs of a text that starts with ~(. Group N holds the value of the Nth written code: the first nonempty value of a key that is the code or holds it as one element of a
 	joined key. The groups after those are only called. Codes are matched by first character, then by the class of the
-	second, then by the second.
+	second, then by the second. A key whose first character starts none of the codes goes straight to CODE_SHAPE.
 	"""
 	listed = written(codes)
 	pre, val, post = len(listed) + 1, len(listed) + 2, len(listed) + 3
@@ -229,7 +229,7 @@ def codes_regex(codes, head=HEAD):
 			if leaves:
 				by_class.append('(?=[%s])(?:%s)' % (second, '|'.join(leaves)))
 		by_first.append('%s(?:%s)' % (first, '|'.join(by_class)))
-	element = '(?:%s|%s)' % ('|'.join(by_first), CODE_SHAPE)
+	element = '(?:(?=[%s])(?:%s)|%s)' % (''.join(firsts), '|'.join(by_first), CODE_SHAPE)
 	pair = r' (?:(?:%s(?:\+(?=[A-Za-z])|(?=%s)))+|%s)%s(?:"%s*+"|%s++)' % (element, S, ANY_KEY, S, BODY, BARE)
 	define = r'(?(DEFINE)(%s)(%s)(%s))' % (r'[A-Za-z0-9+]*%s"?' % S, VALUE_BODY, r'"?(?= |$)')
 	return r'%s(?:%s)*+%s' % (head, pair, define)
