@@ -1958,6 +1958,10 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 	if attached_by_st is not None:
 		attached = dict((flags[st], attached_by_st.get(st, ())) for st in sourcetypes)
 	steps.extend(extract_steps(as_read=True, indexed=indexed, attached=attached))
+	# A replayed event of a sourcetype that indexes the keys of JSON text at the input carries none of them unless its
+	# sender attached them, and that sourcetype reads none at search time: the event gets the keys it lacks.
+	indexed_json = set(indexed_json_sourcetypes(stanzas))
+	steps.extend(json_key_block(flags[st]) for st in sourcetypes if st in indexed_json)
 
 	stats = {}
 	steps.extend(_rules(chosen, flags, lookup_fields, replay.warnings, stats, rejected, bad_lookups, replay.rules, sel))
@@ -1995,7 +1999,7 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 			if kv.startswith('multi'):
 				info[st]['warnings'].append('KV_MODE %s is not replayed' % kv)
 		settings = own.settings if own is not None else {}
-		if str(settings.get('INDEXED_EXTRACTIONS', '') or '').strip():
+		if str(settings.get('INDEXED_EXTRACTIONS', '') or '').strip() and st not in indexed_json:
 			info[st]['warnings'].append('INDEXED_EXTRACTIONS fields are index-time and are not replayed')
 		# Index-time rules: every stanza that matches the sourcetype, a recorded source or host,
 		# whether or not it has a search-time rule the replay chose.

@@ -339,7 +339,7 @@ class TestBuild:
 		assert 'tenx_expand_refused' in first and '_raw!=tenx_compact_raw' in first
 
 	def test_kv_mode_multi_and_index_time_fields_are_reported(self):
-		st = b.Stanza('m:st', {'KV_MODE': 'multi', 'INDEXED_EXTRACTIONS': 'json', 'EVAL-x': '1'}, {})
+		st = b.Stanza('m:st', {'KV_MODE': 'multi', 'INDEXED_EXTRACTIONS': 'csv', 'EVAL-x': '1'}, {})
 		info = build([st], [('m:st', 's', 'h')]).per_sourcetype['m:st']
 		assert any('multi' in w for w in info['warnings'])
 		assert any('INDEXED_EXTRACTIONS' in w for w in info['warnings'])

@@ -374,6 +374,28 @@ def test_an_event_sent_as_its_own_text_has_each_key_of_its_json_once_through_tx_
 	assert visible(indexed) == visible(unindexed)
 
 
+@pytest.mark.parametrize('compact', ['~(abcdEFGH12! 1700000000000 DL|stderr DM|shop', '~(abcdEFGH12 1700000000000 DL|stderr DM|shop'])
+def test_a_compact_index_event_of_an_indexed_json_sourcetype_gets_the_fields_of_the_raw_event_through_tx(compact):
+	from test_replay_indexed_per_sourcetype import macros_conf, tx_steps
+	sts = twin_stanzas() + [stanza('tenx_compact_index', **LABEL)]
+	# The label rules of the compact index sourcetype give its pairs as search-time fields; nothing is indexed.
+	event = twin('_json', compact)
+	event['sourcetype'] = 'tenx_compact_index'
+	other = {'_raw': 'plain', 'sourcetype': 'other', 'source': 's', 'host': 'h', 'k': 'kept'}
+	conf = macros_conf()
+	macros = dict((n, conf.get(n, 'definition')) for n in ('tenx-whole-hide', 'tenx-whole-restore'))
+	macros.update({'tenx-inflate': 'eval _raw=if(isnotnull(tenx_sourcetype), %s, _raw)' % b.spl_string(TWIN),
+				   'tenx-extract': 'extract', 'tenx-label-read': b.label_read_definition(b.label_sourcetypes(sts)),
+				   'tenx-replay': b.build(sts, [('_json', 's', 'h')], {}, transforms={}).spl()})
+	Model(commands={'extract': extract, 'spath': spath, 'typer': json_typer, 'tags': json_tags}, macros=macros).run(
+		tx_steps('`tenx-replay`'), [event, other])
+	got = visible(event)
+	assert (got['_raw'], got['sourcetype']) == (TWIN, '_json')
+	assert dict((k, got.get(k)) for k in RAW_FIELDS) == RAW_FIELDS
+	assert not any(k.startswith(('tenx_j', 'tenx_go', 'tenx_wj', 'tenx_lr', 'tenx_lc')) for k in got)
+	assert visible(other) == {'_raw': 'plain', 'sourcetype': 'other', 'source': 's', 'host': 'h', 'k': 'kept'}
+
+
 def test_a_marked_event_of_a_listed_sourcetype_not_read_as_json_keeps_its_indexed_fields_through_tx():
 	from test_replay_indexed_per_sourcetype import macros_conf, tx_steps
 	sts = [stanza('default'), stanza('csv', INDEXED_EXTRACTIONS='csv', KV_MODE='none')]
