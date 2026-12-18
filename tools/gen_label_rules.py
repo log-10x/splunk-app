@@ -87,6 +87,8 @@ SITE_LOOKUP = 'tenx_indexed_sourcetypes_site'
 SHIPPED_CSV = os.path.join(APP, 'lookups', 'tenx_indexed_sourcetypes.csv')
 PAIRS_KEY = 'tenx_e'
 WRITTEN_KEY = 'tenx_w'
+# A codes transform reads all of PAIRS_KEY, as long as the longest event props.conf keeps (TRUNCATE).
+PAIRS_LOOKAHEAD = 262144
 
 # The fields the Windows add-on reads from one <Data Name='...'> element of a Windows Security XML event, which
 # transforms.conf [tenx-windows-xml-text-fields] writes at index time from attached fields. A labelled event
@@ -353,7 +355,7 @@ def ix_transforms_block(codes):
 	out = ['[%s]' % IX_CONTRACT_RULE, 'INGEST_EVAL = ' + contract_expr(codes), '']
 	for name, run in ix_codes_parts(codes):
 		out += ['[%s]' % name, 'SOURCE_KEY = ' + PAIRS_KEY, 'REGEX = ' + ix_codes_regex(run), 'FORMAT = $0 ' + codes_format(run),
-			'DEST_KEY = ' + WRITTEN_KEY, '']
+			'DEST_KEY = ' + WRITTEN_KEY, 'LOOKAHEAD = %d' % PAIRS_LOOKAHEAD, '']
 	out += ['[%s]' % IX_WRITE_RULE, 'INGEST_EVAL = ' + write_expr(), '']
 	out += ['[%s]' % IX_ANY_RULE, 'REGEX = ' + ix_any_regex(), 'FORMAT = $1::$2', 'REPEAT_MATCH = true', 'WRITE_META = true', '']
 	return out

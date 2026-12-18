@@ -142,6 +142,7 @@ class TestTheGeneratedRules:
 		read = []
 		for rule in rules:
 			assert transforms.get(rule, 'SOURCE_KEY') == 'tenx_e' and transforms.get(rule, 'DEST_KEY') == 'tenx_w'
+			assert transforms.get(rule, 'LOOKAHEAD') == props.get(gen.IX_STANZA, 'TRUNCATE')
 			assert transforms.get(rule, 'REGEX').startswith('\\n(?=')
 			fmt = transforms.get(rule, 'FORMAT').split()
 			assert fmt[0] == '$0'
