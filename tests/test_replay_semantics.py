@@ -199,3 +199,15 @@ class TestTheMacroKeepsItsContract:
 		replay = b.build(STANZAS, PRESENT, {'users': ['username', 'dept'], 'depts': ['dept', 'floor']})
 		out = model.run(replay.spl(), [replayed('app:kv', user='u1')])
 		assert out[0]['tenx_rst'] == 'app:kv' and out[0]['eventtype'] == 'kv_event'
+
+
+def test_a_replayed_event_ends_the_same_with_or_without_an_event_left_alone_beside_it():
+	def event():
+		e = replayed('app:kv', host='api-1', x='1')
+		e.update({'k': 'read', 'h': 'read'})
+		return e
+	other = {'_raw': 'plain', 'sourcetype': 'app:kv', 'host': 'web-1', 'k': 'kept', 'h': 'kept'}
+	_, alone = run(STANZAS, PRESENT, [event()])
+	_, mixed = run(STANZAS, PRESENT, [event(), dict(other)])
+	assert alone[0] == mixed[0] and alone[0]['k'] == 'src' and 'h' not in alone[0]
+	assert mixed[1]['k'] == 'kept' and mixed[1]['h'] == 'kept'

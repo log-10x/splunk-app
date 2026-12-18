@@ -751,6 +751,30 @@ def block(flag, body):
 	return 'foreach %s* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" [%s]' % (flag, ' | '.join(body))
 
 
+# A name `fields -` takes as written: letters, digits and _ . : @ / -.
+FIELDS_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.:@/-]*$')
+
+
+def chunk_clearing(removed, keep_cond, sets, rest, mixed, whole):
+	"""
+	Steps that clear fields on the events `keep_cond` does not select. A chunk of results that holds an event
+	`keep_cond` selects runs `sets`, which clear the fields event by event. Any other chunk runs `fields - <removed>`
+	and then `rest`, and so loses at once the fields each of its events would have lost. `rest` clears the names the
+	caller leaves out of `removed`: those `fields` cannot take as written (see FIELDS_NAME) and the fields Splunk
+	computes (SPLUNK_COMPUTED), which later steps read. `mixed` and `whole` name the working flags; `mixed` is written
+	under a name read from a value (see flag_steps()), so it is a field only of the chunks that hold an event
+	`keep_cond` selects. The placeholders @@TENXN@@ and @@TENXO@@ keep these blocks apart from a block around them.
+	"""
+	if not removed:
+		return list(sets)
+	opts = 'fieldstr="@@TENXN@@" matchstr="@@TENXO@@"'
+	return ['eval tenx_fkc=if(%s, "%s", null())' % (keep_cond, mixed), 'eval {tenx_fkc}=1, %s=1' % whole,
+			'fields - tenx_fkc',
+			'foreach %s* %s [%s]' % (mixed, opts, ' | '.join(['fields - %s' % whole] + list(sets))),
+			'foreach %s* %s [%s]' % (whole, opts, ' | '.join(['fields - %s' % ', '.join(removed)] + list(rest))),
+			'fields - %s, %s' % (mixed, whole)]
+
+
 def flag_steps(*pairs):
 	"""
 	Steps that set each flag of `pairs` ((flag, eval condition) pairs) to 1 on the events where its
@@ -1312,7 +1336,7 @@ def clearing_steps(names, keep_rx, warnings, compact=False, cleared_on=None):
 	"""
 	keep = re.compile(keep_rx)
 	cleared_on = cleared_on or {}
-	parts, listed = [], []
+	parts, listed, only_parts, removed, rest = [], [], [], [], []
 	for name in sorted(names):
 		if keep.match(name):
 			continue
@@ -1323,15 +1347,26 @@ def clearing_steps(names, keep_rx, warnings, compact=False, cleared_on=None):
 			continue
 		only = cleared_on.get(name)
 		if only:
-			parts.append('%s=if(isnotnull(%s) AND (%s), null(), %s)' % (lhs, RST, ' OR '.join(
+			only_parts.append('%s=if(isnotnull(%s) AND (%s), null(), %s)' % (lhs, RST, ' OR '.join(
 				'mvindex(%s,0)==%s' % (CARRIER_FIELD, spl_string(st)) for st in sorted(only)), ref))
-		elif compact and PLAIN_NAME.match(name):
+			continue
+		part = '%s=if(isnotnull(%s), null(), %s)' % (lhs, RST, ref)
+		if FIELDS_NAME.match(name) and name not in SPLUNK_COMPUTED:
+			removed.append(name)
+		else:
+			rest.append(part)
+		if compact and PLAIN_NAME.match(name):
 			listed.append(name)
 		else:
-			parts.append('%s=if(isnotnull(%s), null(), %s)' % (lhs, RST, ref))
+			parts.append(part)
 	steps = ['eval ' + ', '.join(parts)] if parts else []
 	if listed:
 		steps.append('foreach %s [eval "<<FIELD>>"=if(isnotnull(%s), null(), \'<<FIELD>>\')]' % (' '.join(listed), RST))
+	# A chunk whose events are all replayed loses these fields with one `fields` command (chunk_clearing()).
+	steps = chunk_clearing(removed, 'isnull(%s)' % RST, steps, ['eval ' + ', '.join(rest)] if rest else [],
+						   'tenx_cn', 'tenx_cp')
+	if only_parts:
+		steps.append('eval ' + ', '.join(only_parts))
 	steps.append('foreach tag::* [eval "<<FIELD>>"=if(isnotnull(%s), null(), \'<<FIELD>>\')]' % RST)
 	return steps
 

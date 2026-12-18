@@ -285,3 +285,22 @@ class TestTheClasses:
 		for rule in rules:
 			for name in re.findall(r'(\w+)::', transforms.get(rule, 'FORMAT')):
 				assert '"%s"=if(tenx_lc==1, null()' % name in macro, name
+
+
+def test_tx_clears_label_fields_alike_whether_or_not_a_chunk_holds_an_event_that_keeps_them():
+	from support.spl_model import Model, app_macro
+	clear = app_macro('tenx-label-clear-all')
+
+	def labelled_event(**fields):
+		return dict({'_raw': '{"a":1}', 'tenx_compact_raw': '~(ABCDEFGHIJ! DH|cart'}, **fields)
+
+	alone = [labelled_event(**{'kubernetes.container_name': 'cart', 'EventCode': '4624', 'eventtype': 'x', 'keep_me': '1'})]
+	Model().run(clear, alone)
+	kept = labelled_event(**{'kubernetes.container_name': 'cart', 'EventCode': '4624', 'tenx_lr': '1'})
+	mixed = [labelled_event(**{'kubernetes.container_name': 'cart', 'EventCode': '4624', 'eventtype': 'x', 'keep_me': '1'}), kept]
+	Model().run(clear, mixed)
+	for event in (alone[0], mixed[0]):
+		assert {k: v for k, v in event.items() if not k.startswith('__')} == {
+			'_raw': '{"a":1}', 'tenx_compact_raw': '~(ABCDEFGHIJ! DH|cart', 'keep_me': '1'}
+	assert mixed[1]['kubernetes.container_name'] == 'cart' and mixed[1]['EventCode'] == '4624'
+	assert not [k for e in alone + mixed for k in e if k in ('tenx_lc', 'tenx_lk', 'tenx_lp')]
