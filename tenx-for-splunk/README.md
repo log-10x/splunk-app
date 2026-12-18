@@ -1149,16 +1149,17 @@ sourcetype indexes its fields as a raw event does, so `tstats` reads them as it 
 source indexes with `INDEXED_EXTRACTIONS = json`: the class `TRANSFORMS-tenxl` on `tenx_encoded`. They run
 where Splunk parses the compact events, on an indexer or a heavy forwarder, whatever sourcetype the event
 is then indexed under. The first transform of the class, `tenxi-contract`, looks up the first value of
-`tenx_sourcetype` and removes the mark unless the lookups give it `indexed=1`. The site lookup,
-`tenx_indexed_sourcetypes_site`, decides a sourcetype it lists; the shipped lookup,
-`lookups/tenx_indexed_sourcetypes.csv`, decides any other (see
+`tenx_sourcetype` and removes the mark unless it is listed with `indexed=1`. The site lookup,
+`tenx_indexed_sourcetypes_site`, decides a sourcetype it lists; the shipped list,
+`lookups/tenx_indexed_sourcetypes.csv`, which the rule holds, decides any other (see
 [Indexed Fields by Sourcetype](#indexed-fields-by-sourcetype)). An event whose mark is removed
 gets its fields at search time and indexes no pair. Each field is read from the event text, which
-Splunk stores as the Receiver wrote it, without the mark where `tenxi-contract` removed it. Each REGEX of the class requires the mark, so an unmarked event fails at its first
-characters. Each codes transform holds the codes that share a first character and writes fields only
-for an event with a pair of one of them. The ruleset `RULESET-~tenxl` then removes the empty fields and keeps the outer quotes of a
-value that has them. A site's own index-time rules, in a TRANSFORMS class or in a
-ruleset, run on every compact event, marked or not, and on raw events. A name written in
+Splunk stores as the Receiver wrote it, without the mark where `tenxi-contract` removed it. On an event
+that keeps the mark, `tenxi-contract` also reads the coded pairs once into a key that is not indexed.
+Each codes transform holds the codes that share a first character and reads that key, so an event costs
+the codes transforms of the first characters its pairs have. `tenxi-write` then indexes each code that
+has a value, with the value whole, its quotes included. A site's own index-time rules, in a TRANSFORMS
+class or in a ruleset, run on every compact event, marked or not, and on raw events. A name written in
 full is indexed when its value is bare and holds no backslash. The search-time rules read only unmarked events
 and the index-time rules only marked ones, so no field gets a value from both.
 

@@ -179,7 +179,6 @@ class Rules(object):
 
 IX_STANZA = 'tenx_encoded'
 IX_CLASS = 'TRANSFORMS-tenxl'
-IX_RULESET = 'RULESET-~tenxl'
 
 
 def marked(text):
@@ -187,86 +186,120 @@ def marked(text):
 	return text[:12] + '!' + text[12:]
 
 
+def eval_string(text):
+	"""The value of an eval string, without its quotes."""
+	return re.sub(r'\\([\\"])', r'\1', text[1:-1])
+
+
+def eval_replacements(expr):
+	"""[(regex, replacement)] of each replace(..., "regex", [urldecode("%0A") . ]"replacement") in expr, innermost first."""
+	string = r'"(?:[^"\\]|\\.)*"'
+	found = re.findall(r', (%s), (urldecode\("%%0A"\) \. )?(%s)\)' % (string, string), expr)
+	return [(eval_string(regex), ('\n' if nl else '') + eval_string(rep)) for regex, nl, rep in found]
+
+
+def expand(replacement, m):
+	"""The replacement for match m: \\N group N (empty if it took no part), \\\\ a backslash."""
+	return re.sub(r'\\([\\\d])', lambda g: '\\' if g.group(1) == '\\' else m.group(int(g.group(1))) or '', replacement)
+
+
+def pcre_replace(regex, replacement, text):
+	"""Splunk's replace(): every match in turn, \\G where the last one ended."""
+	out, pos = [], 0
+	if '|\\G)' in regex:
+		head, rest = regex.split('|\\G)', 1)
+		first, more = re.compile(head + '|)' + rest), re.compile('(?:)' + rest)
+		m = first.match(text)
+		while m and m.end() > m.start():
+			out.append(text[pos:m.start()] + expand(replacement, m))
+			pos = m.end()
+			m = more.match(text, pos)
+		return ''.join(out) + text[pos:]
+	return re.sub(regex, lambda m: expand(replacement, m), text)
+
+
+def meta_fields(meta):
+	"""{name: [values]} of _meta tokens name::"value" (\\" and \\\\ escaped) or name::value."""
+	out = {}
+	for name, quoted, bare in re.findall(r'(?:^| )([^ "]+)::(?:"((?:[^"\\]|\\.)*)"|([^ ]*))', meta):
+		out.setdefault(name, []).append(re.sub(r'\\(.)', r'\1', quoted) if quoted or not bare else bare)
+	return out
+
+
 class IndexedRules(object):
 	"""
-	The index-time label class and ruleset of the compact sourcetype, applied as Splunk applies index-time transforms
-	while it parses a compact event: the class, then the ruleset, each transform in the order they name it. The contract
-	rule keeps the mark of an event whose original sourcetype the lookups list (listed) and removes it from any other.
-	STOP_PROCESSING_IF ends the class for an
-	event when true: the gate for a text that is not a marked labelled event, the quote gate when no tenx_q was
-	written. FORMAT name::$N writes group N of the first match, an empty value where the group took no part in it, and
-	a value that starts and ends with a quote without those two quotes. With REPEAT_MATCH a transform writes every
-	match, each starting where the last one ended (\\G), FORMAT $1::$2 under the name in group 1. The cleaning
-	INGEST_EVAL removes an empty field, and the requote INGEST_EVAL quotes again a field whose code tenx_q holds. A
-	name given a second value holds both.
+	The index-time label class of the compact sourcetype, applied as Splunk applies index-time transforms while it parses
+	a compact event, each transform in the order the class names it. The contract rule keeps the mark of an event whose
+	original sourcetype the lookups list (listed) and removes it from any other; on a marked event it writes the pairs
+	key by its replacements. A codes transform reads that key and writes FORMAT, $0 the key's value before it, $N group N
+	of the match or nothing, to its DEST_KEY. The write rule, a REPEAT_MATCH transform on that key, writes each
+	name::"value" there to _meta, each match starting where the last one ended. The REPEAT_MATCH transform on _raw
+	writes every match, each starting where the last one ended (\\G), FORMAT $1::$2 under the name in group 1. A name
+	given a second value holds both.
 	"""
 
 	def __init__(self, app=APP, listed=True):
 		transforms, props = conf('transforms.conf', app), conf('props.conf', app)
+		self.listed = listed
 		self.rules = []
-		for name in [n.strip() for c in (IX_CLASS, IX_RULESET) for n in props.get(IX_STANZA, c).split(',')]:
-			if name == 'tenxi-contract':
-				if not listed:
-					self.rules.append(('unmark', re.compile(r'^(~\([A-Za-z0-9]{10})!'), None))
-				continue
-			if transforms.has_option(name, 'STOP_PROCESSING_IF'):
-				stop = transforms.get(name, 'STOP_PROCESSING_IF')
-				m = re.match(r'NOT match\(_raw, "(.*)"\)$', stop)
-				self.rules.append(('gate', re.compile(m.group(1)), None) if m else ('quoted-gate', None, None))
-				continue
+		for name in [n.strip() for n in props.get(IX_STANZA, IX_CLASS).split(',')]:
 			if transforms.has_option(name, 'INGEST_EVAL'):
 				expr = transforms.get(name, 'INGEST_EVAL')
-				cleaned = re.findall(r"'([^']+)':=nullif\('\1', \"\"\)", expr)
-				requoted = re.findall(r"'([^']+)':=if\(like\(tenx_q, \"% (\w\w) %\"\)", expr)
-				self.rules.append(('clean', cleaned, requoted))
+				head, key, pairs = re.match(r'_raw:=if\(match\(_raw, "(.*?)"\).*, \$pd:(\w+)\$=if\(match\(_raw, "\1"\), (.*), null\(\)\)$', expr).groups()
+				end = '\n' if pairs.endswith(' . urldecode("%0A")') else ''
+				self.rules.append(('contract', (re.compile(eval_string('"%s"' % head)), key, end), eval_replacements(pairs)))
 				continue
 			regex, fmt = transforms.get(name, 'REGEX'), transforms.get(name, 'FORMAT')
-			if transforms.get(name, 'REPEAT_MATCH', fallback='false') == 'true':
+			if transforms.get(name, 'REPEAT_MATCH', fallback='false') == 'true' and transforms.has_option(name, 'SOURCE_KEY'):
+				self.rules.append(('write', transforms.get(name, 'SOURCE_KEY'), (re.compile(regex), fmt)))
+			elif transforms.get(name, 'REPEAT_MATCH', fallback='false') == 'true':
 				head, cont = regex.split('|\\G)', 1)
 				first = re.compile(python_regex(head[3:] + cont))
 				more = re.compile(python_regex(cont))
 				self.rules.append(('repeat', fmt, (first, more)))
 			else:
 				names = tuple((n, int(g)) for n, g in re.findall(r'(\S+)::\$(\d+)', fmt))
-				self.rules.append(('codes', names, re.compile(python_regex(regex))))
+				keys = (transforms.get(name, 'SOURCE_KEY'), transforms.get(name, 'DEST_KEY'))
+				self.rules.append(('codes', names, (re.compile(regex), keys)))
 
-	@staticmethod
-	def stored(value):
-		return value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
+	def pairs(self, text):
+		"""The text the contract rule writes to the pairs key, None for an event it leaves unmarked."""
+		kind, (head, _, end), replacements = self.rules[0]
+		assert kind == 'contract'
+		if not self.listed:
+			text = head.sub(r'\1', text)
+		if not head.search(text):
+			return None
+		for regex, replacement in replacements:
+			text = pcre_replace(regex, replacement, text)
+		return text + end
 
 	def fields(self, text):
-		out = {}
+		out, keys, meta = {}, {}, ''
 		for kind, a, b in self.rules:
-			if kind == 'unmark':
-				text = a.sub(r'\1', text)
-			elif kind == 'gate':
-				if not a.search(text):
-					break
-			elif kind == 'quoted-gate':
-				if 'tenx_q' not in out:
-					break
-			elif kind == 'clean':
-				quoted = set(' '.join(out.get('tenx_q', ())).replace('+', ' ').split())
-				for n in a:
-					if out.get(n) == ['']:
-						del out[n]
-				for n, code in b:
-					if n in out and code in quoted:
-						out[n] = ['"%s"' % v for v in out[n]]
+			if kind == 'contract':
+				pairs = self.pairs(text)
+				if not self.listed:
+					text = a[0].sub(r'\1', text)
+				if pairs is not None:
+					keys[a[1]] = pairs
 			elif kind == 'codes':
-				m = b.search(text)
-				for n, g in a if m else ():
-					out.setdefault(n, []).append(self.stored(m.group(g) or ''))
+				regex, (source, dest) = b
+				m = regex.search(keys[source]) if source in keys else None
+				if m:
+					keys[dest] = keys.get(dest, '') + ' ' + ' '.join('%s::%s' % (n, m.group(g) or '') for n, g in a)
+			elif kind == 'write':
+				regex, fmt = b
+				for m in regex.finditer(keys.get(a, '')):
+					meta += ' ' + re.sub(r'\$(\d)', lambda g: m.group(int(g.group(1))), fmt)
 			else:
 				first, more = b
 				m = first.match(text)
 				while m and m.end() > m.start():
-					if a == '$1::$2':
-						out.setdefault(m.group(1), []).append(self.stored(m.group(2)))
-					else:
-						out.setdefault(a.split('::')[0], []).append(m.group(1))
+					meta += ' %s::%s' % (m.group(1), m.group(2))
 					m = more.match(text, m.end())
-		out.pop('tenx_q', None)
+		for name, values in meta_fields(meta).items():
+			out.setdefault(name, []).extend(values)
 		return out
 
 

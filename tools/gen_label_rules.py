@@ -16,6 +16,7 @@ compactFieldsIndexed option selects. The search-time pair rules read unmarked ev
 events while Splunk indexes them, and write each pair as an indexed field, so tstats reads it. The search-time rules
 that derive further fields from the pairs (Windows, Sysmon, classic) read both.
 """
+import csv
 import os
 import re
 import sys
@@ -68,33 +69,27 @@ CODES_RULE = 'tenxl'
 CODES_REGEX_MAX = 15000
 ANY_RULE = 'tenxl-any'
 
-# The index-time rules, on the compact sourcetype. Each REGEX of TRANSFORMS-tenxl requires the mark after the template
-# id, so an unmarked event fails at its first characters.
+# The index-time rules, on the compact sourcetype. The first transform of the class removes the mark from an event whose
+# original sourcetype does not index fields when sent raw, so no later rule writes its pairs. The site lookup decides a
+# sourcetype it lists; the shipped list (lookups/tenx_indexed_sourcetypes.csv, which the rule holds) decides any other.
+# transforms.conf points the site lookup at the shipped file until a site points it at its own. On a marked event the
+# same transform writes the coded pairs to the key PAIRS_KEY, one line each, its value quoted for _meta. Each codes
+# transform holds the codes that share a first character and reads only those lines, so an event costs a codes
+# transform's walk only for a first character its pairs have; it writes each code's first value with its field name
+# to WRITTEN_KEY. The write transform indexes each name there that got a value. A transform that reads a key the event
+# does not have fails at once, so an unmarked event pays little for these.
 IX_STANZA = 'tenx_encoded'
 IX_CLASS = 'TRANSFORMS-tenxl'
 IX_CODES_RULE = 'tenxi'
 IX_ANY_RULE = 'tenxi-any'
-# The codes are shared among codes transforms by their first character, and a codes transform matches only an event
-# with a nonempty pair of one of its codes. It writes a field for each of its groups, an empty one where the event has
-# no such pair, and a value
-# that starts and ends with a quote without those two quotes. tenxi-quoted writes, as tenx_q, the key of each coded
-# pair whose value does. The ruleset removes each empty field and quotes again each field whose code tenx_q holds. It
-# runs after every TRANSFORMS class, and its name sorts after any other ruleset's, since its gates end the index-time
-# processing of an event that is not marked (tenxi-gate) or holds no such pair (tenxi-quoted-gate).
-IX_QUOTED_RULE = 'tenxi-quoted'
-# The first transform of the class removes the mark from an event whose original sourcetype does not index fields when
-# sent raw, so no later rule writes its pairs. The site lookup decides a sourcetype it lists; the shipped lookup decides
-# any other. transforms.conf points the site lookup at the shipped file until a site points it at its own.
 IX_CONTRACT_RULE = 'tenxi-contract'
-SHIPPED_LOOKUP = 'tenx_indexed_sourcetypes'
+IX_WRITE_RULE = 'tenxi-write'
 SITE_LOOKUP = 'tenx_indexed_sourcetypes_site'
-IX_RULESET = 'RULESET-~tenxl'
-IX_GATE = 'tenxi-gate'
-IX_CLEAN_RULE = 'tenxi-clean'
-IX_QUOTED_GATE = 'tenxi-quoted-gate'
-IX_REQUOTE_RULE = 'tenxi-requote'
-EVAL_MAX = 15000
-QUOTED = 'tenx_q'
+SHIPPED_CSV = os.path.join(APP, 'lookups', 'tenx_indexed_sourcetypes.csv')
+PAIRS_KEY = 'tenx_e'
+WRITTEN_KEY = 'tenx_w'
+# A codes transform reads all of PAIRS_KEY, as long as the longest event props.conf keeps (TRUNCATE).
+PAIRS_LOOKAHEAD = 262144
 
 # The fields the Windows add-on reads from one <Data Name='...'> element of a Windows Security XML event, which
 # transforms.conf [tenx-windows-xml-text-fields] writes at index time from attached fields. A labelled event
@@ -275,66 +270,76 @@ def ix_codes_parts(codes):
 
 
 def ix_codes_regex(run):
-	"""codes_regex() of the run, which matches only when the event has a nonempty pair of one of its codes."""
-	regex = codes_regex(run, HEAD_MARKED)
-	at = regex.index('(?(DEFINE)')
-	held = '(?!)'
-	for n in range(len(run), 0, -1):
-		held = '(?(%d)|%s)' % (n, held)
-	return regex[:at] + held + regex[at:]
-
-
-def eval_name(name):
-	return "'%s'" % name
-
-
-def eval_parts(statements, rule):
-	"""[(transform name, INGEST_EVAL)]: `statements` in runs whose INGEST_EVAL each stays within EVAL_MAX."""
-	runs, cur = [], []
-	for part in statements:
-		if cur and len(', '.join(cur + [part])) > EVAL_MAX:
-			runs.append(cur)
-			cur = []
-		cur.append(part)
-	runs.append(cur)
-	return [(rule if n == 1 else '%s-%d' % (rule, n), ', '.join(r)) for n, r in enumerate(runs, 1)]
-
-
-def clean_parts(codes):
-	"""Removes each written name's field when it is empty."""
-	return eval_parts(['%s:=nullif(%s, "")' % (eval_name(n), eval_name(n)) for _, n in written(codes)], IX_CLEAN_RULE)
-
-
-def requote_parts(codes):
 	"""
-	Turns tenx_q into the codes of its keys, each between spaces, quotes again each field whose code it holds, and
-	removes tenx_q.
+	Reads the lines of PAIRS_KEY from the first whose code starts with the run's first character: group N holds the
+	first value of the run's Nth code.
 	"""
-	q = QUOTED
-	statements = ['%s:=" ".replace(mvjoin(%s, " "), "\\+", " ")." "' % (q, q)]
-	statements += ['%s:=if(like(%s, "%% %s %%"), "\\"".%s."\\"", %s)' % (eval_name(n), q, c, eval_name(n), eval_name(n))
-		for c, n in written(codes)]
-	return eval_parts(statements + ['%s:=null()' % q], IX_REQUOTE_RULE)
+	first = run[0][0][0]
+	leaves = '|'.join(r'%s\|(?(%d)[^\n]*+|([^\n]*+))' % (code[1], n) for n, (code, _) in enumerate(run, 1))
+	return r'\n(?=%s)(?:(?:%s(?:%s)|[^\n]*+)\n)++' % (first, first, leaves)
 
 
-def gate_condition():
-	"""True for a text that is not a marked labelled event."""
-	return 'NOT match(_raw, "^~[(][A-Za-z0-9]{10}%s")' % MARK_CHAR
+def eval_text(text):
+	"""The text as an eval string."""
+	return '"%s"' % text.replace('\\', '\\\\').replace('"', '\\"')
 
 
-def contract_expr():
-	"""Removes the mark unless the lookups give the event's original sourcetype indexed=1."""
-	key = 'json_object("sourcetype", coalesce(mvindex(tenx_sourcetype, 0), ""))'
-	listed = ', '.join('json_extract(lookup("%s", %s, json_array("indexed")), "indexed")' % (l, key)
-		for l in (SITE_LOOKUP, SHIPPED_LOOKUP))
+NEW_LINE = 'urldecode("%0A")'
+
+
+def codes_trie(codes):
+	firsts = {}
+	for code, _ in written(codes):
+		firsts.setdefault(code[0], []).append(code[1])
+	return '(?:%s)' % '|'.join('%s[%s]' % (f, ''.join(r)) for f, r in firsts.items())
+
+
+def pairs_regexes(codes):
+	"""
+	The replacements, in order, that turn a marked event's text into its coded pairs, one line each: \\nCODE|"value", the
+	value escaped for _meta. The first reads the pairs as the search-time rules do and writes each coded pair whose value
+	is not empty as a line; a joined key's line is then split into one line per code, and the lines of an unknown code
+	are removed. Where a pair does not read as one, the rest of the text is left out.
+	"""
+	skip = r'(?: (?:(?!%s%s)%s|_)%s(?:"%s*+"|%s++)| %s%s""(?= |$))*+' % (CODES_KEY, S, ANY_KEY, S, BODY, BARE, CODES_KEY, S)
+	walk = r'(?:%s|\G)(?:%s (%s)%s(?:"(%s++)"|(%s++))(?= |$)|[\s\S]+)' % (HEAD_MARKED, skip, CODES_KEY, S, BODY, BARE)
+	return [
+		(walk, NEW_LINE + ' . ' + eval_text(r'\1%s\2\3' % SEP)),
+		(r'([\\"])', eval_text(r'\\\1')),
+		(r'[\n+](%s)(?=[A-Za-z0-9+]*%s([^\n]*))(?:%s[^\n]*)?' % (CODE_SHAPE, S, S), NEW_LINE + ' . ' + eval_text(r'\1%s"\2"' % SEP)),
+		(r'\n(?!%s%s)[^\n]*' % (codes_trie(codes), S), '""'),
+	]
+
+
+def pairs_expr(codes):
+	expr = '_raw'
+	for regex, replacement in pairs_regexes(codes):
+		expr = 'replace(%s, %s, %s)' % (expr, eval_text(regex), replacement)
+	return '%s . %s' % (expr, NEW_LINE)
+
+
+def shipped_sourcetypes():
+	with open(SHIPPED_CSV, encoding='utf-8', newline='') as f:
+		return [row[0] for row in list(csv.reader(f))[1:] if row[1] == '1']
+
+
+def contract_expr(codes):
+	"""
+	Removes the mark unless the site lookup, or for a sourcetype it does not list the shipped list, gives the event's
+	original sourcetype indexed=1, and writes the pairs of an event that keeps it to PAIRS_KEY.
+	"""
+	sourcetype = 'coalesce(mvindex(tenx_sourcetype, 0), "")'
+	site = 'json_extract(lookup("%s", json_object("sourcetype", %s), json_array("indexed")), "indexed")' % (SITE_LOOKUP, sourcetype)
+	listed = '^(?:%s)$' % '|'.join(re.escape(s) for s in shipped_sourcetypes())
+	shipped = 'if(match(%s, %s), "1", "0")' % (sourcetype, eval_text(listed))
 	head = '^(~[(][A-Za-z0-9]{10})%s' % MARK_CHAR
-	return '_raw:=if(match(_raw, "%s") AND coalesce(%s, "0")!="1", replace(_raw, "%s", "\\1"), _raw)' % (head, listed, head)
+	return ('_raw:=if(match(_raw, "%s") AND coalesce(%s, %s)!="1", replace(_raw, "%s", "\\1"), _raw), $pd:%s$=if(match(_raw, "%s"), '
+		'%s, null())' % (head, site, shipped, head, PAIRS_KEY, head, pairs_expr(codes)))
 
 
-def quoted_regex():
-	"""Every coded pair whose value starts and ends with a quote, one per match: \\G continues where the last match ended."""
-	pair = r' (?:%s|_)%s(?:"%s*+"|%s++)' % (ANY_KEY, S, BODY, BARE)
-	return r'(?:%s|\G)(?>%s)*? (%s)%s"(?="%s++(?<=")")"%s*+"' % (HEAD_MARKED, pair, CODES_KEY, S, BODY, BODY)
+def write_regex():
+	"""Each name::"value" of WRITTEN_KEY, one per match; a name with no value is passed over."""
+	return r'[ ]([^ "]+)::("(?:[^"\\]++|\\.)*+")'
 
 
 def ix_any_regex():
@@ -347,25 +352,19 @@ def ix_any_regex():
 
 
 def ix_transforms_block(codes):
-	out = ['[%s]' % IX_CONTRACT_RULE, 'INGEST_EVAL = ' + contract_expr(), '']
+	out = ['[%s]' % IX_CONTRACT_RULE, 'INGEST_EVAL = ' + contract_expr(codes), '']
 	for name, run in ix_codes_parts(codes):
-		out += ['[%s]' % name, 'REGEX = ' + ix_codes_regex(run), 'FORMAT = ' + codes_format(run), 'WRITE_META = true', '']
+		out += ['[%s]' % name, 'SOURCE_KEY = ' + PAIRS_KEY, 'REGEX = ' + ix_codes_regex(run), 'FORMAT = $0 ' + codes_format(run),
+			'DEST_KEY = ' + WRITTEN_KEY, 'LOOKAHEAD = %d' % PAIRS_LOOKAHEAD, '']
+	out += ['[%s]' % IX_WRITE_RULE, 'SOURCE_KEY = ' + WRITTEN_KEY, 'REGEX = ' + write_regex(), 'FORMAT = $1::$2', 'REPEAT_MATCH = true',
+		'WRITE_META = true', 'LOOKAHEAD = %d' % PAIRS_LOOKAHEAD, '']
 	out += ['[%s]' % IX_ANY_RULE, 'REGEX = ' + ix_any_regex(), 'FORMAT = $1::$2', 'REPEAT_MATCH = true', 'WRITE_META = true', '']
-	out += ['[%s]' % IX_QUOTED_RULE, 'REGEX = ' + quoted_regex(), 'FORMAT = %s::$1' % QUOTED, 'REPEAT_MATCH = true',
-		'WRITE_META = true', '']
-	out += ['[%s]' % IX_GATE, 'STOP_PROCESSING_IF = ' + gate_condition(), '']
-	for name, expr in clean_parts(codes):
-		out += ['[%s]' % name, 'INGEST_EVAL = ' + expr, '']
-	out += ['[%s]' % IX_QUOTED_GATE, 'STOP_PROCESSING_IF = isnull(%s)' % QUOTED, '']
-	for name, expr in requote_parts(codes):
-		out += ['[%s]' % name, 'INGEST_EVAL = ' + expr, '']
 	return out
 
 
 def ix_class_lines(codes):
-	rules = [IX_CONTRACT_RULE] + [n for n, _ in ix_codes_parts(codes)] + [IX_ANY_RULE, IX_QUOTED_RULE]
-	steps = [IX_GATE] + [n for n, _ in clean_parts(codes)] + [IX_QUOTED_GATE] + [n for n, _ in requote_parts(codes)]
-	return ['%s = %s' % (IX_CLASS, ', '.join(rules)), '%s = %s' % (IX_RULESET, ', '.join(steps))]
+	rules = [IX_CONTRACT_RULE] + [n for n, _ in ix_codes_parts(codes)] + [IX_WRITE_RULE, IX_ANY_RULE]
+	return ['%s = %s' % (IX_CLASS, ', '.join(rules))]
 
 
 def key_of(codes, name):
@@ -638,7 +637,7 @@ def clear_macro(codes):
 
 def generated_line(codes):
 	classes = '|'.join(re.escape(c) for c in (CLASS, WINDOWS_XML_CLASS, SYSMON_CLASS, CLASSIC_CLASS, CLASSIC_MSAD_CLASS,
-		IX_CLASS, IX_RULESET))
+		IX_CLASS))
 	return re.compile(r'^(?:%s) = ' % classes).match
 
 

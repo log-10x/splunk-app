@@ -135,58 +135,42 @@ class TestTheGeneratedRules:
 		codes = gen.read_codes()
 		written = gen.written(codes)
 		rules = [n for n, _ in gen.ix_codes_parts(codes)]
-		cleans = [n for n, _ in gen.clean_parts(codes)]
-		requotes = [n for n, _ in gen.requote_parts(codes)]
 		assert [t.strip() for t in props.get(gen.IX_STANZA, gen.IX_CLASS).split(',')] == (['tenxi-contract'] + rules +
-			['tenxi-any', 'tenxi-quoted'])
-		assert [t.strip() for t in props.get(gen.IX_STANZA, gen.IX_RULESET).split(',')] == (['tenxi-gate'] + cleans +
-			['tenxi-quoted-gate'] + requotes)
-		assert not [k for s in gen.STANZAS if s != gen.IX_STANZA for k in props.options(s) if k in (gen.IX_CLASS, gen.IX_RULESET)]
+			['tenxi-write', 'tenxi-any'])
+		assert not [k for s in props.sections() for k in props.options(s) if k.lower().startswith('ruleset-')]
+		assert not [k for s in gen.STANZAS if s != gen.IX_STANZA for k in props.options(s) if k == gen.IX_CLASS]
 		read = []
 		for rule in rules:
-			assert transforms.get(rule, 'REGEX').startswith(gen.HEAD_MARKED)
-			assert transforms.get(rule, 'WRITE_META') == 'true'
-			read += transforms.get(rule, 'FORMAT').split()
+			assert transforms.get(rule, 'SOURCE_KEY') == 'tenx_e' and transforms.get(rule, 'DEST_KEY') == 'tenx_w'
+			assert transforms.get(rule, 'LOOKAHEAD') == props.get(gen.IX_STANZA, 'TRUNCATE')
+			assert transforms.get(rule, 'REGEX').startswith('\\n(?=')
+			fmt = transforms.get(rule, 'FORMAT').split()
+			assert fmt[0] == '$0'
+			read += fmt[1:]
 		assert [f.split('::')[0] for f in read] == [name for _, name in written]
-		for rule in ('tenxi-any', 'tenxi-quoted'):
+		assert 'tenx_e' in transforms.get('tenxi-contract', 'INGEST_EVAL')
+		assert transforms.get('tenxi-write', 'SOURCE_KEY') == 'tenx_w' and transforms.get('tenxi-write', 'FORMAT') == '$1::$2'
+		assert transforms.get('tenxi-write', 'LOOKAHEAD') == props.get(gen.IX_STANZA, 'TRUNCATE')
+		for rule in ('tenxi-write', 'tenxi-any'):
 			assert transforms.get(rule, 'REPEAT_MATCH') == transforms.get(rule, 'WRITE_META') == 'true'
-		cleaned, requoted = [], []
-		for name in cleans + requotes:
-			expr = transforms.get(name, 'INGEST_EVAL')
-			assert len(expr) <= gen.EVAL_MAX
-			cleaned += re.findall(r"'([^']+)':=nullif\('\1', \"\"\)", expr)
-			requoted += re.findall(r"'([^']+)':=if\(like\(tenx_q, \"% (\w\w) %\"\), \"\\\"\"\.'\1'\.\"\\\"\", '\1'\)", expr)
-		assert cleaned == [name for _, name in written]
-		assert requoted == [(name, code) for code, name in written]
-		assert transforms.get(requotes[-1], 'INGEST_EVAL').endswith(', tenx_q:=null()')
-		assert transforms.get('tenxi-gate', 'STOP_PROCESSING_IF') == 'NOT match(_raw, "^~[(][A-Za-z0-9]{10}!")'
-		assert transforms.get('tenxi-quoted-gate', 'STOP_PROCESSING_IF') == 'isnull(tenx_q)'
+		assert not [s for s in transforms.sections() if transforms.has_option(s, 'STOP_PROCESSING_IF')]
 
 	def test_the_contract_rule_removes_the_mark_unless_a_lookup_lists_the_original_sourcetype(self):
 		import csv
 		from support.labelled import conf
 		transforms = conf('transforms.conf')
-		key = 'json_object("sourcetype", coalesce(mvindex(tenx_sourcetype, 0), ""))'
-		assert transforms.get('tenxi-contract', 'INGEST_EVAL') == (
-			'_raw:=if(match(_raw, "^(~[(][A-Za-z0-9]{10})!") AND coalesce('
-			'json_extract(lookup("tenx_indexed_sourcetypes_site", %s, json_array("indexed")), "indexed"), '
-			'json_extract(lookup("tenx_indexed_sourcetypes", %s, json_array("indexed")), "indexed"), "0")!="1", '
-			'replace(_raw, "^(~[(][A-Za-z0-9]{10})!", "\\1"), _raw)' % (key, key))
-		assert transforms.get('tenx_indexed_sourcetypes', 'filename') == 'tenx_indexed_sourcetypes.csv'
-		assert transforms.get('tenx_indexed_sourcetypes_site', 'filename') == 'tenx_indexed_sourcetypes.csv'
 		with open(os.path.join(ROOT, 'tenx-for-splunk', 'lookups', 'tenx_indexed_sourcetypes.csv'), encoding='utf-8') as f:
 			rows = list(csv.reader(f))
 		assert rows == [['sourcetype', 'indexed']] + [[s, '1'] for s in ('_json', 'csv', 'psv', 'tsv', 'iis', 'exchange')]
-
-	def test_only_the_ruleset_stops_processing_and_it_sorts_after_any_other_ruleset(self):
-		from support.labelled import conf
-		transforms, props = conf('transforms.conf'), conf('props.conf')
-		stops = [s for s in transforms.sections() if transforms.has_option(s, 'STOP_PROCESSING_IF')]
-		assert stops == ['tenxi-gate', 'tenxi-quoted-gate']
-		assert not [k for s in props.sections() for k in props.options(s) if k.startswith('transforms-') and
-			set(stops) & {t.strip() for t in props.get(s, k).split(',')}]
-		assert gen.IX_RULESET.lower().startswith('ruleset-~')
-		assert max('RULESET-' + c for c in ('zzzz', 'ZZZZ', '9999', '____')) < gen.IX_RULESET
+		sourcetype = 'coalesce(mvindex(tenx_sourcetype, 0), "")'
+		assert transforms.get('tenxi-contract', 'INGEST_EVAL').startswith(
+			'_raw:=if(match(_raw, "^(~[(][A-Za-z0-9]{10})!") AND coalesce('
+			'json_extract(lookup("tenx_indexed_sourcetypes_site", json_object("sourcetype", %s), json_array("indexed")), "indexed"), '
+			'if(match(%s, "^(?:_json|csv|psv|tsv|iis|exchange)$"), "1", "0"))!="1", '
+			'replace(_raw, "^(~[(][A-Za-z0-9]{10})!", "\\1"), _raw), $pd:tenx_e$=if(match(_raw, "^(~[(][A-Za-z0-9]{10})!"), '
+			% (sourcetype, sourcetype))
+		assert transforms.get('tenx_indexed_sourcetypes', 'filename') == 'tenx_indexed_sourcetypes.csv'
+		assert transforms.get('tenx_indexed_sourcetypes_site', 'filename') == 'tenx_indexed_sourcetypes.csv'
 
 	def test_the_label_check_reads_each_code_by_its_name(self):
 		sys.path.insert(0, os.path.join(ROOT, 'tenx-for-splunk', 'bin'))
