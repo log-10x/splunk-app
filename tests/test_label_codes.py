@@ -149,8 +149,10 @@ class TestTheGeneratedRules:
 			read += fmt[1:]
 		assert [f.split('::')[0] for f in read] == [name for _, name in written]
 		assert 'tenx_e' in transforms.get('tenxi-contract', 'INGEST_EVAL')
-		assert transforms.get('tenxi-write', 'INGEST_EVAL').startswith('_meta=if(isnull($pd:tenx_w$), _meta, coalesce(_meta, "") . ')
-		assert transforms.get('tenxi-any', 'REPEAT_MATCH') == transforms.get('tenxi-any', 'WRITE_META') == 'true'
+		assert transforms.get('tenxi-write', 'SOURCE_KEY') == 'tenx_w' and transforms.get('tenxi-write', 'FORMAT') == '$1::$2'
+		assert transforms.get('tenxi-write', 'LOOKAHEAD') == props.get(gen.IX_STANZA, 'TRUNCATE')
+		for rule in ('tenxi-write', 'tenxi-any'):
+			assert transforms.get(rule, 'REPEAT_MATCH') == transforms.get(rule, 'WRITE_META') == 'true'
 		assert not [s for s in transforms.sections() if transforms.has_option(s, 'STOP_PROCESSING_IF')]
 
 	def test_the_contract_rule_removes_the_mark_unless_a_lookup_lists_the_original_sourcetype(self):

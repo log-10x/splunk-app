@@ -76,7 +76,8 @@ ANY_RULE = 'tenxl-any'
 # same transform writes the coded pairs to the key PAIRS_KEY, one line each, its value quoted for _meta. Each codes
 # transform holds the codes that share a first character and reads only those lines, so an event costs a codes
 # transform's walk only for a first character its pairs have; it writes each code's first value with its field name
-# to WRITTEN_KEY. The write transform appends to _meta the names that got a value.
+# to WRITTEN_KEY. The write transform indexes each name there that got a value. A transform that reads a key the event
+# does not have fails at once, so an unmarked event pays little for these.
 IX_STANZA = 'tenx_encoded'
 IX_CLASS = 'TRANSFORMS-tenxl'
 IX_CODES_RULE = 'tenxi'
@@ -336,12 +337,9 @@ def contract_expr(codes):
 		'%s, null())' % (head, site, shipped, head, PAIRS_KEY, head, pairs_expr(codes)))
 
 
-def write_expr():
-	"""Appends to _meta each name WRITTEN_KEY holds with a value."""
-	key = '$pd:%s$' % WRITTEN_KEY
-	name = r' [^ "]+::'
-	valued = eval_text(r'(%s"(?:[^"\\]|\\.)*")|%s(?= |$)' % (name, name))
-	return '_meta=if(isnull(%s), _meta, coalesce(_meta, "") . replace(%s, %s, "\\1"))' % (key, key, valued)
+def write_regex():
+	"""Each name::"value" of WRITTEN_KEY, one per match; a name with no value is passed over."""
+	return r'[ ]([^ "]+)::("(?:[^"\\]++|\\.)*+")'
 
 
 def ix_any_regex():
@@ -358,7 +356,8 @@ def ix_transforms_block(codes):
 	for name, run in ix_codes_parts(codes):
 		out += ['[%s]' % name, 'SOURCE_KEY = ' + PAIRS_KEY, 'REGEX = ' + ix_codes_regex(run), 'FORMAT = $0 ' + codes_format(run),
 			'DEST_KEY = ' + WRITTEN_KEY, 'LOOKAHEAD = %d' % PAIRS_LOOKAHEAD, '']
-	out += ['[%s]' % IX_WRITE_RULE, 'INGEST_EVAL = ' + write_expr(), '']
+	out += ['[%s]' % IX_WRITE_RULE, 'SOURCE_KEY = ' + WRITTEN_KEY, 'REGEX = ' + write_regex(), 'FORMAT = $1::$2', 'REPEAT_MATCH = true',
+		'WRITE_META = true', 'LOOKAHEAD = %d' % PAIRS_LOOKAHEAD, '']
 	out += ['[%s]' % IX_ANY_RULE, 'REGEX = ' + ix_any_regex(), 'FORMAT = $1::$2', 'REPEAT_MATCH = true', 'WRITE_META = true', '']
 	return out
 

@@ -232,9 +232,10 @@ class IndexedRules(object):
 	a compact event, each transform in the order the class names it. The contract rule keeps the mark of an event whose
 	original sourcetype the lookups list (listed) and removes it from any other; on a marked event it writes the pairs
 	key by its replacements. A codes transform reads that key and writes FORMAT, $0 the key's value before it, $N group N
-	of the match or nothing, to its DEST_KEY. The write rule appends to _meta each name::"value" of that key. With
-	REPEAT_MATCH a transform writes every match, each starting where the last one ended (\\G), FORMAT $1::$2 under the
-	name in group 1. A name given a second value holds both.
+	of the match or nothing, to its DEST_KEY. The write rule, a REPEAT_MATCH transform on that key, writes each
+	name::"value" there to _meta, each match starting where the last one ended. The REPEAT_MATCH transform on _raw
+	writes every match, each starting where the last one ended (\\G), FORMAT $1::$2 under the name in group 1. A name
+	given a second value holds both.
 	"""
 
 	def __init__(self, app=APP, listed=True):
@@ -244,16 +245,14 @@ class IndexedRules(object):
 		for name in [n.strip() for n in props.get(IX_STANZA, IX_CLASS).split(',')]:
 			if transforms.has_option(name, 'INGEST_EVAL'):
 				expr = transforms.get(name, 'INGEST_EVAL')
-				if name == 'tenxi-contract':
-					head, key, pairs = re.match(r'_raw:=if\(match\(_raw, "(.*?)"\).*, \$pd:(\w+)\$=if\(match\(_raw, "\1"\), (.*), null\(\)\)$', expr).groups()
-					end = '\n' if pairs.endswith(' . urldecode("%0A")') else ''
-					self.rules.append(('contract', (re.compile(eval_string('"%s"' % head)), key, end), eval_replacements(pairs)))
-				else:
-					key, clean, rep = re.match(r'_meta=if\(isnull\(\$pd:(\w+)\$\), _meta, coalesce\(_meta, ""\) \. replace\(\$pd:\1\$, ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)\)$', expr).groups()
-					self.rules.append(('write', key, (eval_string(clean), eval_string(rep))))
+				head, key, pairs = re.match(r'_raw:=if\(match\(_raw, "(.*?)"\).*, \$pd:(\w+)\$=if\(match\(_raw, "\1"\), (.*), null\(\)\)$', expr).groups()
+				end = '\n' if pairs.endswith(' . urldecode("%0A")') else ''
+				self.rules.append(('contract', (re.compile(eval_string('"%s"' % head)), key, end), eval_replacements(pairs)))
 				continue
 			regex, fmt = transforms.get(name, 'REGEX'), transforms.get(name, 'FORMAT')
-			if transforms.get(name, 'REPEAT_MATCH', fallback='false') == 'true':
+			if transforms.get(name, 'REPEAT_MATCH', fallback='false') == 'true' and transforms.has_option(name, 'SOURCE_KEY'):
+				self.rules.append(('write', transforms.get(name, 'SOURCE_KEY'), (re.compile(regex), fmt)))
+			elif transforms.get(name, 'REPEAT_MATCH', fallback='false') == 'true':
 				head, cont = regex.split('|\\G)', 1)
 				first = re.compile(python_regex(head[3:] + cont))
 				more = re.compile(python_regex(cont))
@@ -290,8 +289,9 @@ class IndexedRules(object):
 				if m:
 					keys[dest] = keys.get(dest, '') + ' ' + ' '.join('%s::%s' % (n, m.group(g) or '') for n, g in a)
 			elif kind == 'write':
-				if a in keys:
-					meta += pcre_replace(b[0], b[1], keys[a])
+				regex, fmt = b
+				for m in regex.finditer(keys.get(a, '')):
+					meta += ' ' + re.sub(r'\$(\d)', lambda g: m.group(int(g.group(1))), fmt)
 			else:
 				first, more = b
 				m = first.match(text)
