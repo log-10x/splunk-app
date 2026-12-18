@@ -248,7 +248,7 @@ class IndexedRules(object):
 					head, key, pairs = re.match(r'_raw:=if\(match\(_raw, "(.*?)"\).*, \$pd:(\w+)\$=if\(match\(_raw, "\1"\), (.*), null\(\)\)$', expr).groups()
 					self.rules.append(('contract', (re.compile(eval_string('"%s"' % head)), key), eval_replacements(pairs)))
 				else:
-					key, clean, rep = re.match(r'_meta=if\(isnull\(\$pd:(\w+)\$\), _meta, _meta \. replace\(\$pd:\1\$, ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)\)$', expr).groups()
+					key, clean, rep = re.match(r'_meta=if\(isnull\(\$pd:(\w+)\$\), _meta, coalesce\(_meta, ""\) \. replace\(\$pd:\1\$, ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)\)$', expr).groups()
 					self.rules.append(('write', key, (eval_string(clean), eval_string(rep))))
 				continue
 			regex, fmt = transforms.get(name, 'REGEX'), transforms.get(name, 'FORMAT')

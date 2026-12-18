@@ -339,7 +339,7 @@ def write_expr():
 	"""Appends to _meta each name WRITTEN_KEY holds with a value."""
 	key = '$pd:%s$' % WRITTEN_KEY
 	name = r' [^ "]+::'
-	return '_meta=if(isnull(%s), _meta, _meta . replace(%s, %s, "\\1"))' % (key, key, eval_text(r'(%s"(?:[^"\\]|\\.)*")|%s(?= |$)' % (name, name)))
+	return '_meta=if(isnull(%s), _meta, coalesce(_meta, "") . replace(%s, %s, "\\1"))' % (key, key, eval_text(r'(%s"(?:[^"\\]|\\.)*")|%s(?= |$)' % (name, name)))
 
 
 def ix_any_regex():
