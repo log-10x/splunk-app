@@ -100,9 +100,9 @@ class TestWrittenOnce:
 	def test_size_does_not_grow_with_default_rules_per_sourcetype(self):
 		stanzas = [stanza('default', **{'EVAL-a': 'lower(x)', 'FIELDALIAS-b': 'c AS d', 'LOOKUP-e': 't f OUTPUT g'})]
 		sizes = [len(b.build(stanzas, [('st%d' % i, 's', 'h') for i in range(n)]).spl()) for n in (10, 1000)]
-		# about 45 characters per sourcetype for its flag; writing the [default] rules once per
+		# about 85 characters per sourcetype for its flag; writing the [default] rules once per
 		# sourcetype would give about 525,000 characters at 1,000
-		assert sizes[1] - sizes[0] < 990 * 60, sizes
+		assert sizes[1] - sizes[0] < 990 * 100, sizes
 
 
 class TestNotReplayed:
@@ -199,3 +199,15 @@ class TestTheMacroKeepsItsContract:
 		replay = b.build(STANZAS, PRESENT, {'users': ['username', 'dept'], 'depts': ['dept', 'floor']})
 		out = model.run(replay.spl(), [replayed('app:kv', user='u1')])
 		assert out[0]['tenx_rst'] == 'app:kv' and out[0]['eventtype'] == 'kv_event'
+
+
+def test_a_replayed_event_ends_the_same_with_or_without_an_event_left_alone_beside_it():
+	def event():
+		e = replayed('app:kv', host='api-1', x='1')
+		e.update({'k': 'read', 'h': 'read'})
+		return e
+	other = {'_raw': 'plain', 'sourcetype': 'app:kv', 'host': 'web-1', 'k': 'kept', 'h': 'kept'}
+	_, alone = run(STANZAS, PRESENT, [event()])
+	_, mixed = run(STANZAS, PRESENT, [event(), dict(other)])
+	assert alone[0] == mixed[0] and alone[0]['k'] == 'src' and 'h' not in alone[0]
+	assert mixed[1]['k'] == 'kept' and mixed[1]['h'] == 'kept'

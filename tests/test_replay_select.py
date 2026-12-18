@@ -376,9 +376,9 @@ class TestTheModel:
 
 	def test_commands_at_the_top_level_grow_by_one(self):
 		# The plan's gate opens the replay and holds the tags step with its own flag; without a plan the tags flag is
-		# set at the top level.
+		# set at the top level, in the three steps of flag_steps().
 		plain, guarded = b.build(STANZAS, PRESENT, LOOKUPS).spl(), selected().spl()
-		assert b.top_level_commands(guarded) == b.top_level_commands(plain) + 1
+		assert b.top_level_commands(guarded) == b.top_level_commands(plain) - 1
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -633,8 +633,8 @@ class TestTheIndexesNarrowWhatTheFieldsCannot:
 
 	def test_the_tags_step_is_gated_and_the_rewrite_never_sets_the_gate(self):
 		d = macros().get('tenx-replay-tags', 'definition')
-		assert d.startswith('eval tenx_go0z=if((isnotnull(tenx_rst) OR isnotnull(tenx_lr)) AND isnull(tenx_ndnotags),1,null()) | '
-							'foreach tenx_go0z*')
+		assert d.startswith('eval tenx_fk0=if((isnotnull(tenx_rst) OR isnotnull(tenx_lr)) AND isnull(tenx_ndnotags), "tenx_go0z", '
+							'null()) | eval {tenx_fk0}=1 | fields - tenx_fk0 | foreach tenx_go0z*')
 		assert ' | '.join(b.TAGS_STEPS) == d
 		import glob
 		for f in glob.glob(os.path.join(ROOT, 'tenx-for-splunk', 'bin', '*.py')):

@@ -743,12 +743,49 @@ class Replay(object):
 
 def block(flag, body):
 	"""
-	Steps that run only on a chunk of results where some event carries `flag`. foreach over a
-	wildcard runs its body once for each matching field and not at all when none matches
-	(measured), so a chunk without replayed events skips the whole block. Its own placeholders
-	are renamed so that the <<FIELD>> and <<MATCHSTR>> of steps inside the body are left alone.
+	Steps that run only on a chunk of results where some event carries `flag`, when the flag is set by
+	flag_steps(). foreach over a wildcard runs its body once for each matching field and not at all when
+	none matches, so a chunk without replayed events skips the whole block. Its own placeholders are
+	renamed so that the <<FIELD>> and <<MATCHSTR>> of steps inside the body are left alone.
 	"""
 	return 'foreach %s* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" [%s]' % (flag, ' | '.join(body))
+
+
+# A name `fields -` takes as written: letters, digits and _ . : @ / -.
+FIELDS_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.:@/-]*$')
+
+
+def chunk_clearing(removed, keep_cond, sets, rest, mixed, whole):
+	"""
+	Steps that clear fields on the events `keep_cond` does not select. A chunk of results that holds an event
+	`keep_cond` selects runs `sets`, which clear the fields event by event. Any other chunk runs `fields - <removed>`
+	and then `rest`, and so loses at once the fields each of its events would have lost. `rest` clears the names the
+	caller leaves out of `removed`: those `fields` cannot take as written (see FIELDS_NAME) and the fields Splunk
+	computes (SPLUNK_COMPUTED), which later steps read. `mixed` and `whole` name the working flags; `mixed` is written
+	under a name read from a value (see flag_steps()), so it is a field only of the chunks that hold an event
+	`keep_cond` selects. The placeholders @@TENXN@@ and @@TENXO@@ keep these blocks apart from a block around them.
+	"""
+	if not removed:
+		return list(sets)
+	opts = 'fieldstr="@@TENXN@@" matchstr="@@TENXO@@"'
+	return ['eval tenx_fkc=if(%s, "%s", null())' % (keep_cond, mixed), 'eval {tenx_fkc}=1, %s=1' % whole,
+			'fields - tenx_fkc',
+			'foreach %s* %s [%s]' % (mixed, opts, ' | '.join(['fields - %s' % whole] + list(sets))),
+			'foreach %s* %s [%s]' % (whole, opts, ' | '.join(['fields - %s' % ', '.join(removed)] + list(rest))),
+			'fields - %s, %s' % (mixed, whole)]
+
+
+def flag_steps(*pairs):
+	"""
+	Steps that set each flag of `pairs` ((flag, eval condition) pairs) to 1 on the events where its
+	condition holds. A field eval writes by its own name stays a field of every later chunk of results
+	once one event has had a value for it, so a block keyed on it would run on all of them. Each flag is
+	written under a name read from a value instead ({name}=1), which makes it a field only of the chunks
+	where some event carries it.
+	"""
+	keys = ['tenx_fk%d' % n for n in range(len(pairs))]
+	return ['eval ' + ', '.join('%s=if(%s, "%s", null())' % (k, cond, flag) for k, (flag, cond) in zip(keys, pairs)),
+			'eval ' + ', '.join('{%s}=1' % k for k in keys), 'fields - ' + ', '.join(keys)]
 
 
 # The shipped definition of `tenx-replay`, and the macro written when no compact event carries an
@@ -1299,7 +1336,7 @@ def clearing_steps(names, keep_rx, warnings, compact=False, cleared_on=None):
 	"""
 	keep = re.compile(keep_rx)
 	cleared_on = cleared_on or {}
-	parts, listed = [], []
+	parts, listed, only_parts, removed, rest = [], [], [], [], []
 	for name in sorted(names):
 		if keep.match(name):
 			continue
@@ -1310,15 +1347,26 @@ def clearing_steps(names, keep_rx, warnings, compact=False, cleared_on=None):
 			continue
 		only = cleared_on.get(name)
 		if only:
-			parts.append('%s=if(isnotnull(%s) AND (%s), null(), %s)' % (lhs, RST, ' OR '.join(
+			only_parts.append('%s=if(isnotnull(%s) AND (%s), null(), %s)' % (lhs, RST, ' OR '.join(
 				'mvindex(%s,0)==%s' % (CARRIER_FIELD, spl_string(st)) for st in sorted(only)), ref))
-		elif compact and PLAIN_NAME.match(name):
+			continue
+		part = '%s=if(isnotnull(%s), null(), %s)' % (lhs, RST, ref)
+		if FIELDS_NAME.match(name) and name not in SPLUNK_COMPUTED:
+			removed.append(name)
+		else:
+			rest.append(part)
+		if compact and PLAIN_NAME.match(name):
 			listed.append(name)
 		else:
-			parts.append('%s=if(isnotnull(%s), null(), %s)' % (lhs, RST, ref))
+			parts.append(part)
 	steps = ['eval ' + ', '.join(parts)] if parts else []
 	if listed:
 		steps.append('foreach %s [eval "<<FIELD>>"=if(isnotnull(%s), null(), \'<<FIELD>>\')]' % (' '.join(listed), RST))
+	# A chunk whose events are all replayed loses these fields with one `fields` command (chunk_clearing()).
+	steps = chunk_clearing(removed, 'isnull(%s)' % RST, steps, ['eval ' + ', '.join(rest)] if rest else [],
+						   'tenx_cn', 'tenx_cp')
+	if only_parts:
+		steps.append('eval ' + ', '.join(only_parts))
 	steps.append('foreach tag::* [eval "<<FIELD>>"=if(isnotnull(%s), null(), \'<<FIELD>>\')]' % RST)
 	return steps
 
@@ -1433,23 +1481,24 @@ def label_read_definition(label_sts):
 	"""The definition of LABEL_READ_MACRO for the sourcetypes `label_sts`."""
 	marked = 'match(%s, %s)' % (COMPACT_RAW, spl_string(MARKED))
 	if not label_sts:
-		return 'eval %s=if(%s AND _raw!=%s AND sourcetype==mvindex(%s,0), 1, null())' % (
-			LABEL_READ, marked, COMPACT_RAW, CARRIER_FIELD)
-	return ('eval %s=if(match(%s, %s) AND _raw!=%s AND sourcetype==mvindex(%s,0) AND (match(sourcetype, %s) OR %s), '
-			'1, null())' % (LABEL_READ, COMPACT_RAW, spl_string(LABELLED), COMPACT_RAW, CARRIER_FIELD,
-							spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(label_sts))), marked))
+		cond = '%s AND _raw!=%s AND sourcetype==mvindex(%s,0)' % (marked, COMPACT_RAW, CARRIER_FIELD)
+	else:
+		cond = 'match(%s, %s) AND _raw!=%s AND sourcetype==mvindex(%s,0) AND (match(sourcetype, %s) OR %s)' % (
+			COMPACT_RAW, spl_string(LABELLED), COMPACT_RAW, CARRIER_FIELD,
+			spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(label_sts))), marked)
+	return ' | '.join(flag_steps((LABEL_READ, cond)))
 
 
-def as_read_step():
+def as_read_steps():
 	"""
-	The step that marks AS_READ and WHOLE. AS_READ: an event Splunk read under the sourcetype whose rules it needs,
+	The steps that mark AS_READ and WHOLE. AS_READ: an event Splunk read under the sourcetype whose rules it needs,
 	so its fields are left as read: one sent whole under its original sourcetype, and a labelled compact event
 	read under its original sourcetype when that has the label rules or the event is marked (LABEL_READ, which
 	tenx-label-clear leaves as read too). WHOLE: one sent whole under another sourcetype.
 	"""
 	whole = '(_raw==%s AND sourcetype==%s) OR isnotnull(%s)' % (COMPACT_RAW, RST, LABEL_READ)
-	return 'eval %s=if(isnotnull(%s) AND (%s), 1, null()), %s=if(isnotnull(%s) AND _raw==%s AND sourcetype!=%s, 1, null())' % (
-		AS_READ, RST, whole, WHOLE, RST, COMPACT_RAW, RST)
+	return flag_steps((AS_READ, 'isnotnull(%s) AND (%s)' % (RST, whole)),
+					  (WHOLE, 'isnotnull(%s) AND _raw==%s AND sourcetype!=%s' % (RST, COMPACT_RAW, RST)))
 
 
 # The mark of an event sent as its own text under an original sourcetype that indexes JSON fields at its input.
@@ -1467,13 +1516,13 @@ def whole_json_steps(sourcetypes):
 	The steps that give an event sent as its own text under one of `sourcetypes`, which index the keys of JSON text
 	at the input, the keys of its text at search time with spath, which reads the first 5,000 characters (limits.conf
 	[spath] extraction_cutoff). Such an event arrives under the compact sourcetype, so Splunk indexes no key of it,
-	and these sourcetypes read none at search time. Each runs after as_read_step(), while RST is set.
+	and these sourcetypes read none at search time. Each runs after as_read_steps(), while RST is set.
 	"""
 	if not sourcetypes:
 		return []
-	return ['eval %s=if(isnotnull(%s) AND _raw==%s AND match(mvindex(%s,0), %s), 1, null())' % (
-				JSON_WHOLE, AS_READ, COMPACT_RAW, CARRIER_FIELD,
-				spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(sourcetypes)))),
+	return flag_steps((JSON_WHOLE, 'isnotnull(%s) AND _raw==%s AND match(mvindex(%s,0), %s)' % (
+				AS_READ, COMPACT_RAW, CARRIER_FIELD,
+				spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(sourcetypes)))))) + [
 			block(JSON_WHOLE, ['eval tenx_wj=if(isnotnull(%s), _raw, null())' % JSON_WHOLE, 'spath input=tenx_wj',
 							   'fields - tenx_wj'])]
 
@@ -1496,8 +1545,8 @@ def json_text_steps(stanzas, sourcetypes=None):
 				 and (reads_json(s) or s.name in indexed))
 	if not sts:
 		return []
-	return ['eval %s=if(isnotnull(%s) AND isnotnull(%s) AND match(sourcetype, %s), 1, null())' % (
-				LABEL_JSON, AS_READ, LABEL_READ, spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sts))),
+	return flag_steps((LABEL_JSON, 'isnotnull(%s) AND isnotnull(%s) AND match(sourcetype, %s)' % (
+				AS_READ, LABEL_READ, spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sts))))) + [
 			block(LABEL_JSON, ['eval tenx_wj=if(isnotnull(%s), "{\\"tenx_j\\":" . _raw . "}", null())' % LABEL_JSON,
 							   'spath input=tenx_wj', 'fields - tenx_wj',
 							   'foreach tenx_j.* [rename "<<MATCHSTR>>" AS tenx_jo | rename "<<FIELD>>" AS tenx_jn '
@@ -1803,7 +1852,7 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 			if only:
 				which = ' AND (%s)' % ' OR '.join('mvindex(%s,0)==%s' % (CARRIER_FIELD, spl_string(st)) for st in as_typed)
 			replay.steps.append(rst_step(which))
-			replay.steps.append(as_read_step())
+			replay.steps.extend(as_read_steps())
 			replay.steps.extend(whole_json_steps(json_sts))
 			replay.steps.append('eval %s=null()' % RST)
 			read = [x for x in stanzas if x.kind not in ('source', 'host') or seen is None or seen_match(x, seen)]
@@ -1874,13 +1923,13 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 		which = ' AND (%s)' % ' OR '.join('mvindex(%s,0)==%s' % (CARRIER_FIELD, spl_string(st)) for st in originals)
 	steps.append(rst_step(which))
 	steps.extend(eff_steps)
-	steps.append(as_read_step())
+	steps.extend(as_read_steps())
 	steps.extend(whole_json_steps(json_sts))
 	steps.append('eval %s=if(isnotnull(%s), null(), %s)' % (RST, AS_READ, RST))
 	steps.extend(text_rule_steps(stanzas, transforms, label_sts))
 	steps.extend(json_text_steps(stanzas, read_sts))
-	steps.append('eval %s=if(isnotnull(%s),1,null()), ' % (ANY, RST) + ', '.join(
-		'%s=if(%s==%s,1,null())' % (flags[st], RST, spl_string(st)) for st in sourcetypes))
+	steps.extend(flag_steps((ANY, 'isnotnull(%s)' % RST),
+							*[(flags[st], '%s==%s' % (RST, spl_string(st))) for st in sourcetypes]))
 	# Clear what Splunk set on the unexpanded text, re-type, and drop the _kv mark on these events
 	# only, so the extract that follows runs the original sourcetype's extractions and KV_MODE.
 	# A unit clears what the stanzas it can apply set: [default], the compact sourcetype's and the
@@ -1957,7 +2006,7 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 
 	if with_tags:
 		if sel is None:
-			steps.extend(['eval %s=if(isnotnull(%s) OR isnotnull(%s),1,null())' % (ANY, RST, LABEL_READ), tags_block()])
+			steps.extend(flag_steps((ANY, 'isnotnull(%s) OR isnotnull(%s)' % (RST, LABEL_READ))) + [tags_block()])
 		else:
 			steps.append(every_rule(list(TAGS_STEPS)))
 	steps.append(block(AS_READ, ['eval %s=if(isnotnull(%s) AND isnotnull(%s), 1, %s)' % (AS_IS, HIDE, AS_READ, AS_IS)]))
@@ -2010,7 +2059,7 @@ RETAGGED = 'tenx_rk_go'
 # search (the search rewrite). It does nothing on a chunk without such an event, or on events that carry
 # tenx_ndnotags (tenx_replay_plan.NOTAGS, put there by tenx-replay-plan).
 TAGS_MACRO = 'tenx-replay-tags'
-TAGS_STEPS = ('eval %s=if((isnotnull(%s) OR isnotnull(%s)) AND isnull(%s),1,null())' % (ANY, RST, LABEL_READ, plan.NOTAGS),
+TAGS_STEPS = tuple(flag_steps((ANY, '(isnotnull(%s) OR isnotnull(%s)) AND isnull(%s)' % (RST, LABEL_READ, plan.NOTAGS)))) + (
 			  tags_block(), 'fields - %s' % ANY)
 
 

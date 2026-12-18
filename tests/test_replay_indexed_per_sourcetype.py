@@ -139,7 +139,7 @@ class TestIndexedFieldsPerSourcetype:
 		spl = b.build(STANZAS, PRESENT, LOOKUP_FIELDS, (), keep_by_sourcetype={'fgt': ['app', 'devid'], 'win': ['k'], 'ct': []}).spl()
 		holds = re.findall(r'foreach (tenx_go[1-9]\d*z)\* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" \[eval (tenx_ih_[^\]]*)\]', spl)
 		held = dict((flag, sorted(re.findall(r'tenx_ih_(\w+)=', body))) for flag, body in holds)
-		flag = lambda st: re.search(r'(tenx_go\d+z)=if\(tenx_rst=="%s",1,null\(\)\)' % st, spl).group(1)
+		flag = lambda st: re.search(r'tenx_fk\d+=if\(tenx_rst=="%s", "(tenx_go\d+z)", null\(\)\)' % st, spl).group(1)
 		assert held == {flag('fgt'): ['app', 'devid'], flag('win'): ['k']}
 		# and comes back once
 		out = run(by_st={'fgt': ['app'], 'win': [], 'ct': []}, evs=[fgt_compact()])

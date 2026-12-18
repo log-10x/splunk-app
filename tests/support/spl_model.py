@@ -17,6 +17,7 @@ Modelled behaviour, as observed on Splunk Enterprise 10.4.3:
   false, so NOT (a==1) is TRUE when a is null (not three-valued logic); if() and case() take a
   null condition as false; case() returns the value of the first true branch even when that
   value is null. An eval that yields null removes the field (fieldsummary count 0).
+- eval {name}=<expr>: the field named by the value of `name` is assigned; nothing when `name` has no value.
 - fillnull value=<v> <names>: each named field set to <v> where it has no value (the model's only form); a
   name given twice is refused, as Splunk refuses the search.
 - foreach <pattern>: the body runs once per field name that matches the pattern on any event of
@@ -401,11 +402,15 @@ class Model(object):
 					raise Unsupported('assignment %r' % part)
 				name = m.group(1)
 				name = name[1:-1] if name.startswith('"') else name
-				if '{' in name:
+				if '{' in name and not re.match(r'^\{[A-Za-z_][A-Za-z0-9_]*\}$', name):
 					raise Unsupported('brace on the left: %r' % name)
 				assigns.append((name, Expr(m.group(2))))
 			for event in events:
 				for name, expr in assigns:
+					if name.startswith('{'):
+						name = event.get(name[1:-1])
+						if name is None:
+							continue
 					v = evaluate(expr.tree, event)
 					if v is None:
 						event.pop(name, None)
