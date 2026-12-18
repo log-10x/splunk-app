@@ -6,6 +6,7 @@ What these tests cannot show is that the steps reproduce Splunk's own fields. Th
 a Splunk 10.4.3 instance by exporting every field of every event from a raw index and from the
 same events compact through `tx`, and comparing them field by field.
 """
+import os
 import re
 
 import pytest
@@ -247,16 +248,26 @@ class TestBuild:
 		outside = [s for s in steps if not BLOCK.match(s)]
 		assert outside[0].startswith('eval tenx_rst=')
 		# whole events: marked, and one read under the sourcetype it needs is not replayed
-		assert outside[1].startswith('eval tenx_gox=') and ', tenx_gow=' in outside[1]
-		assert outside[2] == 'eval tenx_rst=if(isnotnull(tenx_gox), null(), tenx_rst)'
-		assert outside[3].startswith('eval tenx_go0z=')
-		assert outside[4:] == ['extract', 'eval tenx_go0z=if(isnotnull(tenx_rst) OR isnotnull(tenx_lr),1,null())', 'fields - tenx_go*']
-		flags = re.findall(r'(tenx_go\d+z)=', outside[3])
+		assert re.findall(r'"(tenx_go\w+)"', outside[1]) == ['tenx_gox', 'tenx_gow']
+		assert outside[2:4] == ['eval {tenx_fk0}=1, {tenx_fk1}=1', 'fields - tenx_fk0, tenx_fk1']
+		assert outside[4] == 'eval tenx_rst=if(isnotnull(tenx_gox), null(), tenx_rst)'
+		assert outside[8:] == ['extract'] + b.flag_steps(('tenx_go0z', 'isnotnull(tenx_rst) OR isnotnull(tenx_lr)')) + ['fields - tenx_go*']
+		flags = re.findall(r'"(tenx_go\d+z)"', outside[5])
 		assert flags == ['tenx_go0z', 'tenx_go1z', 'tenx_go2z']
+		assert outside[6:8] == ['eval {tenx_fk0}=1, {tenx_fk1}=1, {tenx_fk2}=1', 'fields - tenx_fk0, tenx_fk1, tenx_fk2']
+		# a flag is only ever written under a name read from a value, never by its own name
+		assert not re.search(r'(?<![\w"])(tenx_go\w+|tenx_lr|tenx_lc)=if\(', ' | '.join(steps))
 		# no flag pattern matches another flag's name, so each block runs at most once per chunk
 		marks = flags + ['tenx_gox', 'tenx_gow']
 		for f in marks:
 			assert [g for g in marks if re.match(f + '.*$', g)] == [f]
+
+	def test_the_shipped_macros_write_no_flag_by_its_own_name(self):
+		path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tenx-for-splunk', 'default', 'macros.conf')
+		with open(path) as f:
+			text = f.read()
+		assert '{tenx_fk0}=1' in text
+		assert not re.search(r'(?<![\w"])(tenx_go\w+|tenx_lr|tenx_lc)=if\(', text)
 
 	def test_lookup_inputs_exist_only_where_the_rule_applies(self):
 		steps = flat(build(DEMO, PRESENT, LOOKUPS).steps)

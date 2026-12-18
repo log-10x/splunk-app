@@ -100,9 +100,9 @@ class TestWrittenOnce:
 	def test_size_does_not_grow_with_default_rules_per_sourcetype(self):
 		stanzas = [stanza('default', **{'EVAL-a': 'lower(x)', 'FIELDALIAS-b': 'c AS d', 'LOOKUP-e': 't f OUTPUT g'})]
 		sizes = [len(b.build(stanzas, [('st%d' % i, 's', 'h') for i in range(n)]).spl()) for n in (10, 1000)]
-		# about 45 characters per sourcetype for its flag; writing the [default] rules once per
+		# about 85 characters per sourcetype for its flag; writing the [default] rules once per
 		# sourcetype would give about 525,000 characters at 1,000
-		assert sizes[1] - sizes[0] < 990 * 60, sizes
+		assert sizes[1] - sizes[0] < 990 * 100, sizes
 
 
 class TestNotReplayed:

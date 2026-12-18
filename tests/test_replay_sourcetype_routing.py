@@ -55,7 +55,7 @@ class TestRename:
 	def test_the_rename_step_runs_before_the_flags_and_the_retype(self):
 		steps = spl([('fgt_traffic', 's', 'h')]).steps
 		ren = next(i for i, s in enumerate(steps) if s.startswith('eval tenx_rst=case('))
-		flag = next(i for i, s in enumerate(steps) if s.startswith('eval tenx_go0z='))
+		flag = next(i for i, s in enumerate(steps) if '"tenx_go0z"' in s)
 		assert ren < flag
 		assert 'eval sourcetype=coalesce(tenx_rst, sourcetype)' in ' | '.join(steps[flag:])
 

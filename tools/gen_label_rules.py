@@ -612,9 +612,9 @@ def read_macro():
 	(tenx_replay_builder.label_read_definition(), which writes the same text).
 	"""
 	read = '^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(STANZAS))
-	return ['[tenx-label-read]', 'definition = eval tenx_lr=if(match(tenx_compact_raw, "%s") AND _raw!=tenx_compact_raw AND '
-			'sourcetype==mvindex(tenx_sourcetype,0) AND (match(sourcetype, "%s") OR match(tenx_compact_raw, "%s")), 1, '
-			'null())' % tuple(x.replace('\\', '\\\\') for x in (LABELLED, read, MARKED))]
+	return ['[tenx-label-read]', 'definition = eval tenx_fk0=if(match(tenx_compact_raw, "%s") AND _raw!=tenx_compact_raw AND '
+			'sourcetype==mvindex(tenx_sourcetype,0) AND (match(sourcetype, "%s") OR match(tenx_compact_raw, "%s")), '
+			'"tenx_lr", null()) | eval {tenx_fk0}=1 | fields - tenx_fk0' % tuple(x.replace('\\', '\\\\') for x in (LABELLED, read, MARKED))]
 
 
 def clear_macro(codes):
@@ -622,7 +622,8 @@ def clear_macro(codes):
 	`tx` and the search rewrite run tenx-label-clear after tenx-label-read. It calls tenx-label-clear-all, which, on
 	a rebuilt labelled event that tenx-label-read does not mark, clears the fields these rules gave the event, so the event keeps only the fields its text gives the field
 	replay. The classic rules' fields are cleared too, as the replay's extract adds a value to a field that exists
-	already. The clearing runs only on a chunk of results that holds such an event. tenxreplay rewrites
+	already. The clearing runs only on a chunk of results that holds such an event (its mark is written under a name
+	read from a value, see tenx_replay_builder.flag_steps()). tenxreplay rewrites
 	tenx-label-clear to set nothing when no labelled event goes unmarked
 	(tenx_replay_builder.label_clear_definition()).
 	"""
@@ -631,8 +632,8 @@ def clear_macro(codes):
 		names += re.findall(r'(\w+)::', fmt)
 	names = list(dict.fromkeys(names))
 	sets = ', '.join('"%s"=if(tenx_lc==1, null(), \'%s\')' % (n, n) for n in names)
-	return ['[tenx-label-clear]', 'definition = `tenx-label-clear-all`', '', '[tenx-label-clear-all]', 'definition = eval tenx_lc=if(match(tenx_compact_raw, "%s") AND _raw!=tenx_compact_raw AND '
-			'isnull(tenx_lr), 1, null()) | foreach tenx_lc* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" [eval %s] '
+	return ['[tenx-label-clear]', 'definition = `tenx-label-clear-all`', '', '[tenx-label-clear-all]', 'definition = eval tenx_fk0=if(match(tenx_compact_raw, "%s") AND _raw!=tenx_compact_raw AND '
+			'isnull(tenx_lr), "tenx_lc", null()) | eval {tenx_fk0}=1 | fields - tenx_fk0 | foreach tenx_lc* fieldstr="@@TENXF@@" matchstr="@@TENXM@@" [eval %s] '
 			'| fields - tenx_lc' % (LABELLED, sets)]
 
 
