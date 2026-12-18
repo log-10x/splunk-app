@@ -246,7 +246,8 @@ class IndexedRules(object):
 				expr = transforms.get(name, 'INGEST_EVAL')
 				if name == 'tenxi-contract':
 					head, key, pairs = re.match(r'_raw:=if\(match\(_raw, "(.*?)"\).*, \$pd:(\w+)\$=if\(match\(_raw, "\1"\), (.*), null\(\)\)$', expr).groups()
-					self.rules.append(('contract', (re.compile(eval_string('"%s"' % head)), key), eval_replacements(pairs)))
+					end = '\n' if pairs.endswith(' . urldecode("%0A")') else ''
+					self.rules.append(('contract', (re.compile(eval_string('"%s"' % head)), key, end), eval_replacements(pairs)))
 				else:
 					key, clean, rep = re.match(r'_meta=if\(isnull\(\$pd:(\w+)\$\), _meta, coalesce\(_meta, ""\) \. replace\(\$pd:\1\$, ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)\)$', expr).groups()
 					self.rules.append(('write', key, (eval_string(clean), eval_string(rep))))
@@ -264,7 +265,7 @@ class IndexedRules(object):
 
 	def pairs(self, text):
 		"""The text the contract rule writes to the pairs key, None for an event it leaves unmarked."""
-		kind, (head, _), replacements = self.rules[0]
+		kind, (head, _, end), replacements = self.rules[0]
 		assert kind == 'contract'
 		if not self.listed:
 			text = head.sub(r'\1', text)
@@ -272,7 +273,7 @@ class IndexedRules(object):
 			return None
 		for regex, replacement in replacements:
 			text = pcre_replace(regex, replacement, text)
-		return text + '\n'
+		return text + end
 
 	def fields(self, text):
 		out, keys, meta = {}, {}, ''
