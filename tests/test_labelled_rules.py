@@ -171,12 +171,13 @@ class TestMarked:
 		assert 'tenx_q' not in got
 
 	def test_a_codes_transform_matches_only_an_event_with_a_nonempty_pair_of_one_of_its_codes(self):
-		codes = [kind_names_regex for kind_names_regex in labelled.IndexedRules().rules if kind_names_regex[0] == 'codes']
-		text = '~(abcdEFGH12! DL|stdout DH+DM|accounting AA|"" _|x'
-		matched = [names for _, names, regex in codes if regex.search(text)]
+		rules = labelled.IndexedRules()
+		codes = [(names, regex) for kind, names, (regex, _) in [r for r in rules.rules if r[0] == 'codes']]
+		pairs = rules.pairs('~(abcdEFGH12! DL|stdout DH+DM|accounting AA|"" _|x')
+		matched = [names for names, regex in codes if regex.search(pairs)]
 		assert len(codes) > 2 and len(matched) == 1
 		assert {NAMES['DL'], NAMES['DH'], NAMES['DM']} <= {n for n, _ in matched[0]}
-		assert not [names for _, names, regex in codes if regex.search('~(abcdEFGH12! AA|"" _|x')]
+		assert not [names for names, regex in codes if regex.search(rules.pairs('~(abcdEFGH12! AA|"" _|x'))]
 
 	def test_a_name_written_in_full_is_indexed_only_with_a_bare_value_without_a_backslash(self):
 		text = '~(abcdEFGH12! app|web path|"a b" dir|C:\\x mode|"q" level|info'
