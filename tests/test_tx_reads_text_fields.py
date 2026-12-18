@@ -396,6 +396,51 @@ def test_a_compact_index_event_of_an_indexed_json_sourcetype_gets_the_fields_of_
 	assert visible(other) == {'_raw': 'plain', 'sourcetype': 'other', 'source': 's', 'host': 'h', 'k': 'kept'}
 
 
+@pytest.mark.parametrize('compact,read', [('~(abcdEFGH12! 1700000000000 DL|stderr DM|shop', True),
+										  ('~(abcdEFGH12 1700000000000 DL|stderr DM|shop', False)])
+def test_a_marked_compact_index_event_is_read_as_typed_and_gets_the_fields_of_the_raw_event_through_tx(compact, read):
+	from test_replay_indexed_per_sourcetype import macros_conf, tx_steps
+	sts = twin_stanzas() + [stanza('tenx_compact_index', **LABEL)]
+	label_sts = b.label_sourcetypes(sts)
+	assert b.compact_index_read_as_typed(sts, [('_json', 's', 'h'), ('k8s', 's', 'h')], label_sts, {}) == ['_json']
+	event = twin('_json', compact)
+	event['sourcetype'] = 'tenx_compact_index'
+	other = twin('_json', compact)
+	conf = macros_conf()
+	macros = dict((n, conf.get(n, 'definition')) for n in ('tenx-whole-hide', 'tenx-whole-restore'))
+	macros.update({'tenx-inflate': 'eval _raw=%s' % b.spl_string(TWIN), 'tenx-extract': 'extract',
+				   'tenx-label-read': b.label_read_definition(label_sts, ['_json']),
+				   'tenx-replay': b.build(sts, [('_json', 's', 'h')], {}, transforms={}).spl()})
+	Model(commands={'extract': extract, 'spath': spath, 'typer': json_typer, 'tags': json_tags}, macros=macros).run(
+		tx_steps('`tenx-replay`'), [event, other])
+	got = visible(event)
+	assert (got['_raw'], got['sourcetype']) == (TWIN, '_json')
+	assert dict((k, got.get(k)) for k in RAW_FIELDS) == RAW_FIELDS
+	assert (got['eventtype'], got['tag']) == ('app_error', ['error'])
+	assert not any(k.startswith(('tenx_j', 'tenx_go', 'tenx_wj', 'tenx_lr', 'tenx_lc', 'tenx_fk')) for k in got)
+	# Read as typed, the event keeps the fields its label rules gave it and is not cleared and replayed.
+	assert bool(event.get('__extracted')) is not read
+	# An event read under its original sourcetype ends the same.
+	assert dict((k, v) for k, v in got.items() if k != 'sourcetype') == dict(
+		(k, v) for k, v in visible(other).items() if k != 'sourcetype')
+
+
+@pytest.mark.parametrize('settings', [{'KV_MODE': 'auto'}, {'KV_MODE': 'none', 'EVAL-x': '1'}, {}])
+def test_a_compact_index_event_of_a_sourcetype_with_search_time_rules_is_replayed(settings):
+	sts = [stanza('default'), stanza('tenx_compact_index', **LABEL), b.Stanza('app', settings, {})]
+	assert b.compact_index_read_as_typed(sts, [('app', 's', 'h')], b.label_sourcetypes(sts), {}) == []
+	assert 'sourcetype=if(' not in b.label_read_definition(b.label_sourcetypes(sts), [])
+
+
+def test_only_a_source_stanza_matching_a_recorded_source_sends_a_compact_index_event_to_the_replay():
+	rule = {'EVAL-x': 'y'}
+	sts = [stanza('default'), stanza('tenx_compact_index', **LABEL), stanza('_json', INDEXED_EXTRACTIONS='json', KV_MODE='none'),
+		   stanza('source::WinEventLog:*', **rule)]
+	label_sts = b.label_sourcetypes(sts)
+	assert b.compact_index_read_as_typed(sts, [('_json', 'kafka', 'h')], label_sts, {}) == ['_json']
+	assert b.compact_index_read_as_typed(sts, [('_json', 'WinEventLog:Security', 'h')], label_sts, {}) == []
+
+
 def test_a_marked_event_of_a_listed_sourcetype_not_read_as_json_keeps_its_indexed_fields_through_tx():
 	from test_replay_indexed_per_sourcetype import macros_conf, tx_steps
 	sts = [stanza('default'), stanza('csv', INDEXED_EXTRACTIONS='csv', KV_MODE='none')]
