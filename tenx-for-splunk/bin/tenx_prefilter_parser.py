@@ -2173,14 +2173,16 @@ def usable_definition(content):
 	return text
 
 
-def without_words_branch(prefilter, raw_events):
+def without_words_branch(prefilter, raw_events, compact_index=None):
 	"""
 	The prefilter ORed with every compact event that holds no term starting with ~: indexed without words
 	(SEGMENTATION = none on the compact sourcetype, its source or host), or sent whole. Splunk answers the
 	NOT from its index terms. The raw events that tenx-raw-events names (`raw_events`) stay with the
-	prefilter's terms.
+	prefilter's terms. With `compact_index` (compact_index_branch), compact index events are read by that branch instead.
 	"""
-	return "(%s OR (NOT TERM(~*) NOT (%s)))" % (prefilter, raw_events)
+	if compact_index is None:
+		return "(%s OR (NOT TERM(~*) NOT (%s)))" % (prefilter, raw_events)
+	return "(%s OR (NOT TERM(~*) NOT %s=* NOT (%s)) OR %s)" % (prefilter, COMPACT_INDEX_FIELD, raw_events, compact_index)
 
 
 def word_index_branch(rows, most=200):
@@ -2190,6 +2192,72 @@ def word_index_branch(rows, most=200):
 		return " OR ".join("index=%s" % quote(i) for i in sorted(set(r.get("index", "") for r in rows)))
 	return " OR ".join("(index=%s host=%s source=%s)" % (quote(r.get("index", "")), quote(r.get("host", "")),
 														   quote(r.get("source", ""))) for r in rows)
+
+
+# The indexed field that holds the template id of a compact index event (props.conf [tenx_compact_index]).
+COMPACT_INDEX_FIELD = "tenx_tid"
+LABELLED_SELECTOR = re.compile(r"^TERM\(([A-Za-z0-9]{10})\)$")
+
+
+def compact_index_branch(node, dictionary, text_field=None, digits=frozenset()):
+	"""
+	The branch of the prefilter that reads the compact index events (props.conf [tenx_compact_index]) the words can match, or None
+	when they place no restriction. A compact index event is indexed without words, so the prefilter's terms cannot
+	select it. Each piece the prefilter requires must instead be carried by the event's template, its tenx_tid
+	one of the labelled templates the dictionary names for the piece, or be written in its compact text, where
+	a value stands as the original text holds it: _raw="*<piece>*", which Splunk matches regardless of letter
+	case while it reads the events, before any is expanded. A piece that a template in another encoding
+	carries places no restriction. Arguments as for prefilter().
+
+	A NOT on tenx_tid stays out of every OR: Splunk 10.4.3 returned only the events without tenx_tid for
+	(NOT tenx_tid=* OR tenx_tid IN (...) OR _raw="*...*").
+	"""
+	condition = _compact_index_condition(node, dictionary, text_field, digits)
+	return None if condition is None else "(%s=* %s)" % (COMPACT_INDEX_FIELD, condition)
+
+
+def _raw_holds(text):
+	return '_raw="*%s*"' % text.strip("*").replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _compact_index_piece(piece, dictionary):
+	"""The condition of one piece on a compact index event, or None when it places no restriction."""
+	count, terms = dictionary.get(piece, (0, []))
+	if count > MAX_TEMPLATES:
+		return None
+	ids = [LABELLED_SELECTOR.match(term) for term in terms]
+	if not all(ids):
+		return None
+	if not ids:
+		return _raw_holds(piece)
+	return "(%s IN (%s) OR %s)" % (COMPACT_INDEX_FIELD, ",".join(sorted(set(m.group(1) for m in ids))), _raw_holds(piece))
+
+
+def _compact_index_condition(node, dictionary, text_field, digits):
+	node = as_text(node, text_field) or node
+	kind = node[0]
+	if kind == "text":
+		clauses = []
+		addresses = addresses_of(node[1])
+		prefixed = [p for p in prefix_parts(node[1]) if p not in {q for a in addresses for q in address_parts(a)}]
+		in_address = {p for a in addresses for p in pieces_of(a)} | set(prefixed)
+		for piece in (pieces_outside_times(node[1]) if text_field is None else pieces_kept(node[1])):
+			if not (usable(piece) or piece in digits) or piece in in_address:
+				continue
+			clause = _compact_index_piece(piece, dictionary)
+			if clause is not None:
+				clauses.append(clause)
+		# every part of an address is a value of the compact event (see the module docstring)
+		parts = [p for a in addresses for p in address_parts(a)] + prefixed
+		clauses.extend(_raw_holds(p) for p in dict.fromkeys(parts))
+		return "(" + " ".join(clauses) + ")" if clauses else None
+	if kind == "and":
+		clauses = [c for c in (_compact_index_condition(child, dictionary, text_field, digits) for child in node[1]) if c is not None]
+		return "(" + " ".join(clauses) + ")" if clauses else None
+	if kind == "or":
+		clauses = [_compact_index_condition(child, dictionary, text_field, digits) for child in node[1]]
+		return None if any(c is None for c in clauses) else "(" + " OR ".join(clauses) + ")"
+	return None
 
 
 # The raw events check only decides a warning, never which events a search returns, so its answer is kept for

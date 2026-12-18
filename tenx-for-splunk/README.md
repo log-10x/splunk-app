@@ -12,6 +12,7 @@ The Log10x App lets Splunk search, chart and alert on compact events. The 10x Re
 - [Where the Receiver Runs](#where-the-receiver-runs)
 - [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype)
 - [Lines Over a Budget in a Raw Table or a Federated Dataset](#lines-over-a-budget-in-a-raw-table-or-a-federated-dataset)
+- [Lines Above a Budget in a Compact Index](#lines-above-a-budget-in-a-compact-index)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Usage](#usage)
@@ -676,6 +677,204 @@ with host, port, TLS, tokens, bucket and the store's endpoint pointed at them; t
 live Machine Data Lake table or Federated Search dataset. Splunk's pages for these features do not
 state how lines landed in a raw table, promoted from it or searched in a federated dataset are licensed
 or billed, or whether SVC applies.
+
+---
+
+## Lines Above a Budget in a Compact Index
+
+The Receiver gives each service a budget per window. A compact index keeps the lines above that
+budget in Splunk, searchable through `tx`, at a lower indexing cost than the main index. The lines of
+a service within its budget reach the main index as written, under their original sourcetype, and the
+lines above it reach the compact index as compact events. The compact index takes
+them under the sourcetype `tenx_compact_index`, which indexes no word of their text, only each event's
+template id and original sourcetype, and `tx` reads them back as the original events. Search the
+compact index through `tx`: a keyword or field filter typed against it without `tx` returns no event.
+
+The route is the one of [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver), with three
+changes: the first Fluent Bit process names each record's service, the Receiver runs with the budget
+files and `outputSoftDrop true` in place of `receiverOptimize true`, and the second Fluent Bit process
+sends the lines above the budget to the compact index.
+
+**Setup.**
+
+1. Create the compact index, an events index, on the indexers. Install this app on the indexers or
+   heavy forwarders that parse its events and on the search heads
+   ([What to Install on Each Tier](#what-to-install-on-each-tier)). The HTTP Event Collector token
+   may write to `tenx_dml`, the main index and the compact index.
+2. Start the Receiver with the budget files and `outputSoftDrop true`, and leave `receiverOptimize`
+   unset, so that a line within its budget leaves the Receiver as written:
+
+   ```sh
+   docker run -d --name tenx-receiver --network container:tenx-fluentbit-in \
+     -e CAP_LOOKUP_FILE=/policy/caps.csv -e TOTAL_LOOKUP_FILE=/policy/totals.csv \
+     -e ACTION_LOOKUP_FILE=/policy/actions.csv -v <policy folder>:/policy:ro \
+     log10x/edge-10x:1.1.184 \
+     @run/input/forwarder/fluentbit @apps/receiver outputSoftDrop true varMaxRecurIndexes 0 \
+     timestampZone UTC timestampMaxPerObject 1 groupJoinLines false rateReceiverResetIntervalMs 60000 \
+     @run/fields/kubernetes-json.yaml
+   ```
+
+   The policy folder has three files keyed by service. The total is what a service may send to the
+   main index per window, in bytes of the record Fluent Bit hands to the Receiver; the cap bounds each
+   pattern of the service in the same unit, and with a cap equal to the total the service's largest
+   patterns move to the compact index first. The action `compact` makes each line above the budget a
+   compact event marked `"routeState":"compact"`, and every other line is marked `"routeState":"pass"`.
+   A service with no cap row has no budget, and all its lines reach the main index.
+   `rateReceiverResetIntervalMs` sets the window, 4 minutes unless set.
+
+   ```
+   caps.csv                      totals.csv                    actions.csv
+   container,cap                 container,total               container,action
+   checkout,8000000              checkout,8000000              checkout,compact
+   cart,2500000                  cart,2500000                  cart,compact
+   ```
+
+3. In the first Fluent Bit process, give each record its service. The Receiver reads the service from
+   the record's `kubernetes.container_name`. A record whose `log` text is a Kubernetes JSON line
+   carries the name only inside that text, so two filters copy it to the record, ahead of the
+   `forward` output:
+
+   ```
+   [FILTER]
+       Name              parser
+       Match             src.app
+       Key_Name          log
+       Parser            k8s_container_name
+       Reserve_Data      On
+       Preserve_Key      On
+
+   [FILTER]
+       Name              nest
+       Match             src.app
+       Operation         nest
+       Wildcard          k8s_*
+       Nest_under        kubernetes
+       Remove_prefix     k8s_
+   ```
+
+   with this parser in `tenx-parsers.conf`:
+
+   ```
+   [PARSER]
+       Name    k8s_container_name
+       Format  regex
+       Regex   "kubernetes":\{"container_name":"(?<k8s_container_name>[^"]*)"
+   ```
+
+   A record that already carries the `kubernetes` map, as Fluent Bit's `kubernetes` filter writes it,
+   needs neither filter. Outside Kubernetes, key the budgets as in
+   [Budgets by Splunk Sourcetype](#budgets-by-splunk-sourcetype).
+4. In the second Fluent Bit process, a `rewrite_tag` filter moves the records marked `compact` to the
+   tag `tenx-compact`, which `Match tenx.src.app` does not match. The main output sends the rest under
+   the original sourcetype, and the compact index output sends the compact events with
+   `tenx_sourcetype` as an indexed field:
+
+   ```
+   [FILTER]
+       Name                  rewrite_tag
+       Match                 tenx.src.app
+       Rule                  $routeState ^compact$ tenx-compact false
+       Emitter_Name          route_compact
+       Emitter_Storage.type  filesystem
+       Emitter_Mem_Buf_Limit 0
+
+   [OUTPUT]
+       Name              splunk
+       Match             tenx.tenx-template
+       Host              <HEC host>
+       Port              8088
+       Splunk_Token      ${HEC_TOKEN}
+       TLS               On
+       TLS.Verify        Off
+       event_index       tenx_dml
+       event_source      fluent-bit-tenx
+       event_sourcetype  tenx_dml_raw_json
+       Retry_Limit       False
+
+   [OUTPUT]
+       Name              splunk
+       Match             tenx.src.app
+       Host              <HEC host>
+       Port              8088
+       Splunk_Token      ${HEC_TOKEN}
+       TLS               On
+       TLS.Verify        Off
+       event_index       <main index>
+       event_sourcetype  <original sourcetype>
+       event_host        $host
+       event_source      $source
+       event_key         $log
+       Retry_Limit       False
+
+   [FILTER]
+       Name              modify
+       Match             tenx-compact
+       Add               tenx_sourcetype <original sourcetype>
+
+   [OUTPUT]
+       Name              splunk
+       Match             tenx-compact
+       Host              <HEC host>
+       Port              8088
+       Splunk_Token      ${HEC_TOKEN}
+       TLS               On
+       TLS.Verify        Off
+       event_index       <compact index>
+       event_sourcetype  tenx_compact_index
+       event_host        $host
+       event_source      $source
+       event_key         $log
+       event_field       tenx_sourcetype $tenx_sourcetype
+       Retry_Limit       False
+   ```
+
+   `event_host $host` and `event_source $source` apply where the records carry those keys; otherwise
+   set them as in [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver). The Receiver sends
+   the template records to `tenx_dml` as on every route.
+5. Name the main index's events of the budgeted sources in the `tenx-raw-events` macro, in the indexed
+   form, so that one `tx` search returns the lines of both indexes
+   ([Raw Events from Before the Receiver](#raw-events-from-before-the-receiver)):
+
+   ```spl
+   index=<main index> sourcetype::<original sourcetype>
+   ```
+
+   Where the `tenx-events` macro names indexes, add the compact index to them
+   ([Pointing the Pages at Your Compact Events](#pointing-the-pages-at-your-compact-events)).
+6. Give every role that searches the main index read access to the compact index. `tx` runs as the
+   user who searches, so a role that cannot search the compact index reads none of its events.
+
+**Searching.** Read every line of a budgeted service with one search over both indexes:
+
+```spl
+(index=<main index> OR index=<compact index>) `tx` failure
+```
+
+`tx` returns the events of the main index as indexed and expands those of the compact index to their
+original text. Every filter on the lines above budget, by a word or by a field, goes through `tx`. A count
+by fields of the source's field profile with no filter reads the fields as typed and needs no `tx`:
+
+```spl
+index=<compact index> | stats count by kubernetes.container_name, stream
+```
+
+**Alerts, reports and dashboards.** A search that counts every line of a budgeted service reads both
+indexes: add the compact index to its index terms, and add `tx` where it filters by a word or a field.
+A search that reads the main index alone counts the lines within the budget.
+
+**Counts, the audit search and Health.**
+
+- `` | `tenx-compact-index-lines` `` lists the events in compact indexes in the time range, per index,
+  source and original sourcetype, from the index metadata; the Compact Index Lines saved search runs it.
+- `` <search> | `tenx-compact-index-beside` `` puts beside each source a search returned the number of
+  its lines in the compact index in the same time range.
+- The Compact Index Searches Without tx saved search runs daily and alerts on any row: it lists the
+  searches recorded in `_audit` that name a compact index, or an index pattern such as `app_*` that
+  covers one, without `tx`. It lists a search by the index terms typed in it. Keep the compact index
+  out of every role's default indexes and name it in the search text, so that every search of it is
+  listed.
+- The Health page counts the lines above budget in compact indexes (check 10) and the searches the audit search
+  lists (check 11), with a table of those searches when there are any.
 
 ---
 

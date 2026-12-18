@@ -5,8 +5,9 @@ Event time and timestamp rendering for compact events.
   its first variable, 13 digits for milliseconds or 19 for nanoseconds, or its seconds with a
   fraction, and leaves every other event at the time it arrived with; an event with the indexed
   field tenx_time=sender keeps its sender's time. A labelled event (~(ID TS ...) carries the same epoch
-  after its id, and gets the same time with the mark ! after the id. The patterns tested here are
-  read from the conf file, so the test runs the expression Splunk runs.
+  after its id, and gets the same time with the mark ! after the id. The rule is read from the conf
+  file and run through the SPL model (tests/support/spl_model.py), so the test runs the expression
+  Splunk runs.
 - tenx-inflate renders every timestamp in UTC for every viewer, a DST transition
   included. strftime renders in the viewer's zone, so everything that depends on the hour
   is computed from the epoch and spliced in as literal text before strftime runs.
@@ -16,8 +17,11 @@ The live check behind both is tests/live_event_time/.
 import configparser
 import os
 import re
+import time
 
 import pytest
+
+from support.spl_model import Expr, evaluate, number, split_top
 
 APP = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'tenx-for-splunk'))
 
@@ -33,11 +37,6 @@ def ingest_eval():
 	return conf('transforms.conf').get('tenx-event-time', 'INGEST_EVAL')
 
 
-def spl_strings(expr):
-	return re.findall(r'"((?:[^"\\]|\\.)*)"', expr)
-
-
-LABELLED = '\\([A-Za-z0-9]{10}!? '
 # Labelled events with an id of 10 characters, with and without the epoch after it.
 LABELLED_EVENTS = [
 	'~(Q7f2Ab9Zx0 1759386934498 DK|web-1 _|8f2a',
@@ -51,6 +50,30 @@ LABELLED_EVENTS = [
 	'~(Q7f2Ab9Zx0 17593869344981',
 	'~(Q7f2Ab9Zx0 1723042099.',
 ]
+# The time an event arrived with, which no epoch the rule reads can give.
+ARRIVED = 1234.5
+DAY = 86400
+NOW = 1797600000
+
+
+E = NOW - DAY
+# Texts that carry an epoch the rule reads, classic and labelled.
+TIMED = ['~-3gTMRPTTYm,1759386934498,cart,7', '~h,1759386934498123456,x', '~Q<C9E6L.6o,1723042099.699,13369,c000003e,59',
+	'~h,1705313472.022663733', '~(Q7f2Ab9Zx0 1759386934498 DK|web-1 _|8f2a', '~(Q7f2Ab9Zx0 1723042099.699 _|13369']
+# Texts under the compact sourcetype that carry no epoch the rule reads: none, short, long, signed, fractional
+# without digits or with too many, an epoch past the separator the shape requires, and text that is not compact.
+ADVERSARIAL = [
+	'~h,', '~(Q7f2Ab9Zx0 ', '~h,%d' % E, '~h,%d12' % E, '~h,%d1234' % E, '~h,%d12345678' % E, '~h,%d1234567890' % E,
+	'~(Q7f2Ab9Zx0 %d' % E, '~(Q7f2Ab9Zx0 %d12' % E, '~(Q7f2Ab9Zx0! %d1234567890 DK|x' % E,
+	'~h,-%d123' % E, '~h,+%d123' % E, '~(Q7f2Ab9Zx0 -%d123' % E, '~h,%d.' % E, '~h,%d.1234567890' % E, '~h,%d.12a' % E,
+	'~h,%de3' % E, '~h,0%d123' % E, '~h,%d123.5' % E, '~(Q7f2Ab9Zx0 %d.' % E, '~(Q7f2Ab9Zx0 %d.1234567890' % E,
+	'~(Q7f2Ab9Zx0 %d123,x' % E, '~(Q7f2Ab9Zx0  %d123' % E, '~(Q7f2Ab9Zx0\t%d123' % E, '~h, %d123' % E,
+	'~h,%d123 ,x' % E, '~h,%d123 x' % E, '~h,%d123\nnext line' % E, '~(Q7f2Ab9Zx01 %d123' % E, '~(Q7f2Ab9Zx %d123' % E, '~(Q7f2Ab9Z-0 %d123' % E,
+	'~(Q7f2Ab9Zx0!! %d123' % E, '~((Q7f2Ab9Zx0 %d123' % E, '~,%d123' % E, '~h(,%d123' % E, '~h,x,%d123' % E,
+	'%d123' % E, '%d.5' % E, '%d' % E, 'plain %d123' % E, '{"time": %d, "msg": "json"}' % E,
+	'<Event><System><TimeCreated SystemTime="2026-12-17T00:00:00Z"/></System></Event>',
+	'~h,%d123' % (NOW - 3000 * DAY), '~h,9999999999999', '~h,0000000000123',
+]
 
 
 def marked(text):
@@ -58,42 +81,30 @@ def marked(text):
 	return text[:12] + '!' + text[12:]
 
 
-def patterns(labelled):
-	return [p for p in spl_strings(ingest_eval()) if p.startswith('^~') and (LABELLED in p) == labelled]
+def run(expr, event):
+	"""The event after INGEST_EVAL `expr`: each assignment in turn, a null value removing the field."""
+	for part in split_top(expr, ','):
+		name, value = re.match(r'\s*(\$pd:\w+\$|\w+)\s*:?=(?!=)\s*([\s\S]*)$', part).groups()
+		result = evaluate(Expr(value).tree, event)
+		if result is None:
+			event.pop(name, None)
+		else:
+			event[name] = result
+	return event
 
 
-def match_pattern(labelled=False):
-	return [s for s in patterns(labelled) if '{13}' in s][0]
+def ingest(raw, tenx_time=None, now=None):
+	event = {'_raw': raw, '_time': ARRIVED, '__now': time.time() if now is None else now}
+	if tenx_time is not None:
+		event['tenx_time'] = tenx_time
+	return run(ingest_eval(), event)
 
 
-def capture_pattern(labelled=False):
-	return [s for s in patterns(labelled) if '(\\d+)' in s][0]
-
-
-def seconds_match(labelled=False):
-	return [s for s in patterns(labelled) if re.search(r'[, ]\\d\{10\}\\\.', s)][0]
-
-
-def seconds_capture(labelled=False):
-	return [s for s in patterns(labelled) if '(\\d{10}\\.\\d{1,9})' in s][0]
-
-
-def event_seconds(raw, tenx_time=None):
-	"""What the INGEST_EVAL computes for _time, or None where it keeps the time the event arrived with (an HTTP
-	Event Collector sender's time, else the index time). tenx_time: the event's indexed field of that name."""
-	if tenx_time == 'sender':
-		return None
-	for labelled in (False, True):
-		if re.search(match_pattern(labelled), raw):
-			epoch = re.sub(capture_pattern(labelled), r'\1', raw)
-			return int(epoch[:10]) + float('0.' + epoch[10:16])
-		if re.search(seconds_match(labelled), raw):
-			return float(re.sub(seconds_capture(labelled), r'\1', raw))
-	return None
-
-
-def outside_strings(expr):
-	return re.sub(r'"(?:[^"\\]|\\.)*"', '""', expr)
+def event_seconds(raw, tenx_time=None, now=None):
+	"""The _time the rule gives the event, or None where it keeps the time the event arrived with (an HTTP Event
+	Collector sender's time, else the index time). tenx_time: the event's indexed field of that name."""
+	seconds = number(ingest(raw, tenx_time, now)['_time'])
+	return None if seconds == ARRIVED else seconds
 
 
 class TestEventTime:
@@ -133,9 +144,11 @@ class TestEventTime:
 	def test_a_line_sent_as_text_keeps_the_time_it_arrived_with(self, raw):
 		assert event_seconds(raw) is None
 
-	def test_every_pattern_requires_the_leading_tilde(self):
-		found = [s for s in spl_strings(ingest_eval()) if s.startswith('^')]
-		assert len(found) == 18 and all(p.startswith('^~[^,(]+,') or p.startswith('^~\\(') for p in found)
+	@pytest.mark.parametrize('raw', TIMED)
+	def test_an_event_that_does_not_start_with_the_tilde_keeps_the_time_it_arrived_with(self, raw):
+		assert event_seconds(' ' + raw) is None
+		assert event_seconds('x' + raw[1:]) is None
+		assert event_seconds('\n' + raw) is None
 
 	@pytest.mark.parametrize('raw,seconds', [
 		# $(+%s.%f), engine 1.1.181: seconds, a dot, 1 to 9 fraction digits, as the line wrote them
@@ -173,9 +186,15 @@ class TestEventTime:
 	def test_other_dotted_first_variables_keep_the_index_time(self, raw):
 		assert event_seconds(raw) is None
 
-	def test_the_window_is_splunks_default_for_a_timestamp(self):
-		expr = ingest_eval()
-		assert expr.count('time() - 2000*86400') == 4 and expr.count('time() + 2*86400') == 4
+	@pytest.mark.parametrize('shape', ['~h,%d123', '~h,%d123456789,x', '~h,%d.5', '~(Q7f2Ab9Zx0 %d123', '~(Q7f2Ab9Zx0! %d.123456789 DK|x'])
+	def test_the_window_is_splunks_default_for_a_timestamp(self, shape):
+		# 2,000 days back and 2 ahead (props.conf MAX_DAYS_AGO and MAX_DAYS_HENCE), on whole seconds
+		inside = [NOW - 2000 * DAY, NOW - 2000 * DAY + 60, NOW - DAY, NOW + 2 * DAY - 60, NOW + 2 * DAY]
+		outside = [NOW - 2000 * DAY - 1, NOW - 3000 * DAY, NOW + 2 * DAY + 1, NOW + 3 * DAY, 1000000000, 0]
+		for seconds in inside:
+			assert int(event_seconds(shape % seconds, now=NOW)) == seconds
+		for seconds in outside:
+			assert event_seconds((shape % seconds).replace('~h,0', '~h,0000000000'), now=NOW) is None
 
 	@pytest.mark.parametrize('raw', [
 		'~-3gTMRPTTYm,1759386934498,cart,7',
@@ -191,14 +210,35 @@ class TestEventTime:
 	def test_any_other_value_leaves_the_first_variable_in_charge(self, value):
 		assert event_seconds('~h,1759386934498,x', value) == pytest.approx(1759386934.498, abs=1e-6)
 
-	def test_the_sender_mark_is_read_first_and_keeps_the_time_as_it_arrived(self):
-		assert ingest_eval().startswith('_time=if(tenx_time=="sender", _time, if(match(_raw, ')
-		assert outside_strings(ingest_eval()).count('(') == outside_strings(ingest_eval()).count(')')
+	@pytest.mark.parametrize('raw', TIMED + LABELLED_EVENTS + ADVERSARIAL)
+	def test_the_sender_mark_wins_over_every_epoch(self, raw):
+		assert event_seconds(raw, 'sender') is None
+		assert event_seconds(marked(raw) if raw.startswith('~(') else raw, 'sender') is None
 
-	def test_only_time_is_assigned(self):
-		# A working field assigned in INGEST_EVAL is licence-metered even when removed.
-		assigned = re.findall(r'(?:^|,\s*)([A-Za-z_]\w*)\s*:?=(?!=)', ingest_eval())
-		assert assigned == ['_time']
+	@pytest.mark.parametrize('raw', TIMED + LABELLED_EVENTS + ADVERSARIAL + ['', 'plain text'])
+	def test_only_time_is_assigned(self, raw):
+		# A field assigned in INGEST_EVAL is licence-metered even when removed; a pipeline key ($pd:...$) is not.
+		event = ingest(raw, 'Sender')
+		assert {k for k in event if not k.startswith('$pd:')} == {'_raw', '_time', '__now', 'tenx_time'}
+		assert event['_raw'] == raw and event['tenx_time'] == 'Sender'
+
+	@pytest.mark.parametrize('raw,seconds', [
+		('~h,%d123' % (NOW - DAY), NOW - DAY + 0.123),
+		('~(Q7f2Ab9Zx0! %d123456789 DK|x' % (NOW - DAY), NOW - DAY + 0.123456),
+		('~h,%d.000001' % (NOW - DAY), NOW - DAY + 0.000001),
+		('~h,%d999' % (NOW - DAY), NOW - DAY + 0.999),
+		('~' + 'h' * 5000 + ',%d123,x' % (NOW - DAY), NOW - DAY + 0.123),
+		('~h,%d123,' % (NOW - DAY) + 'x' * 9000, NOW - DAY + 0.123),
+		('~(Q7f2Ab9Zx0 %d123 DK|' % (NOW - DAY) + 'y' * 9000, NOW - DAY + 0.123),
+		('~h,%d123,%d999' % (NOW - DAY, NOW - 2 * DAY), NOW - DAY + 0.123),
+		('~\u00e9\u00e8,%d123' % (NOW - DAY), NOW - DAY + 0.123),
+	])
+	def test_an_epoch_anywhere_in_the_window_and_any_length_of_event_is_read(self, raw, seconds):
+		assert event_seconds(raw, now=NOW) == pytest.approx(seconds, abs=1e-6)
+
+	@pytest.mark.parametrize('raw', ADVERSARIAL)
+	def test_a_first_variable_that_is_not_such_an_epoch_keeps_the_time_it_arrived_with(self, raw):
+		assert event_seconds(raw, now=NOW) is None
 
 	@pytest.mark.parametrize('raw', LABELLED_EVENTS)
 	def test_a_marked_labelled_event_gets_the_time_of_its_unmarked_twin(self, raw):

@@ -63,15 +63,20 @@ HEAD_MARKED = r'\A~\([A-Za-z0-9]{10}%s(?: [0-9][0-9.]*)?' % MARK_CHAR
 # a name the event already has is dropped, or added under MV_ADD, as for a field an earlier search-time rule gave.
 DERIVED_HEAD = r'\A~\([A-Za-z0-9]{10}%s?(?: [0-9][0-9.]*)?' % MARK_CHAR
 
-# Where the rules apply: the app's compact sourcetype and the sourcetypes of the shipped field profiles.
-STANZAS = ('tenx_encoded', 'XmlWinEventLog', 'fortigate_traffic', 'fortigate_utm', 'WinEventLog', 'stream:dns', 'stream:ip',
-	'stream:tcp')
+# Where the rules apply: the app's compact sourcetypes and the sourcetypes of the shipped field profiles.
+STANZAS = ('tenx_encoded', 'tenx_compact_index', 'XmlWinEventLog', 'fortigate_traffic', 'fortigate_utm', 'WinEventLog', 'stream:dns',
+	'stream:ip', 'stream:tcp')
 CLASS = 'REPORT-000tenxl'
 CODES_RULE = 'tenxl'
 # Splunk refuses to compile a REGEX much past 19,000 characters (a codes transform of 500 codes compiled, one of 520
 # did not), so the codes are shared among the fewest codes transforms whose REGEX each stays within this length.
 CODES_REGEX_MAX = 15000
 ANY_RULE = 'tenxl-any'
+# The compact index's rules: the same codes and pairs read after DERIVED_HEAD, so a compact index event marked or not gets its fields at
+# search time. The compact index sourcetype indexes no pair, so the mark there means no indexed field to read instead.
+COMPACT_INDEX_STANZA = 'tenx_compact_index'
+COMPACT_INDEX_CODES_RULE = 'tenxlt'
+COMPACT_INDEX_ANY_RULE = 'tenxlt-any'
 
 # The index-time rules, on the compact sourcetype. Each REGEX of TRANSFORMS-tenxl requires the mark after the template
 # id, so an unmarked event fails at its first characters.
@@ -261,7 +266,9 @@ def codes_parts(codes, rule=CODES_RULE, head=HEAD):
 		k += 1
 
 
-def codes_rules(codes):
+def codes_rules(codes, stanza=None):
+	if stanza == COMPACT_INDEX_STANZA:
+		return [name for name, _ in codes_parts(codes, COMPACT_INDEX_CODES_RULE, DERIVED_HEAD)]
 	return [name for name, _ in codes_parts(codes)]
 
 
@@ -594,6 +601,9 @@ def transforms_block(codes):
 	for name, run in codes_parts(codes):
 		out += ['[%s]' % name, 'REGEX = ' + codes_regex(run), 'FORMAT = ' + codes_format(run), 'CLEAN_KEYS = false', '']
 	out += ['[%s]' % ANY_RULE, 'REGEX = ' + any_regex(), 'FORMAT = $1::$2', 'CLEAN_KEYS = false', '']
+	for name, run in codes_parts(codes, COMPACT_INDEX_CODES_RULE, DERIVED_HEAD):
+		out += ['[%s]' % name, 'REGEX = ' + codes_regex(run, DERIVED_HEAD), 'FORMAT = ' + codes_format(run), 'CLEAN_KEYS = false', '']
+	out += ['[%s]' % COMPACT_INDEX_ANY_RULE, 'REGEX = ' + any_regex(DERIVED_HEAD), 'FORMAT = $1::$2', 'CLEAN_KEYS = false', '']
 	out += ['[%s]' % WINDOWS_XML_RULE, 'REGEX = ' + windows_xml_regex(codes), 'FORMAT = ' + windows_xml_format(), 'CLEAN_KEYS = false', '']
 	out += ['[%s]' % SYSMON_RULE, 'REGEX = ' + registry_value_regex(codes),
 			'FORMAT = RegistryValueType::$1 RegistryValueData::$2', 'CLEAN_KEYS = false']
@@ -602,8 +612,9 @@ def transforms_block(codes):
 	return out + [''] + ix_transforms_block(codes)[:-1]
 
 
-def class_line(codes):
-	return '%s = %s' % (CLASS, ', '.join(codes_rules(codes) + [ANY_RULE]))
+def class_line(codes, stanza=None):
+	any_rule = COMPACT_INDEX_ANY_RULE if stanza == COMPACT_INDEX_STANZA else ANY_RULE
+	return '%s = %s' % (CLASS, ', '.join(codes_rules(codes, stanza) + [any_rule]))
 
 
 
@@ -669,7 +680,7 @@ def with_block(lines, block):
 def props(text, codes):
 	lines = hand_written(text, codes)
 	block = []
-	adds = [(s, [class_line(codes)] + ix_class_lines(codes) * (s == IX_STANZA)) for s in STANZAS] + [
+	adds = [(s, [class_line(codes, s)] + ix_class_lines(codes) * (s == IX_STANZA)) for s in STANZAS] + [
 		(WINDOWS_XML_STANZA, ['%s = %s' % (WINDOWS_XML_CLASS, WINDOWS_XML_RULE)]),
 		(SYSMON_STANZA, ['%s = %s' % (SYSMON_CLASS, SYSMON_RULE)]),
 		(CLASSIC_STANZA, [classic_class_line(codes), '%s = %s' % (CLASSIC_MSAD_CLASS, CLASSIC_MSAD_RULE)])]

@@ -78,6 +78,18 @@ export = system
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
+[macros/tenx-compact-index-lines]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[macros/tenx-compact-index-beside]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+[macros/tenx-compact-index-searches]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
 [collections/tenx_dml]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
@@ -109,6 +121,11 @@ export = system
 # Data models and detections search from their own apps, such as Splunk_SA_CIM and search, so props are
 # shared with every app, as the Windows add-on shares its own.
 [props]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
+# tenx_tid=<id> reads the index entry of a compact index event from every app.
+[fields]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 

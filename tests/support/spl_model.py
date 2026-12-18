@@ -5,7 +5,7 @@ an event rather than what its text looks like.
 It runs a list of events (dicts) through a pipeline string. It knows only what the replay macro,
 the `tx` macro and the search rewrite use: eval (if, case, coalesce, isnull, isnotnull, null,
 true, mvindex, mvcount, mvmap, mvzip, match, replace, len, lower, substr, split, urldecode, mvappend, mvjoin, mvdedup, mvsort,
-nullif, trim, tonumber, floor, printf with %d and %02d, strftime; ==, !=, AND, OR, NOT, ., +, -, *, /, %), fields -, foreach,
+nullif, trim, tonumber, floor, abs, time (the event's '__now'), printf with %d and %02d, strftime; ==, !=, AND, OR, NOT, ., +, -, *, /, %), fields -, foreach,
 rename (one literal name to another, on every event that has it), and stand-ins for extract, spath,
 lookup, typer and tags supplied by the test. strftime returns the event's '__strftime', or, when that is a
 function, what it returns for the time and the format.
@@ -13,6 +13,7 @@ function, what it returns for the time and the format.
 Keys starting with two underscores belong to the test, not to the event: no command sees them.
 
 Modelled behaviour, as observed on Splunk Enterprise 10.4.3:
+- an index-time pipeline key $pd:<name>$ reads and assigns as a field of that name does.
 - null: a comparison with null is null (isnull(a==1) is true); inside AND, OR and NOT a null is
   false, so NOT (a==1) is TRUE when a is null (not three-valued logic); if() and case() take a
   null condition as false; case() returns the value of the first true branch even when that
@@ -75,7 +76,7 @@ def split_top(text, sep):
 
 
 TOKEN = re.compile(r'\s*(?:(?P<str>"(?:\\.|[^"\\])*")|(?P<ref>\'[^\']*\')|(?P<num>-?\d+(?:\.\d+)?)'
-				   r'|(?P<op>==|!=|>=|<=|[(),<>.+\-*/%])|(?P<name>[A-Za-z_](?:[A-Za-z0-9_.:@{}]*[A-Za-z0-9_:@{}])?))')
+				   r'|(?P<op>==|!=|>=|<=|[(),<>.+\-*/%])|(?P<name>\$pd:\w+\$|[A-Za-z_](?:[A-Za-z0-9_.:@{}]*[A-Za-z0-9_:@{}])?))')
 
 
 def tokens(expr):
@@ -288,6 +289,11 @@ def evaluate(node, event):
 			return None if vals[0] is None else str(vals[0]).strip(None if len(vals) < 2 else str(vals[1]))
 		if name == 'tonumber':
 			return number(vals[0])
+		if name == 'abs':
+			n = number(vals[0])
+			return None if n is None else abs(n)
+		if name == 'time':
+			return event.get('__now')
 		if name == 'floor':
 			n = number(vals[0])
 			return None if n is None else int(n // 1)

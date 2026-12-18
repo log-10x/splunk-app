@@ -7,6 +7,10 @@ subsearch: it reads the running job's own search text through the REST API, pars
 after `tx` (tenx_prefilter_parser), asks the KV store of templates which templates carry each
 word, and returns one row whose `search` field is the prefilter.
 
+Compact index events (props.conf [tenx_compact_index]) are indexed without words, with their template id as the one index
+entry, so the prefilter reads them in a branch of its own: each word carried by the event's template or
+held in its compact text, which Splunk checks while it reads the events (tenx_prefilter_parser.compact_index_branch).
+
 A field comparison (field=value, field IN (...)) narrows by tenx_config.conf [config] field_narrowing.
 false (the default): no field comparison restricts the prefilter. splunk: the compact events must
 hold the index terms Splunk itself requires of raw events for the comparison, read from a probe
@@ -324,16 +328,17 @@ class TenxPrefilterCommand(tenx_chunked.GeneratingCommand):
 			self.logger.info("tx: the raw events macro could not be read: %s", e)
 			return None
 
-	def _without_words(self, prefilter):
+	def _without_words(self, prefilter, compact_index=None):
 		"""
 		The prefilter, with an OR branch that reads the compact events indexed without words, which its terms
-		cannot find: every one that holds no term starting with ~ (without_words_branch). When the definition of
+		cannot find: every one that holds no term starting with ~ (without_words_branch), the compact index events
+		only as `compact_index` selects them (tenx_prefilter_parser.compact_index_branch). When the definition of
 		tenx-raw-events cannot be read, the groups of such events are found by one tstats (word_index_probe), and
 		every compact event in range is expanded when that check cannot run either.
 		"""
 		raw = self._raw_events()
 		if raw is not None:
-			return parser.without_words_branch(prefilter, raw)
+			return parser.without_words_branch(prefilter, raw, compact_index)
 		before = self.before[0] if getattr(self, "before", None) else ""
 		try:
 			info = self._metadata.searchinfo
@@ -601,7 +606,8 @@ class TenxPrefilterCommand(tenx_chunked.GeneratingCommand):
 				yield {"search": EVERY_EVENT}
 				return
 		prefilter = parser.prefilter(tree, dictionary, text_field, digits) or EVERY_EVENT
-		yield {"search": prefilter if prefilter == EVERY_EVENT else self._without_words(prefilter)}
+		compact_index = parser.compact_index_branch(tree, dictionary, text_field, digits)
+		yield {"search": prefilter if prefilter == EVERY_EVENT else self._without_words(prefilter, compact_index)}
 
 
 if __name__ == "__main__":
