@@ -350,6 +350,30 @@ def test_marked_and_unmarked_twins_of_a_json_event_get_the_fields_of_the_raw_eve
 	assert same(unmarked) == same(marked)
 
 
+@pytest.mark.parametrize('typed', [['_json'], []])
+def test_an_event_sent_as_its_own_text_has_each_key_of_its_json_once_through_tx_with_or_without_indexed_keys(typed):
+	from test_replay_indexed_per_sourcetype import macros_conf, tx_steps
+	sts = indexed_json_stanzas()
+
+	def whole(**indexed):
+		return dict({'_raw': TWIN, 'sourcetype': '_json', 'source': 's', 'host': 'h', 'tenx_sourcetype': '_json'}, **indexed)
+
+	indexed, unindexed = whole(**RAW_FIELDS), whole()
+	conf = macros_conf()
+	macros = dict((n, conf.get(n, 'definition')) for n in ('tenx-whole-hide', 'tenx-whole-restore'))
+	macros.update({'tenx-inflate': 'eval tenx_vars=null()', 'tenx-extract': 'extract',
+				   'tenx-label-read': b.label_read_definition(b.label_sourcetypes(sts)),
+				   'tenx-replay': b.build(sts, [('_json', 's', 'h')], {}, transforms={}, typed=typed).spl()})
+	Model(commands={'extract': extract, 'spath': spath, 'typer': lambda e, _: None, 'tags': lambda e, _: None},
+		  macros=macros).run(tx_steps('`tenx-replay`'), [indexed, unindexed])
+	for event in (indexed, unindexed):
+		got = visible(event)
+		assert got['_raw'] == TWIN
+		assert dict((k, got.get(k)) for k in RAW_FIELDS) == RAW_FIELDS
+		assert not any(k.startswith(('tenx_j', 'tenx_go', 'tenx_wj')) for k in got)
+	assert visible(indexed) == visible(unindexed)
+
+
 def test_a_marked_event_of_a_listed_sourcetype_not_read_as_json_keeps_its_indexed_fields_through_tx():
 	from test_replay_indexed_per_sourcetype import macros_conf, tx_steps
 	sts = [stanza('default'), stanza('csv', INDEXED_EXTRACTIONS='csv', KV_MODE='none')]

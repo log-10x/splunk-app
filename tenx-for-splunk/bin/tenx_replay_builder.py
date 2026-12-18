@@ -1511,20 +1511,31 @@ def indexed_json_sourcetypes(stanzas):
 				  and str(s.settings.get('INDEXED_EXTRACTIONS', '') or '').strip().lower() == 'json')
 
 
+def json_key_block(flag):
+	"""
+	A block that gives the events marked `flag` the keys of their JSON text that they do not have as fields. spath
+	reads the text under one outer key, so each key arrives under the prefix tenx_j.; a field the event has already
+	keeps its value. spath reads the first 5,000 characters (limits.conf [spath] extraction_cutoff).
+	"""
+	return block(flag, ['eval tenx_wj=if(isnotnull(%s), "{\\"tenx_j\\":" . _raw . "}", null())' % flag,
+						'spath input=tenx_wj', 'fields - tenx_wj',
+						'foreach tenx_j.* [rename "<<MATCHSTR>>" AS tenx_jo | rename "<<FIELD>>" AS tenx_jn '
+						'| eval tenx_jo=coalesce(tenx_jo, tenx_jn), tenx_jn=null() | rename tenx_jo AS "<<MATCHSTR>>"]'])
+
+
 def whole_json_steps(sourcetypes):
 	"""
 	The steps that give an event sent as its own text under one of `sourcetypes`, which index the keys of JSON text
-	at the input, the keys of its text at search time with spath, which reads the first 5,000 characters (limits.conf
-	[spath] extraction_cutoff). Such an event arrives under the compact sourcetype, so Splunk indexes no key of it,
-	and these sourcetypes read none at search time. Each runs after as_read_steps(), while RST is set.
+	at the input, the keys of its text that it does not carry as indexed fields (json_key_block()). Such an event
+	sent under its original sourcetype has its keys indexed and keeps them as they are; one that arrives under the
+	compact sourcetype has none indexed, and these sourcetypes read none at search time. Each runs after
+	as_read_steps(), while RST is set.
 	"""
 	if not sourcetypes:
 		return []
 	return flag_steps((JSON_WHOLE, 'isnotnull(%s) AND _raw==%s AND match(mvindex(%s,0), %s)' % (
 				AS_READ, COMPACT_RAW, CARRIER_FIELD,
-				spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(sourcetypes)))))) + [
-			block(JSON_WHOLE, ['eval tenx_wj=if(isnotnull(%s), _raw, null())' % JSON_WHOLE, 'spath input=tenx_wj',
-							   'fields - tenx_wj'])]
+				spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(sourcetypes)))))) + [json_key_block(JSON_WHOLE)]
 
 
 # The mark of a labelled event read as typed whose sourcetype Splunk reads as JSON.
@@ -1535,10 +1546,8 @@ def json_text_steps(stanzas, sourcetypes=None):
 	"""
 	The steps that give a labelled event read as typed (AS_READ, LABEL_READ) of a sourcetype Splunk reads as JSON,
 	at search time (KV_MODE = json) or at the input (INDEXED_EXTRACTIONS = json), the keys of its rebuilt text that
-	its pairs do not give. Of the second kind only marked events are read as typed, their pairs indexed fields.
-	`sourcetypes` narrows the sourcetypes (all when None). spath reads the text under one outer key, so each key
-	arrives under the prefix tenx_j.; a field the event has already keeps its value. spath reads the first 5,000
-	characters (limits.conf [spath] extraction_cutoff).
+	its pairs do not give (json_key_block()). Of the second kind only marked events are read as typed, their pairs
+	indexed fields. `sourcetypes` narrows the sourcetypes (all when None).
 	"""
 	indexed = set(indexed_json_sourcetypes(stanzas))
 	sts = sorted(s.name for s in stanzas if s.kind == 'sourcetype' and (sourcetypes is None or s.name in sourcetypes)
@@ -1547,10 +1556,7 @@ def json_text_steps(stanzas, sourcetypes=None):
 		return []
 	return flag_steps((LABEL_JSON, 'isnotnull(%s) AND isnotnull(%s) AND match(sourcetype, %s)' % (
 				AS_READ, LABEL_READ, spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sts))))) + [
-			block(LABEL_JSON, ['eval tenx_wj=if(isnotnull(%s), "{\\"tenx_j\\":" . _raw . "}", null())' % LABEL_JSON,
-							   'spath input=tenx_wj', 'fields - tenx_wj',
-							   'foreach tenx_j.* [rename "<<MATCHSTR>>" AS tenx_jo | rename "<<FIELD>>" AS tenx_jn '
-							   '| eval tenx_jo=coalesce(tenx_jo, tenx_jn), tenx_jn=null() | rename tenx_jo AS "<<MATCHSTR>>"]'])]
+			json_key_block(LABEL_JSON)]
 
 
 # One part of a FORMAT that gives a field with a literal name the value of a numbered group: name::$N or name::"$N".
