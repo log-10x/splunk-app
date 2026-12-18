@@ -95,6 +95,16 @@ class TestTheSourcesTheyApplyTo:
 	def test_windows_classic(self, source, applies):
 		assert b.Stanza(CLASSIC, {}).matches(source) is applies
 
+	@pytest.mark.parametrize('source, applies', [
+		('C:/logs/Security.EVTX', True),
+		('app.evt.1', True),
+		('kafka', False),
+		('evtx-reader', False),
+	])
+	def test_a_flag_group_inside_the_pattern_applies_to_the_rest_of_it(self, source, applies):
+		# A props stanza Splunk ships.
+		assert b.Stanza(r'source::....(?i)(evt|evtx)(.\d+)?', {}).matches(source) is applies
+
 
 class TestSharedLikeTheOtherSearchTimeSettings:
 	@pytest.mark.parametrize('kind', ['props', 'transforms'])

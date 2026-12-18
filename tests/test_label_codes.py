@@ -125,8 +125,14 @@ class TestTheGeneratedRules:
 		for rule in rules:
 			read += transforms.get(rule, 'FORMAT').split()
 		assert [f.split('::')[0] for f in read] == [name for _, name in written]
+		compact_index = gen.codes_rules(gen.read_codes(), gen.COMPACT_INDEX_STANZA)
+		read = []
+		for rule in compact_index:
+			read += transforms.get(rule, 'FORMAT').split()
+		assert [f.split('::')[0] for f in read] == [name for _, name in written]
 		for stanza in gen.STANZAS:
-			assert [t.strip() for t in props.get(stanza, 'REPORT-000tenxl').split(',')] == rules + ['tenxl-any']
+			want = compact_index + ['tenxlt-any'] if stanza == gen.COMPACT_INDEX_STANZA else rules + ['tenxl-any']
+			assert [t.strip() for t in props.get(stanza, 'REPORT-000tenxl').split(',')] == want
 			assert not [k for k in props.options(stanza) if re.match(r'^(?:EVAL|LOOKUP)-', k) and 'tenx' in k]
 
 	def test_the_index_time_class_reads_every_written_code_once_on_marked_events(self):

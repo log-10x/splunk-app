@@ -71,7 +71,8 @@ LISTED_MOST = 200
 # This app's own saved searches (default/savedsearches.conf).
 OWN_SEARCHES = frozenset(['Consume KV', 'Backfill KV', 'Template Store Gap', 'Template Store Integrity',
 	'Template Store Writes', 'Recompile Compiled Alerts', 'Compile Scheduled Searches', 'Rebuild Field Replay',
-	'Rebuild Field Replay When New', 'Keep Template Answers', 'Labelled Field Check'])
+	'Rebuild Field Replay When New', 'Keep Template Answers', 'Labelled Field Check', 'Compact Index Lines',
+	'Compact Index Searches Without tx'])
 # A call of `tx` or a tenx- macro, or of the tx or a tenx command.
 CALLS_TENX = re.compile(r'`\s*(?:tx|tenx-[\w-]+)\s*(?:\([^`]*\))?`|(?:^|[|\[])\s*(?:tx|tenx\w*)\b', re.I)
 # The apps that ship with Splunk Enterprise or Splunk Cloud Platform for the platform's own work (monitoring,

@@ -1186,12 +1186,15 @@ class TenxReplayCommand(GeneratingCommand):
 		computed = set()
 		for info in self._recorded_infos(replay, units, failed).values():
 			computed.update(info.get('computed', ()), info.get('aliased', ()))
+		label_sts = builder.label_sourcetypes(stanzas)
+		label_read = builder.label_read_definition(label_sts, builder.compact_index_read_as_typed(
+			stanzas, [p[:3] for p in present], label_sts, transforms, lookups))
 		written = []
 		if self.apply:
 			try:
 				written = self._write(replay, not_in_text, last_seen, builder.narrowing_wanted(config, replay), units, cov,
 									  failed, now, settings, nocarrier, builder.tx_extract(keep_all, computed), renamed,
-									  builder.label_read_definition(builder.label_sourcetypes(stanzas)),
+									  label_read,
 									  builder.label_clear_definition(clear))
 			except Exception as e:
 				self.logger.exception("tenxreplay: writing the macro failed")

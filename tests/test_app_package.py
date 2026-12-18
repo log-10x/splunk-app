@@ -113,7 +113,8 @@ class TestDashboardsFindCompactEvents:
 	def test_every_compact_panel_reads_the_macro(self):
 		for f in ('tenx_overview.xml', 'tenx_health.xml'):
 			compact = [q for q in event_queries(f) if 'inputlookup' not in q and 'index=_internal' not in q
-					   and 'sourcetype=tenx_dml' not in q and not q.lstrip().startswith('| rest ')]
+					   and 'sourcetype=tenx_dml' not in q and not q.lstrip().startswith('| rest ')
+					   and q.strip() not in ('`tenx-compact-index-searches`', '| `tenx-compact-index-lines` | stats sum(compact_index_lines) as n | fillnull value=0 n')]
 			assert compact, f
 			assert all('`tenx-events`' in q for q in compact), f
 

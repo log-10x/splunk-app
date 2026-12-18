@@ -576,6 +576,9 @@ def pattern_regex(pattern):
 
 # This app's hint on events that carry tenx_sourcetype (props.conf [source::...]): not a rule of the original data.
 HINT_RULE = 'EVAL-tenx_hint'
+
+# A group that sets flags for the rest of a pattern: (?i), (?s), (?is).
+INLINE_FLAGS = re.compile(r'\(\?([imsx]+)\)')
 # The rules that read labelled compact events (tools/gen_label_rules.py): they match no expanded text.
 LABEL_RULES = ('REPORT-000tenxl',)
 
@@ -636,6 +639,11 @@ class Stanza(object):
 		flags = 0
 		if self.kind == 'host' and '(?-i)' not in rx:
 			flags = re.I
+		# PCRE applies a flag group such as (?i) from where it stands; Python takes one only at the start, so the rest
+		# of the pattern is put in a group with those flags.
+		inline = INLINE_FLAGS.search(rx, 1)
+		if inline:
+			rx = '%s(?%s:%s)' % (rx[:inline.start()], inline.group(1), rx[inline.end():])
 		try:
 			return re.match('(?:' + rx + r')\Z', value, flags) is not None
 		except re.error:
@@ -1461,7 +1469,8 @@ def rst_step(which=''):
 # it marks LABEL_READ on each labelled compact event read under its original sourcetype when that sourcetype has
 # the label rules or the event is marked (MARKED), whose pairs are indexed fields. tools/gen_label_rules.py writes it
 # for the shipped stanzas, and tenxreplay rewrites it for the stanzas this Splunk has (label_read_definition()), so a
-# sourcetype given the label rules in local/props.conf counts.
+# sourcetype given the label rules in local/props.conf counts. tenxreplay also has it mark the marked compact index
+# events of the sourcetypes compact_index_read_as_typed() names.
 LABEL_READ_MACRO = 'tenx-label-read'
 LABEL_READ = 'tenx_lr'
 # `tx` runs tenx-label-clear after tenx-label-read. tools/gen_label_rules.py writes the clearing as
@@ -1477,16 +1486,60 @@ def label_clear_definition(needed):
 	return '`%s`' % LABEL_CLEAR_ALL if needed else 'eval tenx_lc=null()'
 
 
-def label_read_definition(label_sts):
-	"""The definition of LABEL_READ_MACRO for the sourcetypes `label_sts`."""
+def label_read_definition(label_sts, compact_index_sts=()):
+	"""
+	The definition of LABEL_READ_MACRO for the sourcetypes `label_sts`. A marked event of the compact index sourcetype
+	whose original sourcetype is one of `compact_index_sts` (compact_index_read_as_typed()) is marked too, and takes
+	its original sourcetype in the same step, as an event read under it has.
+	"""
 	marked = 'match(%s, %s)' % (COMPACT_RAW, spl_string(MARKED))
+	under = 'sourcetype==mvindex(%s,0)' % CARRIER_FIELD
+	if compact_index_sts:
+		under = '(%s OR (sourcetype==%s AND %s AND match(mvindex(%s,0), %s)))' % (
+			under, spl_string(COMPACT_INDEX), marked, CARRIER_FIELD,
+			spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(compact_index_sts))))
 	if not label_sts:
-		cond = '%s AND _raw!=%s AND sourcetype==mvindex(%s,0)' % (marked, COMPACT_RAW, CARRIER_FIELD)
+		cond = '%s AND _raw!=%s AND %s' % (marked, COMPACT_RAW, under)
 	else:
-		cond = 'match(%s, %s) AND _raw!=%s AND sourcetype==mvindex(%s,0) AND (match(sourcetype, %s) OR %s)' % (
-			COMPACT_RAW, spl_string(LABELLED), COMPACT_RAW, CARRIER_FIELD,
+		cond = 'match(%s, %s) AND _raw!=%s AND %s AND (match(sourcetype, %s) OR %s)' % (
+			COMPACT_RAW, spl_string(LABELLED), COMPACT_RAW, under,
 			spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(label_sts))), marked)
-	return ' | '.join(flag_steps((LABEL_READ, cond)))
+	steps = flag_steps((LABEL_READ, cond))
+	if compact_index_sts:
+		steps[1] += ', sourcetype=if(isnotnull(tenx_fk0) AND sourcetype==%s, mvindex(%s,0), sourcetype)' % (
+			spl_string(COMPACT_INDEX), CARRIER_FIELD)
+	return ' | '.join(steps)
+
+
+# The sourcetype of the compact index (props.conf [tenx_compact_index]): its events are read under it, with the label
+# rules at search time and no field indexed but the template id and tenx_sourcetype.
+COMPACT_INDEX = 'tenx_compact_index'
+
+
+def compact_index_read_as_typed(stanzas, present, label_sts, transforms=None, lookup_fields=None):
+	"""
+	The original sourcetypes of `present` ([(original sourcetype, source, host)]) whose marked compact index events
+	tenx-label-read marks read as typed: the event's pairs are the fields Splunk indexes on its raw event, and Splunk
+	applies no search-time rule to that raw event but the JSON keys of its text, which json_text_steps() gives. A
+	sourcetype with the label rules (`label_sts`), KV_MODE other than none or json, or a search-time rule
+	(rule_field_names()) of its own, of [default], or of a source:: or host:: stanza matching a source or host recorded
+	for it is replayed instead.
+	"""
+	by_name = dict((s.name, s) for s in stanzas if s.kind == 'sourcetype')
+	out = []
+	for st in sorted(set(p[0] for p in present)):
+		s = by_name.get(st)
+		if s is None or st in label_sts or st == COMPACT_INDEX or not usable_sourcetype(st):
+			continue
+		if str(s.settings.get('KV_MODE', 'auto') or 'auto').strip().lower() not in ('none', 'json'):
+			continue
+		srcs, hsts = set(p[1] for p in present if p[0] == st), set(p[2] for p in present if p[0] == st)
+		applies = [x for x in stanzas if x.kind in ('default', 'sourcetype')
+				   or (x.kind == 'source' and any(x.matches(v) is not False for v in srcs))
+				   or (x.kind == 'host' and any(x.matches(v) is not False for v in hsts))]
+		if not rule_field_names(applies, [st], transforms, lookup_fields):
+			out.append(st)
+	return out
 
 
 def as_read_steps():
@@ -1511,20 +1564,31 @@ def indexed_json_sourcetypes(stanzas):
 				  and str(s.settings.get('INDEXED_EXTRACTIONS', '') or '').strip().lower() == 'json')
 
 
+def json_key_block(flag):
+	"""
+	A block that gives the events marked `flag` the keys of their JSON text that they do not have as fields. spath
+	reads the text under one outer key, so each key arrives under the prefix tenx_j.; a field the event has already
+	keeps its value. spath reads the first 5,000 characters (limits.conf [spath] extraction_cutoff).
+	"""
+	return block(flag, ['eval tenx_wj=if(isnotnull(%s), "{\\"tenx_j\\":" . _raw . "}", null())' % flag,
+						'spath input=tenx_wj', 'fields - tenx_wj',
+						'foreach tenx_j.* [rename "<<MATCHSTR>>" AS tenx_jo | rename "<<FIELD>>" AS tenx_jn '
+						'| eval tenx_jo=coalesce(tenx_jo, tenx_jn), tenx_jn=null() | rename tenx_jo AS "<<MATCHSTR>>"]'])
+
+
 def whole_json_steps(sourcetypes):
 	"""
 	The steps that give an event sent as its own text under one of `sourcetypes`, which index the keys of JSON text
-	at the input, the keys of its text at search time with spath, which reads the first 5,000 characters (limits.conf
-	[spath] extraction_cutoff). Such an event arrives under the compact sourcetype, so Splunk indexes no key of it,
-	and these sourcetypes read none at search time. Each runs after as_read_steps(), while RST is set.
+	at the input, the keys of its text that it does not carry as indexed fields (json_key_block()). Such an event
+	sent under its original sourcetype has its keys indexed and keeps them as they are; one that arrives under the
+	compact sourcetype has none indexed, and these sourcetypes read none at search time. Each runs after
+	as_read_steps(), while RST is set.
 	"""
 	if not sourcetypes:
 		return []
 	return flag_steps((JSON_WHOLE, 'isnotnull(%s) AND _raw==%s AND match(mvindex(%s,0), %s)' % (
 				AS_READ, COMPACT_RAW, CARRIER_FIELD,
-				spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(sourcetypes)))))) + [
-			block(JSON_WHOLE, ['eval tenx_wj=if(isnotnull(%s), _raw, null())' % JSON_WHOLE, 'spath input=tenx_wj',
-							   'fields - tenx_wj'])]
+				spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sorted(sourcetypes)))))) + [json_key_block(JSON_WHOLE)]
 
 
 # The mark of a labelled event read as typed whose sourcetype Splunk reads as JSON.
@@ -1535,10 +1599,8 @@ def json_text_steps(stanzas, sourcetypes=None):
 	"""
 	The steps that give a labelled event read as typed (AS_READ, LABEL_READ) of a sourcetype Splunk reads as JSON,
 	at search time (KV_MODE = json) or at the input (INDEXED_EXTRACTIONS = json), the keys of its rebuilt text that
-	its pairs do not give. Of the second kind only marked events are read as typed, their pairs indexed fields.
-	`sourcetypes` narrows the sourcetypes (all when None). spath reads the text under one outer key, so each key
-	arrives under the prefix tenx_j.; a field the event has already keeps its value. spath reads the first 5,000
-	characters (limits.conf [spath] extraction_cutoff).
+	its pairs do not give (json_key_block()). Of the second kind only marked events are read as typed, their pairs
+	indexed fields. `sourcetypes` narrows the sourcetypes (all when None).
 	"""
 	indexed = set(indexed_json_sourcetypes(stanzas))
 	sts = sorted(s.name for s in stanzas if s.kind == 'sourcetype' and (sourcetypes is None or s.name in sourcetypes)
@@ -1547,10 +1609,7 @@ def json_text_steps(stanzas, sourcetypes=None):
 		return []
 	return flag_steps((LABEL_JSON, 'isnotnull(%s) AND isnotnull(%s) AND match(sourcetype, %s)' % (
 				AS_READ, LABEL_READ, spl_string('^(?:%s)$' % '|'.join(re.escape(st) for st in sts))))) + [
-			block(LABEL_JSON, ['eval tenx_wj=if(isnotnull(%s), "{\\"tenx_j\\":" . _raw . "}", null())' % LABEL_JSON,
-							   'spath input=tenx_wj', 'fields - tenx_wj',
-							   'foreach tenx_j.* [rename "<<MATCHSTR>>" AS tenx_jo | rename "<<FIELD>>" AS tenx_jn '
-							   '| eval tenx_jo=coalesce(tenx_jo, tenx_jn), tenx_jn=null() | rename tenx_jo AS "<<MATCHSTR>>"]'])]
+			json_key_block(LABEL_JSON)]
 
 
 # One part of a FORMAT that gives a field with a literal name the value of a numbered group: name::$N or name::"$N".
@@ -1952,6 +2011,10 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 	if attached_by_st is not None:
 		attached = dict((flags[st], attached_by_st.get(st, ())) for st in sourcetypes)
 	steps.extend(extract_steps(as_read=True, indexed=indexed, attached=attached))
+	# A replayed event of a sourcetype that indexes the keys of JSON text at the input carries none of them unless its
+	# sender attached them, and that sourcetype reads none at search time: the event gets the keys it lacks.
+	indexed_json = set(indexed_json_sourcetypes(stanzas))
+	steps.extend(json_key_block(flags[st]) for st in sourcetypes if st in indexed_json)
 
 	stats = {}
 	steps.extend(_rules(chosen, flags, lookup_fields, replay.warnings, stats, rejected, bad_lookups, replay.rules, sel))
@@ -1989,7 +2052,7 @@ def build(stanzas, present, lookup_fields=None, keep_fields=(), all_shared=True,
 			if kv.startswith('multi'):
 				info[st]['warnings'].append('KV_MODE %s is not replayed' % kv)
 		settings = own.settings if own is not None else {}
-		if str(settings.get('INDEXED_EXTRACTIONS', '') or '').strip():
+		if str(settings.get('INDEXED_EXTRACTIONS', '') or '').strip() and st not in indexed_json:
 			info[st]['warnings'].append('INDEXED_EXTRACTIONS fields are index-time and are not replayed')
 		# Index-time rules: every stanza that matches the sourcetype, a recorded source or host,
 		# whether or not it has a search-time rule the replay chose.

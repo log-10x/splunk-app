@@ -1,6 +1,6 @@
 <form version="1.1" theme="light">
   <label>Health</label>
-  <description>Nine checks that compact events arrive, their templates are stored as indexed, events expand to their original text and get their field replay and indexed fields.</description>
+  <description>Eleven checks that compact events arrive, their templates are stored as indexed, events expand to their original text and get their field replay and indexed fields, and that searches read compact indexes through tx.</description>
   <fieldset submitButton="false">
     <input type="time" token="t" searchWhenChanged="true">
       <label>Time range</label>
@@ -235,6 +235,58 @@
           <query>fields *</query>
         </search>
         <option name="drilldown">none</option>
+        <option name="count">20</option>
+      </table>
+    </panel>
+  </row>
+  <row>
+    <panel>
+      <title>10. Lines above budget in a compact index</title>
+      <single>
+        <search>
+          <query>| `tenx-compact-index-lines` | stats sum(compact_index_lines) as n | fillnull value=0 n</query>
+          <earliest>$t.earliest$</earliest>
+          <latest>$t.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="underLabel">events of sourcetype tenx_compact_index; search them through tx, and | `tenx-compact-index-lines` lists them by index and source</option>
+      </single>
+    </panel>
+    <panel>
+      <title>11. Searches of lines above budget without tx</title>
+      <search id="compact_index_search">
+        <query>`tenx-compact-index-searches`</query>
+        <earliest>$t.earliest$</earliest>
+        <latest>$t.latest$</latest>
+        <done>
+          <condition match="'job.resultCount' == 0">
+            <unset token="show_compact_index_search"></unset>
+          </condition>
+          <condition>
+            <set token="show_compact_index_search">1</set>
+          </condition>
+        </done>
+      </search>
+      <single>
+        <search base="compact_index_search">
+          <query>stats count</query>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="colorMode">block</option>
+        <option name="useColors">1</option>
+        <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
+        <option name="rangeValues">[0.5]</option>
+        <option name="underLabel">should be 0; add tx to each search in the table below</option>
+      </single>
+    </panel>
+    <panel depends="$show_compact_index_search$">
+      <title>Searches of lines above budget without tx</title>
+      <table>
+        <search base="compact_index_search">
+          <query>fields *</query>
+        </search>
+        <option name="drilldown">none</option>
+        <option name="wrap">true</option>
         <option name="count">20</option>
       </table>
     </panel>

@@ -480,7 +480,7 @@ cmd._rest = rest
 cmd._store_check = lambda: True
 cmd._record_checks = lambda macro: None
 cmd._original_sourcetype_rows = lambda: ([], '`tx`')
-cmd._without_words = lambda prefilter: prefilter
+cmd._without_words = lambda prefilter, compact_index=None: prefilter
 cmd.write_warning = warnings.append
 rows = list(cmd.generate())
 print(json.dumps({'rows': rows, 'stored': stored, 'warnings': warnings}))
