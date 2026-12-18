@@ -181,7 +181,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.4.3, read from the package |
+| Version | 1.4.4, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8.0 (labelled compact events on Splunk Enterprise 10.4.3 and 10.6.2.5, plain compact events on Splunk Cloud Platform 10.7) and 8.9.0 (labelled and plain compact events on Splunk Cloud Platform 10.8) |
 | Log10x Receiver | 1.1.184 |
@@ -201,6 +201,11 @@ Splunk Cloud Platform.
 **Release notes**
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
+
+1.4.4:
+
+> - Lines above a service budget can go to a compact index, which stores them as compact events with no word index, and `tx` reads them back as the original events. Setup and search are in the README section "Lines Above a Budget in a Compact Index".
+> - `tx` returns each field value once for an event sent as its original text under a JSON sourcetype.
 
 1.4.3:
 
@@ -338,8 +343,8 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 | Check | Result |
 |---|---|
-| 1.4.3 unit tests | 4,069 passed |
-| 1.4.3 AppInspect 4.4.1, offline, on the 1.4.3 package: `--mode precert --included-tags cloud` | 0 errors, 0 failures; 5 warnings, 136 successes |
+| 1.4.4 unit tests | 4,306 passed |
+| 1.4.4 AppInspect 4.4.1, offline, on the 1.4.4 package: `--mode precert --included-tags cloud` | 0 errors, 0 failures; 5 warnings, 136 successes |
 | 1.4.2 on Splunk Enterprise 10.4.3, one node, with the Splunk Add-on for Microsoft Windows 12.0.0 and CIM 8.8.0: Windows Security as classic text (23,724 events) and in XML (263,199), each indexed raw and compact | Fields against 1.4.1: Endpoint.Processes, Change.All_Changes and Authentication.Authentication dataset fields, and every field the search-time rules changed in 1.4.2 write under a fixed name, equal on every event. Run time of each data-model search against the same search on raw, classic text, median of 6 runs: Change.All_Changes 1.46 times raw's, Authentication 1.53, Endpoint.Processes 1.08; XML, median of 4 runs: Authentication 1.01, Endpoint.Processes 0.94 |
 | 1.4.0 on Splunk Enterprise 10.4.3, one node, with the Splunk Add-on for Microsoft Windows 12.0.0, the Splunk Add-on for Sysmon 5.0.1 and CIM 8.8.0: Windows Security in XML (263,199 events, 95.4% of them event 4663), Kubernetes application logs (197,430), Windows Security as classic text (23,724) and Sysmon (2,963), each indexed raw and compact | `license_usage.log`, template records counted: 46.2%, 55.6%, 52.3% and 62.1% of raw. Fields as typed: of the fields raw events carry, Windows XML 309 of 321, Windows classic 283 of 293, Kubernetes JSON 28 of 34 (sent under `otel_k8s_json`, read at search time) and Sysmon 202 of 206 hold the same values on the same events. Event codes: Windows XML 67 of 67, Windows classic 56 of 56, Sysmon 19 of 19. Data models: 41 of 41 datasets equal to raw by `tstats` count, and 53 of 53 dataset fields equal by value. Detections: 149 of 150 return the rows they return on raw, 93 of them with rows and 56 with none. MD5: Windows XML 263,199 of 263,199, Windows classic 23,724 of 23,724, Kubernetes JSON 197,430 of 197,430, Sysmon 2,963 of 2,963. `_time`: for events dated within 2,000 days of indexing, Windows XML 263,190 of 263,190, Windows classic 11,251 of 11,251 and Sysmon 71 of 71, and Kubernetes JSON 134,723 of the 134,751 that carry a date and time in their text, the other 28 within 10 milliseconds |
 | 1.4.0 on one Splunk Enterprise node: 197,430 Kubernetes JSON events sent under `_json`, indexed raw and compact, 197,428 of them sent compact by the Receiver and 2 as original text | `tstats` by each of 22 Kubernetes keys over the 197,428 compact events: the same rows as over the same events raw |
@@ -361,7 +366,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.4.3.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.4.4.tar.gz tenx-for-splunk
 ```
 
 ### Submitting
