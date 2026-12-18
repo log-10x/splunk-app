@@ -295,7 +295,7 @@ def codes_trie(codes):
 
 def pairs_regexes(codes):
 	"""
-	The replacements, in order, that turn a marked event's text into its coded pairs, one line each: \nCODE|"value", the
+	The replacements, in order, that turn a marked event's text into its coded pairs, one line each: \\nCODE|"value", the
 	value escaped for _meta. The first reads the pairs as the search-time rules do and writes each coded pair whose value
 	is not empty as a line; a joined key's line is then split into one line per code, and the lines of an unknown code
 	are removed. Where a pair does not read as one, the rest of the text is left out.
@@ -329,7 +329,8 @@ def contract_expr(codes):
 	"""
 	sourcetype = 'coalesce(mvindex(tenx_sourcetype, 0), "")'
 	site = 'json_extract(lookup("%s", json_object("sourcetype", %s), json_array("indexed")), "indexed")' % (SITE_LOOKUP, sourcetype)
-	shipped = 'if(match(%s, %s), "1", "0")' % (sourcetype, eval_text('^(?:%s)$' % '|'.join(re.escape(s) for s in shipped_sourcetypes())))
+	listed = '^(?:%s)$' % '|'.join(re.escape(s) for s in shipped_sourcetypes())
+	shipped = 'if(match(%s, %s), "1", "0")' % (sourcetype, eval_text(listed))
 	head = '^(~[(][A-Za-z0-9]{10})%s' % MARK_CHAR
 	return ('_raw:=if(match(_raw, "%s") AND coalesce(%s, %s)!="1", replace(_raw, "%s", "\\1"), _raw), $pd:%s$=if(match(_raw, "%s"), '
 		'%s, null())' % (head, site, shipped, head, PAIRS_KEY, head, pairs_expr(codes)))
@@ -339,7 +340,8 @@ def write_expr():
 	"""Appends to _meta each name WRITTEN_KEY holds with a value."""
 	key = '$pd:%s$' % WRITTEN_KEY
 	name = r' [^ "]+::'
-	return '_meta=if(isnull(%s), _meta, coalesce(_meta, "") . replace(%s, %s, "\\1"))' % (key, key, eval_text(r'(%s"(?:[^"\\]|\\.)*")|%s(?= |$)' % (name, name)))
+	valued = eval_text(r'(%s"(?:[^"\\]|\\.)*")|%s(?= |$)' % (name, name))
+	return '_meta=if(isnull(%s), _meta, coalesce(_meta, "") . replace(%s, %s, "\\1"))' % (key, key, valued)
 
 
 def ix_any_regex():
