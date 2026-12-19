@@ -241,8 +241,9 @@ unchanged.
 ### Store-time checks
 
 Back-references and multi-timestamp templates are detected when stored, so every expanded line is
-the line the Receiver read. Through Fluent Bit, an expanded line carries LF line ends, and the
-`linecount` and `punct` of the compact event
+the line the Receiver read. Through Fluent Bit, an expanded line carries LF line ends; a record that
+a multiline parser joins ends with a line feed, and so does the event `tx` rebuilds from it. An
+expanded line carries the `linecount` and `punct` of the compact event
 ([What Splunk Indexes for a Compact Event](tenx-for-splunk/README.md#what-splunk-indexes-for-a-compact-event)).
 
 A plain template is stored only when its text gives its template hash; a
@@ -420,7 +421,10 @@ A Receiver writes each template record with the first event of its template afte
 
 ### Step 8: Verify End-to-End
 
-Run these searches to check each stage:
+Run these searches to check each stage. The searches through `tx`, the Overview page and the Health
+page select compact events by the time written in each event, so for logs replayed from earlier dates,
+set the time range to cover those dates. `| tenxlabelcheck` reads the labelled events of the five
+minutes ending ten minutes ago, so on older logs it reports no labelled event in the window.
 
 **Check templates are arriving:**
 ```spl

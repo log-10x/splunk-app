@@ -1940,7 +1940,33 @@ reads and [Compact Events Under the Original Sourcetype](#compact-events-under-t
 uses. `event_host` and `event_source` give each compact event the host and source of its raw event,
 which the add-ons read, such as the Windows add-on's `XmlWinEventLog:Security` source. Where the
 records carry each event's own host and source as the keys `host` and `source`, `event_host $host`
-and `event_source $source` send those, and the `modify` filter needs no `host` line. `TLS.Verify Off` is for
+and `event_source $source` send those, and the `modify` filter needs no `host` line.
+
+A file that a Windows event collector writes holds the events of many hosts. To give each compact
+event the host of its own event, add a `parser` filter to the first process that reads the host from
+the `<Computer>` element into the key `host`, and leave the `host` line out of the `modify` filter;
+`event_host $host` then sends it. In `fluent-bit-in.conf`:
+
+```
+[FILTER]
+    Name              parser
+    Match             src.*
+    Key_Name          log
+    Parser            win_computer
+    Reserve_Data      On
+    Preserve_Key      On
+```
+
+and in `tenx-parsers.conf`:
+
+```
+[PARSER]
+    Name              win_computer
+    Format            regex
+    Regex             <Computer>(?<host>[^<]+)</Computer>
+```
+
+`TLS.Verify Off` is for
 an HTTP Event Collector with Splunk's default self-signed certificate; an HTTP Event Collector with a
 certificate from a trusted authority takes `TLS.Verify On`.
 
