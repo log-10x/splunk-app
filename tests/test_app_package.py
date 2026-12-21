@@ -275,6 +275,9 @@ class TestRestSurface:
 		props = conf('props.conf')
 		assert int(props.get('tenx_encoded', 'TRUNCATE')) >= 4 * 65536
 
+	def test_compact_events_get_no_punct_entry(self):
+		assert conf('props.conf').get('tenx_encoded', 'ANNOTATE_PUNCT') == 'false'
+
 
 class TestScheduledRecompile:
 	def test_compiled_alerts_are_recompiled_on_a_schedule(self):

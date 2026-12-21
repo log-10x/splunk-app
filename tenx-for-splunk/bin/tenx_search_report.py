@@ -92,8 +92,8 @@ README = {
 		'return fewer.',
 	'comma': 'A search word after `tx` with a comma outside quotes, such as `4625,` in `4625, 4624`, is matched '
 		'literally by Splunk, so the search stops with a message. Remove the comma, or put the text in quotes.',
-	'punct': '`linecount` and `punct` are computed by Splunk from the compact text it indexes, so on expanded '
-		'events they differ from the raw event\'s.',
+	'punct': 'Splunk computes `linecount` from the compact text it indexes, and an event the Receiver sends has '
+		'no `punct`, so on expanded events the two differ from the raw event\'s.',
 	'xml_profile': 'three fields that depend on that indexing (`xmlns`, `vendor_privilege`, `privilege_id`) are '
 		'not on expanded events.',
 	'data_models': 'Data models and their accelerations read the original sourcetype\'s fields. A compact event '
