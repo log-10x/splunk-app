@@ -590,7 +590,7 @@ def label_rule(key):
 # The text of a labelled compact event (log10x-format: "~(" and the template id).
 LABELLED = '^~\\('
 # The text of a marked labelled compact event: "!" after the template id. Splunk keeps the mark only on an event whose
-# original sourcetype the lookups list, and writes each of its pairs as an indexed field (transforms.conf [tenxi-contract]).
+# original sourcetype [tenxi-contract] lists, and writes each of its pairs as an indexed field.
 MARKED = '^~\\([A-Za-z0-9]{10}!'
 
 

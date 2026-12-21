@@ -168,21 +168,12 @@ class TestTheGeneratedRules:
 		assert transforms.get('tenxi-gate', 'STOP_PROCESSING_IF') == 'NOT match(_raw, "^~[(][A-Za-z0-9]{10}!")'
 		assert transforms.get('tenxi-quoted-gate', 'STOP_PROCESSING_IF') == 'isnull(tenx_q)'
 
-	def test_the_contract_rule_removes_the_mark_unless_a_lookup_lists_the_original_sourcetype(self):
-		import csv
+	def test_the_contract_rule_removes_the_mark_unless_it_lists_the_original_sourcetype(self):
 		from support.labelled import conf
 		transforms = conf('transforms.conf')
-		key = 'json_object("sourcetype", coalesce(mvindex(tenx_sourcetype, 0), ""))'
 		assert transforms.get('tenxi-contract', 'INGEST_EVAL') == (
-			'_raw:=if(match(_raw, "^(~[(][A-Za-z0-9]{10})!") AND coalesce('
-			'json_extract(lookup("tenx_indexed_sourcetypes_site", %s, json_array("indexed")), "indexed"), '
-			'json_extract(lookup("tenx_indexed_sourcetypes", %s, json_array("indexed")), "indexed"), "0")!="1", '
-			'replace(_raw, "^(~[(][A-Za-z0-9]{10})!", "\\1"), _raw)' % (key, key))
-		assert transforms.get('tenx_indexed_sourcetypes', 'filename') == 'tenx_indexed_sourcetypes.csv'
-		assert transforms.get('tenx_indexed_sourcetypes_site', 'filename') == 'tenx_indexed_sourcetypes.csv'
-		with open(os.path.join(ROOT, 'tenx-for-splunk', 'lookups', 'tenx_indexed_sourcetypes.csv'), encoding='utf-8') as f:
-			rows = list(csv.reader(f))
-		assert rows == [['sourcetype', 'indexed']] + [[s, '1'] for s in ('_json', 'csv', 'psv', 'tsv', 'iis', 'exchange')]
+			'_raw:=if(match(_raw, "^(~[(][A-Za-z0-9]{10})!") AND NOT in(coalesce(mvindex(tenx_sourcetype, 0), ""), '
+			'"_json", "csv", "psv", "tsv", "iis", "exchange"), replace(_raw, "^(~[(][A-Za-z0-9]{10})!", "\\1"), _raw)')
 
 	def test_only_the_ruleset_stops_processing_and_it_sorts_after_any_other_ruleset(self):
 		from support.labelled import conf

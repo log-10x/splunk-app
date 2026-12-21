@@ -191,7 +191,7 @@ class IndexedRules(object):
 	"""
 	The index-time label class and ruleset of the compact sourcetype, applied as Splunk applies index-time transforms
 	while it parses a compact event: the class, then the ruleset, each transform in the order they name it. The contract
-	rule keeps the mark of an event whose original sourcetype the lookups list (listed) and removes it from any other.
+	rule keeps the mark of an event whose original sourcetype it lists (listed) and removes it from any other.
 	STOP_PROCESSING_IF ends the class for an
 	event when true: the gate for a text that is not a marked labelled event, the quote gate when no tenx_q was
 	written. FORMAT name::$N writes group N of the first match, an empty value where the group took no part in it, and

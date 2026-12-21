@@ -1347,10 +1347,8 @@ labelled template). Index-time rules give a marked event its fields as indexed f
 sourcetype indexes its fields as a raw event does, so `tstats` reads them as it reads the fields a JSON
 source indexes with `INDEXED_EXTRACTIONS = json`: the class `TRANSFORMS-tenxl` on `tenx_encoded`. They run
 where Splunk parses the compact events, on an indexer or a heavy forwarder, whatever sourcetype the event
-is then indexed under. The first transform of the class, `tenxi-contract`, looks up the first value of
-`tenx_sourcetype` and removes the mark unless the lookups give it `indexed=1`. The site lookup,
-`tenx_indexed_sourcetypes_site`, decides a sourcetype it lists; the shipped lookup,
-`lookups/tenx_indexed_sourcetypes.csv`, decides any other (see
+is then indexed under. The first transform of the class, `tenxi-contract`, removes the mark unless the
+first value of `tenx_sourcetype` is one of the sourcetypes it lists (see
 [Indexed Fields by Sourcetype](#indexed-fields-by-sourcetype)). An event whose mark is removed
 gets its fields at search time and indexes no pair. Each field is read from the event text, which
 Splunk stores as the Receiver wrote it, without the mark where `tenxi-contract` removed it. Each REGEX of the class requires the mark, so an unmarked event fails at its first
@@ -1404,38 +1402,27 @@ the app does not know. The check fails when compact events of an original source
 
 #### Indexed Fields by Sourcetype
 
-The shipped lookup, `lookups/tenx_indexed_sourcetypes.csv`, lists the sourcetypes whose labelled events
-take indexed fields: `_json`, `csv`, `psv`, `tsv`, `iis` and `exchange`, the sourcetypes Splunk ships with
-`INDEXED_EXTRACTIONS`. To index the fields of another sourcetype, or to stop indexing those of a shipped
-one, a site keeps its own CSV file, which an upgrade of the app leaves in place. The file is in place on
-every instance before the line that names it, in this order:
+The rule `tenxi-contract` in `default/transforms.conf` lists the sourcetypes whose labelled events take
+indexed fields: `_json`, `csv`, `psv`, `tsv`, `iis` and `exchange`, the sourcetypes Splunk ships with
+`INDEXED_EXTRACTIONS`. The list is part of the rule, so the `_indexers` package carries it. To index the
+fields of another sourcetype, or to stop indexing those of a listed one:
 
-1. Write the file, `tenx_indexed_sourcetypes_site.csv`, with the header `sourcetype,indexed` and a row
-   for each sourcetype, `indexed` 1 to index its fields or 0 not to, such as `my_kv_sourcetype,1`, in the
-   `lookups` folder of an app the site owns whose lookups are shared with every app (`export = system` in
-   its `metadata/local.meta`).
-2. Install that app on the indexers and heavy forwarders that parse the compact events and on the search
-   heads.
-3. On the same instances, point the site lookup at the file in `local/transforms.conf` of this app, and
-   restart the indexers and heavy forwarders:
-
-   ```
-   [tenx_indexed_sourcetypes_site]
-   filename = tenx_indexed_sourcetypes_site.csv
-   ```
-
-4. For a sourcetype set to 0, add its `REPORT-000tenxl` line to `local/props.conf` on the search heads,
-   as in setup step 4, so that its fields are read at search time:
+1. On the indexers and heavy forwarders that parse the compact events and on the search heads, copy the
+   `[tenxi-contract]` stanza to `local/transforms.conf` of this app and change the list in its `in(...)`,
+   such as `"_json", "csv", "psv", "tsv", "iis", "exchange", "my_kv_sourcetype"`. Restart the indexers
+   and heavy forwarders.
+2. For a sourcetype taken off the list, add its `REPORT-000tenxl` line to `local/props.conf` on the search
+   heads, as in setup step 4, so that its fields are read at search time:
 
    ```
    [_json]
    REPORT-000tenxl = tenxl, tenxl-2, tenxl-any
    ```
 
-An upgrade replaces the app's `default` and `lookups` folders and keeps its `local` folder and the
-site's app. Check 9 of the Health page names each sourcetype of compact events whose props index its
-fields with `INDEXED_EXTRACTIONS` and that neither lookup lists, with the row to add. An XML extraction
-such as the Windows add-on's `XMLKV-WINEVT` indexes fields only with
+An upgrade replaces the app's `default` folder and keeps its `local` folder, so the site's stanza stays in
+place; compare it with the new default stanza after an upgrade. Check 9 of the Health page names each
+sourcetype of compact events whose props index its fields with `INDEXED_EXTRACTIONS` and that the rule does
+not list. An XML extraction such as the Windows add-on's `XMLKV-WINEVT` indexes fields only with
 `XML_INDEXED_EXTRACTIONS_PIPELINE = typing`; under its default, `-`, the fields are read at search time.
 
 ### Raw Events from Before the Receiver
