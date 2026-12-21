@@ -111,8 +111,10 @@ class TestDashboardsFindCompactEvents:
 		assert bnf.get('tx-command', 'usage') == 'private' and bnf.get('tenxsearch-command', 'usage') == 'private'
 
 	def test_every_compact_panel_reads_the_macro(self):
+		# Health checks 8 and 9 count compact events by original sourcetype in every index.
 		for f in ('tenx_overview.xml', 'tenx_health.xml'):
 			compact = [q for q in event_queries(f) if 'inputlookup' not in q and 'index=_internal' not in q
+					   and not q.startswith('| tstats count as seen where index=* tenx_sourcetype::* by tenx_sourcetype |')
 					   and 'sourcetype=tenx_dml' not in q and not q.lstrip().startswith('| rest ')
 					   and q.strip() not in ('`tenx-compact-index-searches`', '| `tenx-compact-index-lines` | stats sum(compact_index_lines) as n | fillnull value=0 n')]
 			assert compact, f
@@ -165,6 +167,16 @@ class TestSplunkbaseListingRules:
 		assert m['info']['id']['version'] == conf('app.conf').get('id', 'version')
 		assert m['targetWorkloads'] == ['_search_heads', '_indexers']
 		assert '_distributed' in m['supportedDeployments'] and '_search_head_clustering' in m['supportedDeployments']
+
+	def test_no_index_time_rule_reads_a_lookup(self):
+		# slim partition gives a lookup's filename to the search heads and leaves lookups/ out of the _indexers
+		# package, and an index-time lookup with no file drops the event.
+		props, transforms = conf('props.conf'), conf('transforms.conf')
+		rules = {n.strip() for s in props.sections() for k in props.options(s)
+				 if k.startswith(('TRANSFORMS-', 'RULESET-')) for n in props.get(s, k).split(',')}
+		assert 'tenxi-contract' in rules and 'tenx-record-unwrap' in rules
+		readers = sorted(n for n in rules if re.search(r'\blookup\(', transforms.get(n, 'INGEST_EVAL', fallback='')))
+		assert readers == []
 
 	def test_scripts_find_their_libraries_next_to_themselves(self):
 		# An app pushed in an indexer cluster's bundle lives in etc/peer-apps, not etc/apps.

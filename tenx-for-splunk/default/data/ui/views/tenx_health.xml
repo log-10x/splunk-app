@@ -183,7 +183,7 @@
     <panel>
       <title>9. Source types indexed raw whose compact events index no fields</title>
       <search id="indexed">
-        <query>| tstats count as seen where index=* tenx_sourcetype::* by tenx_sourcetype | append [| rest splunk_server=* /servicesNS/-/-/configs/conf-props count=0 f=title f=INDEXED_EXTRACTIONS f=XML_INDEXED_EXTRACTIONS_PIPELINE | where len(INDEXED_EXTRACTIONS)&gt;0 AND (NOT match(INDEXED_EXTRACTIONS, "^(?i)xmlkv") OR XML_INDEXED_EXTRACTIONS_PIPELINE=="typing") | eval tenx_sourcetype=title, raw_indexed=1 | fields tenx_sourcetype raw_indexed] | append [| inputlookup tenx_indexed_sourcetypes_site | eval tenx_sourcetype=sourcetype, site=indexed | fields tenx_sourcetype site] | append [| inputlookup tenx_indexed_sourcetypes | eval tenx_sourcetype=sourcetype, shipped=indexed | fields tenx_sourcetype shipped] | stats sum(seen) as seen, max(raw_indexed) as raw_indexed, first(site) as site, first(shipped) as shipped by tenx_sourcetype | where seen&gt;0 AND raw_indexed==1 AND coalesce(site, shipped, "0")!="1" | eval "Row to add to the site lookup"=tenx_sourcetype.",1" | rename tenx_sourcetype as "Original sourcetype" | table "Original sourcetype" "Row to add to the site lookup"</query>
+        <query>| tstats count as seen where index=* tenx_sourcetype::* by tenx_sourcetype | append [| rest splunk_server=* /servicesNS/-/-/configs/conf-props count=0 f=title f=INDEXED_EXTRACTIONS f=XML_INDEXED_EXTRACTIONS_PIPELINE | where len(INDEXED_EXTRACTIONS)&gt;0 AND (NOT match(INDEXED_EXTRACTIONS, "^(?i)xmlkv") OR XML_INDEXED_EXTRACTIONS_PIPELINE=="typing") | eval tenx_sourcetype=title, raw_indexed=1 | fields tenx_sourcetype raw_indexed] | stats sum(seen) as seen, max(raw_indexed) as raw_indexed by tenx_sourcetype | append [| rest splunk_server=local /servicesNS/nobody/tenx-for-splunk/configs/conf-transforms/tenxi-contract count=0 f=INGEST_EVAL | fields INGEST_EVAL] | eventstats first(INGEST_EVAL) as rule | where seen&gt;0 AND raw_indexed==1 AND NOT like(coalesce(rule, ""), "%\"".tenx_sourcetype."\"%") | rename tenx_sourcetype as "Original sourcetype" | table "Original sourcetype"</query>
         <earliest>$t.earliest$</earliest>
         <latest>$t.latest$</latest>
         <done>
@@ -204,7 +204,7 @@
         <option name="useColors">1</option>
         <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
         <option name="rangeValues">[0.5]</option>
-        <option name="underLabel">should be 0; source types whose props index fields with INDEXED_EXTRACTIONS and that the indexed-sourcetypes lookups do not list (README, Labelled Compact Events)</option>
+        <option name="underLabel">should be 0; source types whose props index fields with INDEXED_EXTRACTIONS and that [tenxi-contract] does not list (README, Indexed Fields by Sourcetype)</option>
       </single>
     </panel>
     <panel depends="$show_replay$">

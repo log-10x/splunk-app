@@ -93,11 +93,11 @@ IX_ANY_RULE = 'tenxi-any'
 # processing of an event that is not marked (tenxi-gate) or holds no such pair (tenxi-quoted-gate).
 IX_QUOTED_RULE = 'tenxi-quoted'
 # The first transform of the class removes the mark from an event whose original sourcetype does not index fields when
-# sent raw, so no later rule writes its pairs. The site lookup decides a sourcetype it lists; the shipped lookup decides
-# any other. transforms.conf points the site lookup at the shipped file until a site points it at its own.
+# sent raw, so no later rule writes its pairs. It keeps the mark for the sourcetypes Splunk ships with
+# INDEXED_EXTRACTIONS, named in the rule itself: the _indexers package of slim partition carries no lookup file, and
+# an index-time lookup with no file drops the event. A site changes the list in local/transforms.conf.
 IX_CONTRACT_RULE = 'tenxi-contract'
-SHIPPED_LOOKUP = 'tenx_indexed_sourcetypes'
-SITE_LOOKUP = 'tenx_indexed_sourcetypes_site'
+INDEXED_SOURCETYPES = ('_json', 'csv', 'psv', 'tsv', 'iis', 'exchange')
 IX_RULESET = 'RULESET-~tenxl'
 IX_GATE = 'tenxi-gate'
 IX_CLEAN_RULE = 'tenxi-clean'
@@ -335,12 +335,11 @@ def gate_condition():
 
 
 def contract_expr():
-	"""Removes the mark unless the lookups give the event's original sourcetype indexed=1."""
-	key = 'json_object("sourcetype", coalesce(mvindex(tenx_sourcetype, 0), ""))'
-	listed = ', '.join('json_extract(lookup("%s", %s, json_array("indexed")), "indexed")' % (l, key)
-		for l in (SITE_LOOKUP, SHIPPED_LOOKUP))
+	"""Removes the mark unless the event's original sourcetype is one of INDEXED_SOURCETYPES."""
+	listed = ', '.join('"%s"' % s for s in INDEXED_SOURCETYPES)
 	head = '^(~[(][A-Za-z0-9]{10})%s' % MARK_CHAR
-	return '_raw:=if(match(_raw, "%s") AND coalesce(%s, "0")!="1", replace(_raw, "%s", "\\1"), _raw)' % (head, listed, head)
+	return ('_raw:=if(match(_raw, "%s") AND NOT in(coalesce(mvindex(tenx_sourcetype, 0), ""), %s), replace(_raw, "%s", "\\1"), _raw)'
+		% (head, listed, head))
 
 
 def quoted_regex():
