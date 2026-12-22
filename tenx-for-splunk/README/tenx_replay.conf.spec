@@ -109,7 +109,7 @@ counted = <JSON object>
   record made with another tenx-events definition is not used.
 
 state = <digest>|<empty>
-* A digest of what the last rebuild read and of the tenx_replay.conf stanzas and replay
+* A digest of what the last rebuild read, of the code that made it and of the tenx_replay.conf stanzas and replay
   macros it left written. `| tenxreplay skip_unchanged=true` ("Rebuild Field Replay") rebuilds
   nothing while what it reads gives the same digest. Empty when the rebuild's `outcome`
   differs from the one recorded before it, so the next run rebuilds.
@@ -122,3 +122,7 @@ whole_read = <epoch seconds>
 * When a rebuild by index time last completed over the compact events of every index time.
   While this is unset and no sourcetype has a stanza, a rebuild by index time reads the compact
   events of every index time.
+
+builder = <digest>
+* A digest of the app code that made the last rebuild. After an app upgrade that changes that code,
+  the next scheduled run rebuilds.

@@ -362,6 +362,8 @@ class TenxSearchCommandBase(GeneratingCommand):
 					for field in regenerated_fields:
 						result.pop(field, None)
 
+					# The record writer takes a chunk's columns from its first record and custom_fields.
+					self._record_writer.custom_fields.update(result)
 					yield as_written(result)
 
 			finished = True
