@@ -237,6 +237,23 @@ class TenxReplayCommand(GeneratingCommand):
 	def _ns(self, path):
 		return '/servicesNS/nobody/%s/%s' % (APP_NAME, path)
 
+	def _create(self, conf, name, content):
+		"""Creates a stanza of `conf`, or updates it when another run has created it since this one listed them (409)."""
+		try:
+			self._rest(self._ns('configs/conf-%s' % conf), dict(content, name=name))
+		except urllib.error.HTTPError as e:
+			if e.code != 409:
+				raise
+			self._rest(self._ns('configs/conf-%s/%s' % (conf, urllib.parse.quote(name, safe=''))), dict(content))
+
+	def _delete(self, path):
+		"""Deletes a stanza; one that another run has deleted (404) is left as it is."""
+		try:
+			self._rest(path, method='DELETE')
+		except urllib.error.HTTPError as e:
+			if e.code != 404:
+				raise
+
 	def _oneshot(self, search, earliest, latest):
 		# latest None: no end, so events dated in the future are read too ('now' leaves them out).
 		data = {'search': search, 'exec_mode': 'oneshot', 'count': '0', 'earliest_time': earliest}
@@ -434,7 +451,7 @@ class TenxReplayCommand(GeneratingCommand):
 		"""Records in [tenx:sampled] the pairs sampled and when the run began."""
 		want = {'pairs': ','.join(sorted(pairs)), 'began': '%d' % int(began)}
 		if have is None:
-			self._rest(self._ns('configs/conf-%s' % CONF), dict(want, name=builder.SAMPLED_STANZA))
+			self._create(CONF, builder.SAMPLED_STANZA, want)
 		else:
 			self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.SAMPLED_STANZA, safe=''))), want)
 
@@ -448,7 +465,7 @@ class TenxReplayCommand(GeneratingCommand):
 				self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.SAMPLED_STANZA, safe=''))),
 						   {builder.COUNTED_KEY: want})
 			else:
-				self._rest(self._ns('configs/conf-%s' % CONF), {'name': builder.SAMPLED_STANZA, builder.COUNTED_KEY: want})
+				self._create(CONF, builder.SAMPLED_STANZA, {builder.COUNTED_KEY: want})
 		except Exception as e:
 			self.logger.warning("tenxreplay: could not record the indexed field names counted (%s); the next run counts "
 								"from the last record", e)
@@ -720,18 +737,12 @@ class TenxReplayCommand(GeneratingCommand):
 		# A unit no-op past replay_unit_grace_days, or past the cap on no-op units, is deleted, so
 		# local/macros.conf does not grow with every tenx_sourcetype value ever seen.
 		for name in delete:
-			self._rest(self._macro_path(name), method='DELETE')
+			self._delete(self._macro_path(name))
 			changed.append('-' + name)
 			del existing[name]
 		for name, definition in sorted(want.items()):
 			if name not in existing:
-				try:
-					self._rest(self._ns('configs/conf-macros'), {'name': name, 'definition': definition})
-				except urllib.error.HTTPError as e:
-					if e.code != 409:
-						raise
-					# It exists after all (the listing missed it): update it instead.
-					self._rest(self._macro_path(name), {'definition': definition})
+				self._create('macros', name, {'definition': definition})
 				self._share(name)
 				changed.append(name)
 				continue
@@ -753,9 +764,9 @@ class TenxReplayCommand(GeneratingCommand):
 		if have is None:
 			if not want:
 				return []
-			self._rest(self._ns('configs/conf-%s' % CONF), {'name': builder.NOCARRIER_STANZA, 'indexes': want})
+			self._create(CONF, builder.NOCARRIER_STANZA, {'indexes': want})
 		elif not want:
-			self._rest(path, method='DELETE')
+			self._delete(path)
 		elif str(have.get('indexes', '') or '') != want:
 			self._rest(path, {'indexes': want})
 		else:
@@ -808,10 +819,10 @@ class TenxReplayCommand(GeneratingCommand):
 			return []
 		path = self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.RETIRED_STANZA, safe='')))
 		if exists and (not want or set(had) - set(want)):
-			self._rest(path, method='DELETE')
+			self._delete(path)
 			exists = False
 		if want and not exists:
-			self._rest(self._ns('configs/conf-%s' % CONF), dict(want, name=builder.RETIRED_STANZA))
+			self._create(CONF, builder.RETIRED_STANZA, want)
 		elif want:
 			self._rest(path, dict((k, v) for k, v in want.items() if had.get(k) != v))
 		return ['retired']
@@ -829,12 +840,12 @@ class TenxReplayCommand(GeneratingCommand):
 		path = self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.PLAN_STANZA, safe='')))
 		if selection is None:
 			if have is not None:
-				self._rest(path, method='DELETE')
+				self._delete(path)
 				return ['-' + builder.PLAN_STANZA]
 			return []
 		want = {'generation': selection[0], 'rules': json.dumps(selection[1], separators=(',', ':'))}
 		if have is None:
-			self._rest(self._ns('configs/conf-%s' % CONF), dict(want, name=builder.PLAN_STANZA))
+			self._create(CONF, builder.PLAN_STANZA, want)
 		elif any(str(have.get(k, '')) != v for k, v in want.items()):
 			self._rest(path, want)
 		else:
@@ -937,7 +948,7 @@ class TenxReplayCommand(GeneratingCommand):
 			if st in renamed or (have or {}).get(builder.RENAMED_KEY) == '1':
 				want[builder.RENAMED_KEY] = '1'
 			if have is None:
-				self._rest(self._ns('configs/conf-%s' % CONF), dict(want, name=st))
+				self._create(CONF, st, want)
 				changed.append(st)
 				self.rewrite_changed.append(st)
 			elif any(have.get(k, '') != v for k, v in want.items()):
@@ -957,11 +968,10 @@ class TenxReplayCommand(GeneratingCommand):
 			# No compact event carries tenx_sourcetype: no list, so with field_narrowing = true no
 			# field comparison restricts the prefilter.
 			if have is not None:
-				self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.NARROWING_STANZA, safe=''))),
-						   method='DELETE')
+				self._delete(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.NARROWING_STANZA, safe=''))))
 				changed.append('-' + builder.NARROWING_STANZA)
 		elif have is None:
-			self._rest(self._ns('configs/conf-%s' % CONF), {'name': builder.NARROWING_STANZA, 'fields_not_in_text': want})
+			self._create(CONF, builder.NARROWING_STANZA, {'fields_not_in_text': want})
 			changed.append(builder.NARROWING_STANZA)
 		elif have.get('fields_not_in_text', '') != want:
 			self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.NARROWING_STANZA, safe=''))),
@@ -970,7 +980,7 @@ class TenxReplayCommand(GeneratingCommand):
 		for st in existing:
 			if st not in infos and st not in ('default', builder.NARROWING_STANZA, builder.RETIRED_STANZA,
 															  builder.NOCARRIER_STANZA, builder.PLAN_STANZA, builder.SAMPLED_STANZA):
-				self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(st, safe=''))), method='DELETE')
+				self._delete(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(st, safe=''))))
 				changed.append('-' + st)
 				self.rewrite_changed.append('-' + st)
 		return changed
@@ -1034,7 +1044,7 @@ class TenxReplayCommand(GeneratingCommand):
 			have = dict((e.get('name'), e.get('content') or {})
 						for e in self._rest(self._ns('configs/conf-%s?count=0' % CONF)).get('entry', []))
 			if builder.SAMPLED_STANZA not in have:
-				self._rest(self._ns('configs/conf-%s' % CONF), dict(want, name=builder.SAMPLED_STANZA))
+				self._create(CONF, builder.SAMPLED_STANZA, want)
 			elif whole or have[builder.SAMPLED_STANZA].get(BUILDER_KEY) != BUILDER:
 				self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.SAMPLED_STANZA, safe=''))), want)
 		except Exception as e:
