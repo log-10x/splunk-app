@@ -101,6 +101,7 @@ cmd = tx.TxCommand()
 cmd._metadata = types.SimpleNamespace(searchinfo=types.SimpleNamespace(
 	raw_args=['index=c', 'sourcetype=tenx_encoded'], args=[], sid='top', username='admin', app='search',
 	splunkd_uri='https://127.0.0.1:8089', session_key='key'))
+cmd._record_writer = types.SimpleNamespace(custom_fields=set())
 cmd.write_error = lambda m, *a: None
 cmd.write_warning = lambda m, *a: None
 print(json.dumps(list(cmd.generate())))
