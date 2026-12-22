@@ -530,7 +530,7 @@ Correlation searches, risk rules and data models read only what Splunk has index
 | **Template Store Integrity and Template Store Writes** | The template text of each stored template against the template records in the index, an alert run daily; and the writes to the store, a report run by hand |
 | **Recompile Compiled Alerts Search** | Runs `tenxrecompile` every 15 minutes, and after a Consume KV run that stores a new template |
 | **Compile Scheduled Searches Search** | Runs `tenxcompile` every 15 minutes once it is scheduled; ships unscheduled |
-| **Rebuild Field Replay Searches** | Run `tenxreplay` every hour, and every five minutes for sourcetypes not yet covered |
+| **Rebuild Field Replay Searches** | Run `tenxreplay` every hour, and every five minutes for sourcetypes not yet covered and after an app upgrade |
 | **Labelled Field Check Search** | Runs `tenxlabelcheck` daily at 05:41 and alerts when a sourcetype fails |
 | **Overview Page** | Compact events, volume saved and reduction per source |
 | **Health Page** | Checks that events arrive, templates are stored, the latest 2,000 compact events expand and each original sourcetype has its field replay, with the last Labelled Field Check result |

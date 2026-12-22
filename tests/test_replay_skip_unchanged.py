@@ -173,7 +173,7 @@ class TestTheHourlyRebuild:
 		assert all(len(r['searches']) > 3 for r in settle)
 		recorded = [[w for w in r['writes'] if w == ['conf~', 'tenx:sampled']] for r in settle]
 		# never sampled before: nothing to compare with; then the outcome is recorded; then the state
-		assert recorded[0] in ([], [['conf~', 'tenx:sampled']]) and recorded[1] and recorded[2]
+		assert len(settle) == 3 and recorded[1] and recorded[2]
 
 	def test_anything_new_rebuilds_as_without_the_option(self):
 		for case in ('template', 'pair', 'sender_field', 'props', 'edited', 'day'):

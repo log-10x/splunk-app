@@ -1227,8 +1227,8 @@ class TenxReplayCommand(GeneratingCommand):
 				self._recompile_alerts()
 				self.error_exit(e, "tenxreplay: could not write the %s macro (%s)." % (MACRO, e))
 				return
-			self._recompile_alerts()
 			self._record_rebuild(now, self.by_index_time and self.index_range is None)
+			self._recompile_alerts()
 			if state is not None:
 				self._record_state(state, digest([sorted(map(list, rejected)), sorted(failed), bool(self.tx_extract_failed)]))
 		self.logger.info("tenxreplay: %d sourcetypes, %d steps, written %s, warnings %s",
