@@ -62,6 +62,39 @@ for name, raw_args in (('empty', []), ('blank', ['  '])):
 	rows = list(cmd.generate())
 	out[name] = {'rows': len(rows), 'errors': errors}
 
+# A search whose first event lacks a field of a later one, written by the vendored SDK's record writer.
+import csv, io
+from splunklib.searchcommands.internals import RecordWriterV2
+import tenx_search_builder, tenx_search_manager
+
+EVENTS = [{'_raw': 'a', 'source': 'A'}, {'_raw': 'b', 'source': 'B', 'zz': ['1', '2']},
+		  {'_raw': 'c', 'source': 'C', 'kubernetes.pod_name': 'pod-1'}]
+
+class Manager:
+	def __init__(self, **kw): pass
+	def get_search_job_details(self, sid): return {'eventCount': len(EVENTS)}
+	def create_search_job(self, data): return 'nested'
+	def poll_for_job_end(self, *a, **kw): return tenx_search_manager.JobState.SUCCESS
+	def get_search_results(self, sid, params, transformed=False):
+		return {'results': [dict(e) for e in EVENTS[params['offset']:params['offset'] + params['count']]]}
+
+tenx_util.get_tenx_config = lambda **kw: {}
+tenx_util.ServerConnection = lambda **kw: None
+tenx_search_manager.TenxSearchManager = Manager
+tenx_search_builder.TenxSearchBuilder = lambda **kw: types.SimpleNamespace(build=lambda s: types.SimpleNamespace(
+	resolved=s, state=tenx_search_builder.ResolvedState.SUCCESS, engaged=True))
+tenx_search_builder.compact_probe = lambda *a: (None, None)
+
+cmd = command(['index=x'])
+cmd._metadata.searchinfo.__dict__.update(username='u', app='a', sid='outer')
+written = io.BytesIO()
+cmd._record_writer = RecordWriterV2(written)
+cmd._execute_chunk_v2(cmd.generate(), None)
+cmd._record_writer.write_chunk(finished=True)
+head, _, rest = written.getvalue().partition(b'\n')
+body = rest[int(head.split(b',')[1]):].decode()
+out['mixed'] = list(csv.DictReader(io.StringIO(body, newline='')))
+
 print(json.dumps(out))
 '''
 
@@ -101,6 +134,13 @@ class TestTxCommand:
 			assert child()[name]['rows'] == 0
 			assert len(child()[name]['errors']) == 1
 			assert 'no search was given' in child()[name]['errors'][0]
+
+
+	def test_a_field_the_first_event_lacks_is_returned(self):
+		a, b, c = child()['mixed']
+		assert (c['source'], c['kubernetes.pod_name']) == ('C', 'pod-1')
+		assert b['__mv_zz'] == '$1$;$2$'
+		assert a['kubernetes.pod_name'] == a['zz'] == b['kubernetes.pod_name'] == ''
 
 
 class TestTxRegistration:

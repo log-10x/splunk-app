@@ -81,6 +81,39 @@ for _ in range(2):
 out['day'] = both(fake, shift=86400)
 out['quiet_after'] = hourly(fake, shift=86400)
 
+# other code writes the text: the rebuilt macro has a step more
+for _ in range(2):
+	hourly(fake, shift=86400)
+built, tenxreplay.BUILDER = tenxreplay.BUILDER, 'other code'
+written = tenxreplay.builder.extract_steps
+tenxreplay.builder.extract_steps = lambda *a, **k: written(*a, **k) + ['eval tenx_next=null()']
+only_new = copy.deepcopy(fake)
+# a record that names no code, as well as one that names other code
+unnamed = copy.deepcopy(fake)
+unnamed.conf['tenx:sampled'].pop('builder')
+
+def check(fake):
+	cmd = tenxreplay.TenxReplayCommand()
+	cmd._metadata = types.SimpleNamespace(searchinfo=types.SimpleNamespace(
+		username='splunk-system-user', splunkd_uri='https://127.0.0.1:8089', session_key='key',
+		earliest_time='-10m', latest_time='now'))
+	cmd._apply, cmd._only_new, cmd._lookback, cmd._by_index_time = True, True, '-7d', True
+	cmd._rest = fake.rest
+	fake.searches, fake.writes = [], []
+	rows = list(cmd.generate())
+	return {'warnings': rows[0]['warnings'], 'writes': fake.writes, 'has_step': 'tenx_next' in fake.macros['tenx-replay'],
+			'builder': fake.conf['tenx:sampled'].get('builder')}
+
+had_step = 'tenx_next' in fake.macros['tenx-replay']
+out['builder'] = both(fake, shift=86400)
+out['builder_step'] = [had_step, 'tenx_next' in fake.macros['tenx-replay']]
+for _ in range(2):
+	hourly(fake, shift=86400)
+out['builder_quiet'] = hourly(fake, shift=86400)
+out['check'] = [check(only_new), check(only_new)]
+out['check_unnamed'] = [check(unnamed), check(unnamed)]
+tenxreplay.BUILDER, tenxreplay.builder.extract_steps = built, written
+
 def record(have, outcome):
 	cmd = tenxreplay.TenxReplayCommand()
 	writes = []
@@ -160,6 +193,43 @@ class TestTheHourlyRebuild:
 		assert any('"~h new"' in s for s in out['template'][0]['searches'])
 		assert any('index=sy tenx_sourcetype::XmlWinEventLog' in s for s in out['pair'][0]['searches'])
 		assert ['macro~', 'tenx-extract'] in out['edited'][0]['writes']
+
+
+DIGESTS = r'''
+path = %r
+d = []
+for text in ('a = 1', 'a = 1', 'a = 2'):
+	with open(path, 'w') as f:
+		f.write(text)
+	d.append(tenxreplay.source_digest([path]))
+bin_dir = os.path.join(root, 'tenx-for-splunk', 'bin')
+d.append(tenxreplay.BUILDER == tenxreplay.source_digest([os.path.join(bin_dir, n) for n in (
+	'tenxreplay.py', 'tenx_replay_builder.py', 'tenx_replay_plan.py')]))
+print(json.dumps(d))
+'''
+
+
+class TestAnUpgrade:
+	def test_the_hourly_rebuild_runs_when_the_code_that_writes_the_replay_changed(self):
+		out = run()
+		skip, plain = out['builder']
+		assert skip['rows'] == plain['rows'] and ['macro~', 'tenx-replay'] in skip['writes']
+		assert out['builder_step'] == [False, True]
+		assert out['builder_quiet']['writes'] == []
+
+	def test_the_five_minute_check_rebuilds_once_when_that_code_changed(self):
+		for case in ('check', 'check_unnamed'):
+			first, second = run()[case]
+			assert ['macro~', 'tenx-replay'] in first['writes'] and first['has_step'], case
+			assert first['builder'] == 'other code', case
+			assert second['writes'] == [], case
+			assert second['warnings'] == ['every original sourcetype and source in this time range is covered'], case
+
+	def test_the_digest_follows_the_source_of_the_builder(self, tmp_path):
+		from test_replay_coverage_record import child_run
+		first, again, changed, current = child_run(DIGESTS % str(tmp_path / 'x.py'))
+		assert first == again != changed
+		assert current
 
 
 class TestTheRecord:
