@@ -6,8 +6,9 @@ Tenx Replay Command
     | tenxreplay apply=false  report what it would write, and write nothing
     | tenxreplay by_index_time=true  the time range is when the compact events were indexed,
                                      whatever their event dates (the saved searches)
-    | tenxreplay skip_unchanged=true rebuild only when something it reads changed since the
-                                     last rebuild run this way (the hourly saved search)
+    | tenxreplay skip_unchanged=true rebuild only when something it reads, or the code that
+                                     rebuilds, changed since the last rebuild run this way
+                                     (the hourly saved search)
     | tenxreplay full=true  count the indexed field names over every compact event, with the
                             lexicons of every bucket, and drop those no compact event carries any longer
 
@@ -55,12 +56,12 @@ anything is written. Nothing is written when the result is unchanged. One row pe
 sourcetype is returned. The "Rebuild Field Replay" saved search runs it hourly with skip_unchanged:
 one tstats of the compact events, one walklex over the buckets that hold events of the last 7
 days and reads of each sender's newest event, over the seconds of those events alone, with
-REST reads of the template store and the configuration, give a digest of what a rebuild reads and leaves written; when it equals the one the last rebuild recorded, nothing is rebuilt. A new day always
-rebuilds. "Rebuild Field
+REST reads of the template store and the configuration, give a digest of what a rebuild reads and leaves written; when it equals the one the last rebuild recorded, nothing is rebuilt. A new day, or an app
+upgrade that changes the code that rebuilds, always rebuilds. "Rebuild Field
 Replay When New" runs `| tenxreplay only_new=true` every five minutes over the last ten: one
 tstats and one read of tenx_replay.conf, and a rebuild over the last 7 days only when an
 original sourcetype, or a sourcetype with a source, host or index, appears that the written
-replay does not cover. (The template consumer cannot do this check: a template record holds
+replay does not cover, or the last rebuild was made by other code than this version's. (The template consumer cannot do this check: a template record holds
 only the hash and the template text, not the sourcetype of the events that use it.)
 
 A compiled alert stores the search rewrite's text, which names the replay units for the indexes
@@ -142,6 +143,8 @@ STATE_KEY = 'state'
 OUTCOME_KEY = 'outcome'
 # [tenx:sampled] key: when a rebuild over compact events of every index time last completed (_whole_read).
 WHOLE_READ_KEY = 'whole_read'
+# [tenx:sampled] key: the BUILDER of the last rebuild.
+BUILDER_KEY = 'builder'
 
 
 def json_path(path):
@@ -154,6 +157,20 @@ def json_path(path):
 def digest(value):
 	"""A short stable digest of a JSON value."""
 	return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+
+def source_digest(paths):
+	"""A short stable digest of the content of the files `paths`."""
+	h = hashlib.sha256()
+	for path in paths:
+		with open(path, 'rb') as f:
+			h.update(hashlib.sha256(f.read()).digest())
+	return h.hexdigest()[:32]
+
+
+# The code that writes the replay macros and records. A rebuild made by other code is made again, so an app upgrade
+# that changes the text a rebuild writes takes effect at the next scheduled run.
+BUILDER = source_digest([os.path.abspath(__file__), builder.__file__, builder.plan.__file__])
 
 
 def listed_entries(reply, names=None):
@@ -520,7 +537,7 @@ class TenxReplayCommand(GeneratingCommand):
 		sourcetype) groups of the compact events, with their original sourcetypes and indexes ranked by event count;
 		the indexed field names of the lexicons of their indexes' buckets that hold events of the last
 		SAMPLE_VALID_SECONDS, and the field names of each sender's newest event; the templates stored since the last
-		sample; a digest of the configuration the replay is built from; and the day. None when the templates stored
+		sample; digests of the configuration the replay is built from and of the code that builds it; and the day. None when the templates stored
 		since the last sample cannot be listed. The lexicon and sender names are kept for the rebuild that may
 		follow, which then does not read them again.
 		"""
@@ -552,7 +569,7 @@ class TenxReplayCommand(GeneratingCommand):
 		return {'day': builder.day_of(now), 'by_index_time': bool(self.by_index_time), 'all_time': (earliest, latest) == ALL_TIME,
 				'groups': sorted(groups), 'sourcetypes': ranked(by_st), 'indexes': ranked(by_ix),
 				'lexicon': sorted(self._lexicon_fields(*self._recent(now), indexes=by_ix)), 'senders': sorted(names),
-				'templates': sorted(new), 'config': self._config_digest()}
+				'templates': sorted(new), 'config': self._config_digest(), 'builder': BUILDER}
 
 	def _config_digest(self):
 		"""A digest of the configuration the replay is built from, read over REST as the rebuild reads it."""
@@ -571,6 +588,7 @@ class TenxReplayCommand(GeneratingCommand):
 				content.pop(STATE_KEY, None)
 				content.pop(OUTCOME_KEY, None)
 				content.pop(WHOLE_READ_KEY, None)
+				content.pop(BUILDER_KEY, None)
 			conf.append([e.get('name'), content])
 		macros = listed_entries(self._rest(self._ns('configs/conf-macros?count=0')),
 								lambda n: n.startswith(MACRO) or n == TX_EXTRACT)
@@ -1003,18 +1021,24 @@ class TenxReplayCommand(GeneratingCommand):
 		except Exception:
 			return False
 
-	def _record_whole_read(self, now):
-		"""Records in [tenx:sampled] that this rebuild read compact events of every index time."""
+	def _built_by_this(self):
+		"""True when the last rebuild was made by this code ([tenx:sampled] BUILDER_KEY)."""
+		return self._sampled_record().get(BUILDER_KEY) == BUILDER
+
+	def _record_rebuild(self, now, whole):
+		"""Records in [tenx:sampled] the code that made this rebuild and, when `whole`, that it read every index time."""
+		want = {BUILDER_KEY: BUILDER}
+		if whole:
+			want[WHOLE_READ_KEY] = '%d' % int(now)
 		try:
-			names = [e.get('name') for e in self._rest(self._ns('configs/conf-%s?count=0' % CONF)).get('entry', [])]
-			if builder.SAMPLED_STANZA in names:
-				self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.SAMPLED_STANZA, safe=''))),
-						   {WHOLE_READ_KEY: '%d' % int(now)})
-			else:
-				self._rest(self._ns('configs/conf-%s' % CONF), {'name': builder.SAMPLED_STANZA, WHOLE_READ_KEY: '%d' % int(now)})
+			have = dict((e.get('name'), e.get('content') or {})
+						for e in self._rest(self._ns('configs/conf-%s?count=0' % CONF)).get('entry', []))
+			if builder.SAMPLED_STANZA not in have:
+				self._rest(self._ns('configs/conf-%s' % CONF), dict(want, name=builder.SAMPLED_STANZA))
+			elif whole or have[builder.SAMPLED_STANZA].get(BUILDER_KEY) != BUILDER:
+				self._rest(self._ns('configs/conf-%s/%s' % (CONF, urllib.parse.quote(builder.SAMPLED_STANZA, safe=''))), want)
 		except Exception as e:
-			self.logger.warning("tenxreplay: could not record the rebuild over every index time (%s); the next run reads "
-								"every index time again", e)
+			self.logger.warning("tenxreplay: could not record this rebuild (%s); the next run rebuilds", e)
 
 	def _covered(self):
 		try:
@@ -1047,6 +1071,7 @@ class TenxReplayCommand(GeneratingCommand):
 				seen = [(r[0], r[1]) for r in rows]
 				covered = self._covered()
 				new = builder.uncovered(seen, covered) + builder.uncovered_values(rows, covered)
+				built = self._built_by_this()
 				if self.apply:
 					self._check_indexes(rows)
 					self._recompile_alerts()
@@ -1054,12 +1079,13 @@ class TenxReplayCommand(GeneratingCommand):
 				self.logger.exception("tenxreplay: the coverage check failed")
 				self.error_exit(e, "tenxreplay: could not check what the replay covers (%s); nothing was written." % e)
 				return
-			if not new and not first:
+			if not new and not first and built:
 				yield {'sourcetype': '', 'written': 'indexes recorded' if self.dispatched else 'no change',
 					   'checked': len(seen), 'recompile_dispatched': 'yes' if self.dispatched else 'no',
 					   'warnings': ['every original sourcetype and source in this time range is covered']}
 				return
-			self.logger.info("tenxreplay: not covered %s; rebuilding over %s", new[:20], 'all time' if first else self.lookback)
+			self.logger.info("tenxreplay: not covered %s, built by this version: %s; rebuilding over %s", new[:20], built,
+							 'all time' if first else self.lookback)
 			if first:
 				self.index_range = None
 			elif self.index_range is not None:
@@ -1201,9 +1227,8 @@ class TenxReplayCommand(GeneratingCommand):
 				self._recompile_alerts()
 				self.error_exit(e, "tenxreplay: could not write the %s macro (%s)." % (MACRO, e))
 				return
+			self._record_rebuild(now, self.by_index_time and self.index_range is None)
 			self._recompile_alerts()
-			if self.by_index_time and self.index_range is None:
-				self._record_whole_read(now)
 			if state is not None:
 				self._record_state(state, digest([sorted(map(list, rejected)), sorted(failed), bool(self.tx_extract_failed)]))
 		self.logger.info("tenxreplay: %d sourcetypes, %d steps, written %s, warnings %s",

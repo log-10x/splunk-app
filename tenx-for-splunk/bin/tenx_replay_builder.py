@@ -160,14 +160,17 @@ def extract_steps(as_read=False, indexed=(), attached=None):
 	`extract` (held_steps()).
 
 	attached: {sourcetype flag: indexed fields its compact events carry}, held aside on that
-	sourcetype's replayed events alone (attached_steps()).
+	sourcetype's replayed events alone (attached_steps()). No name is in both `indexed` and `attached`.
 	"""
-	hold, restore = held_steps(indexed, 'isnotnull(%s)' % RST)
-	more, back = attached_steps(attached or {})
+	attached = attached or {}
+	hold, _ = held_steps(indexed, 'isnotnull(%s)' % RST)
+	more, _ = attached_steps(attached)
+	restore = []
 	if hold or more:
 		# Each sourcetype's block stands alone: a foreach inside another with the same placeholders has them
-		# replaced by the outer one.
-		hold, restore = ([block(ANY, hold)] if hold else []) + more, [block(ANY, restore or back)]
+		# replaced by the outer one. One step puts back the fields of both, before the copies are removed.
+		hold = ([block(ANY, hold)] if hold else []) + more
+		restore = [block(ANY, [held_restore(set(indexed).union(*attached.values())), 'fields - %s*' % HELD])]
 	held = ('tenx_hk_raw', '_raw'), ('tenx_hk_st', 'sourcetype'), ('tenx_hk_src', 'source'), ('tenx_hk_host', 'host')
 	hide = ['eval ' + ', '.join('%s=if(isnull(%s), %s, null())' % (h, RST, f) for h, f in held),
 			'eval _raw=if(isnull(%s), "", _raw), ' % RST + ', '.join(
