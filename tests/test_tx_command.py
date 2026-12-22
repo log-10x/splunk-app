@@ -85,23 +85,44 @@ tenx_search_builder.TenxSearchBuilder = lambda **kw: types.SimpleNamespace(build
 	resolved=s, state=tenx_search_builder.ResolvedState.SUCCESS, engaged=True))
 tenx_search_builder.compact_probe = lambda *a: (None, None)
 
-cmd = command(['index=x'])
-cmd._metadata.searchinfo.__dict__.update(username='u', app='a', sid='outer')
-written = io.BytesIO()
-cmd._record_writer = RecordWriterV2(written)
-cmd._execute_chunk_v2(cmd.generate(), None)
-cmd._record_writer.write_chunk(finished=True)
-head, _, rest = written.getvalue().partition(b'\n')
-body = rest[int(head.split(b',')[1]):].decode()
-out['mixed'] = list(csv.DictReader(io.StringIO(body, newline='')))
+import tenxsearch
+
+def written(command_class, events):
+	"""The CSV the command writes for a search with these events."""
+	global EVENTS
+	EVENTS = events
+	cmd = command_class()
+	cmd.search_text = lambda: 'index=x'
+	cmd._metadata = types.SimpleNamespace(searchinfo=types.SimpleNamespace(
+		splunkd_uri='https://127.0.0.1:8089', session_key='key', username='u', app='a', sid='outer'))
+	stream = io.BytesIO()
+	cmd._record_writer = RecordWriterV2(stream)
+	cmd._execute_chunk_v2(cmd.generate(), None)
+	cmd._record_writer.write_chunk(finished=True)
+	head, _, rest = stream.getvalue().partition(b'\n')
+	return rest[int(head.split(b',')[1]):].decode()
+
+def rows(body):
+	return list(csv.DictReader(io.StringIO(body, newline='')))
+
+out['mixed'] = rows(written(tx.TxCommand, EVENTS))
+padded = [{'_raw': v, 'n': '1', 'none': None, 'mv': [v, 'two']} for v in json.loads(sys.argv[3])]
+out['padded'] = []
+for command_class in (tx.TxCommand, tenxsearch.TenxSearchCommand):
+	body = written(command_class, padded)
+	out['padded'].append({'body': body, 'rows': rows(body)})
 
 print(json.dumps(out))
 '''
 
 
+# Texts with white space at an end, and one without
+PADDED = ['  indented line', 'line  ', '\tline', 'line\t', '   ', ' \t ', '  say "a, b"', '  one\n  two', 'plain']
+
+
 def run_child():
 	with tempfile.TemporaryDirectory() as home:
-		result = subprocess.run([sys.executable, '-c', CHILD, ROOT, home],
+		result = subprocess.run([sys.executable, '-c', CHILD, ROOT, home, json.dumps(PADDED)],
 			capture_output=True, text=True, timeout=120)
 
 	assert result.returncode == 0, result.stderr
@@ -141,6 +162,18 @@ class TestTxCommand:
 		assert (c['source'], c['kubernetes.pod_name']) == ('C', 'pod-1')
 		assert b['__mv_zz'] == '$1$;$2$'
 		assert a['kubernetes.pod_name'] == a['zz'] == b['kubernetes.pod_name'] == ''
+
+
+	def test_white_space_at_the_ends_of_a_value_is_written_in_quotes(self):
+		# Splunk drops the white space around a cell without quotes; Python's csv reader keeps it, so the text is read too
+		for command in child()['padded']:
+			assert [r['_raw'] for r in command['rows']] == PADDED
+			for value in PADDED[:-1]:
+				assert '\r\n"%s",' % value.replace('"', '""') in command['body'], value
+			assert '\r\nplain,,1,' in command['body']
+			assert [r['__mv_mv'] for r in command['rows']] == ['$%s$;$two$' % v for v in PADDED]
+			# no value stays an empty cell without quotes
+			assert ',"",' not in command['body'] and all(r['none'] == '' for r in command['rows'])
 
 
 class TestTxRegistration:

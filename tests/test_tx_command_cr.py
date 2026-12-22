@@ -61,7 +61,9 @@ sys.path.insert(0, os.path.join(root, 'tenx-for-splunk', 'lib'))
 sys.path.insert(0, os.path.join(root, 'tenx-for-splunk', 'bin'))
 sys.path.insert(0, os.path.join(root, 'tests', 'support', 'tx_cr_probe', 'bin'))
 
+import io
 import tx, tenx_util, tenx_search_builder, tenx_search_manager
+from splunklib.searchcommands.internals import RecordWriterV2
 from tenx_cr_cases import CASES
 
 EVENTS = [{'_raw': value, 'Message': [value, 'two'], 'case': case, '_cd': '1:2'} for case, value, _ in CASES]
@@ -101,7 +103,7 @@ cmd = tx.TxCommand()
 cmd._metadata = types.SimpleNamespace(searchinfo=types.SimpleNamespace(
 	raw_args=['index=c', 'sourcetype=tenx_encoded'], args=[], sid='top', username='admin', app='search',
 	splunkd_uri='https://127.0.0.1:8089', session_key='key'))
-cmd._record_writer = types.SimpleNamespace(custom_fields=set())
+cmd._record_writer = RecordWriterV2(io.BytesIO())
 cmd.write_error = lambda m, *a: None
 cmd.write_warning = lambda m, *a: None
 print(json.dumps(list(cmd.generate())))

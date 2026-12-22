@@ -101,6 +101,24 @@ def as_written(result):
 	return dict((k, [one(x) for x in v] if isinstance(v, list) else one(v)) for k, v in result.items())
 
 
+def keep_padding(writer):
+	"""
+	Has the SDK's record writer quote the cells of each row that holds a value with white space at its start or
+	end. Splunk drops the white space around a CSV cell without quotes, and the SDK quotes only a cell with a comma,
+	a quote or a line break. An empty cell stays without quotes, as no value.
+	"""
+	write, buffer = writer._writerow, writer._buffer
+
+	def writerow(values):
+		values = list(values)
+		if any(v and v != v.strip() for v in values):
+			buffer.write(','.join('"%s"' % v.replace('"', '""') if v else '' for v in values) + '\r\n')
+		else:
+			write(values)
+
+	writer._writerow = writerow
+
+
 class TenxSearchCommandBase(GeneratingCommand):
 	"""
 	Generating command which effectively returns the result of doing the given searchstring
@@ -330,6 +348,8 @@ class TenxSearchCommandBase(GeneratingCommand):
 
 			# Streaming back the results from the search job.
 			#
+			keep_padding(self._record_writer)
+
 			for start_offset in range(0, event_count, increment):
 				event_count_to_request = min(increment, event_count - start_offset)
 
