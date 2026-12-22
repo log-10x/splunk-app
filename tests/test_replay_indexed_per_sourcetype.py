@@ -145,6 +145,29 @@ class TestIndexedFieldsPerSourcetype:
 		out = run(by_st={'fgt': ['app'], 'win': [], 'ct': []}, evs=[fgt_compact()])
 		assert out[0]['app'] == 'HTTP'
 
+	def test_attached_fields_come_back_beside_the_declared_indexed_ones(self):
+		# declared: a fields.conf INDEXED = true name, held on every replayed event
+		by_st = {'fgt': ['app', 'devid', 'k8s_pod_id'], 'win': ['seq'], 'ct': []}
+		f, w = fgt_compact(), win_compact()
+		f.update(k8s_pod_id='abc-1', devid='FG1', declared='d1')
+		w.update(seq='w1')
+		for replay, evs in (('`tenx-replay`', [f, w]), (unit_call('fgt'), [f])):
+			out = run(keep=('declared',), by_st=by_st, evs=[dict(e) for e in evs], replay=replay)
+			# only attached; attached and in the text, held once; declared
+			assert (out[0]['k8s_pod_id'], out[0]['app']) == ('abc-1', 'HTTP'), replay
+			assert (out[0]['devid'], out[0]['declared']) == ('FG1', 'd1'), replay
+			assert not any(k.startswith('tenx_ih') for e in out for k in e), replay
+		out = run(keep=('declared',), by_st=by_st, evs=[f, w])
+		assert out[1]['seq'] == 'w1' and 'k8s_pod_id' not in out[1]
+
+	def test_every_field_held_aside_is_put_back(self):
+		for keep in ((), ('declared', 'evtlog_a')):
+			steps = b.extract_steps(as_read=True, indexed=keep, attached={'tenx_go1z': ['k8s_pod_id', 'app'], 'tenx_go2z': ['seq', 'app']})
+			at = steps.index('extract')
+			held = set(re.findall(r'tenx_ih_(\w+)=', ' '.join(steps[:at])))
+			assert held == set(keep) | {'k8s_pod_id', 'app', 'seq'}
+			assert set(re.findall(r"split\(mvjoin\('?tenx_ih_(\w+)", steps[at + 1])) == held
+
 	def test_a_field_two_sourcetypes_carry_keeps_each_events_value(self):
 		# the second sourcetype's step runs on every event of the chunk; the first one's copy is kept
 		w, f = win_compact(), fgt_compact()
