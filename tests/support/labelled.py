@@ -104,17 +104,18 @@ def with_names(fixture, listed=LISTED):
 		event=encode(new_id, pairs, ts, listed))
 
 
+def fixtures_as_written(listed=LISTED):
+	"""The events of labelled/events.json, each as the writer writes it with the list."""
+	with open(os.path.join(os.path.dirname(__file__), 'labelled', 'events.json'), encoding='utf-8') as f:
+		return [with_names(fixture, listed) for fixture in json.load(f)]
+
+
 def fixtures():
 	"""The events of labelled/events.json as written with an empty list, with the default one and with every name listed."""
-	with open(os.path.join(os.path.dirname(__file__), 'labelled', 'events.json'), encoding='utf-8') as f:
-		out = json.load(f)
-	texts = set(f['event'] for f in out)
-	for listed, label in ((LISTED, 'default list'), (LISTABLE, 'every name listed')):
-		for f in [dict(with_names(f, listed), name='%s, %s' % (f['name'], label)) for f in out[:]
-				if 'list' not in f['name'].split(', ')[-1]]:
-			if f['event'] not in texts:
-				texts.add(f['event'])
-				out.append(f)
+	out = []
+	for listed, label in (((), 'no name listed'), (LISTED, 'default list'), (LISTABLE, 'every name listed')):
+		texts = set(f['event'] for f in out)
+		out += [dict(f, name='%s, %s' % (f['name'], label)) for f in fixtures_as_written(listed) if f['event'] not in texts]
 	return out
 
 

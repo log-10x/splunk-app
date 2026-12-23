@@ -2,6 +2,7 @@
 Pairs written NAME=VALUE beside CODE|VALUE pairs: the fields the Receiver's option lists, by the name of the codes file.
 Every reader of the text takes both, and an event with no listed field reads as one written by codes alone.
 """
+import json
 import os
 import re
 import sys
@@ -94,11 +95,10 @@ def test_only_a_bare_value_is_written_after_a_name(value, text):
 
 
 def test_an_empty_list_writes_codes_alone():
-	written_by_codes = [f for f in labelled.fixtures() if not f['name'].endswith(' list') and not f['name'].endswith(' listed')]
-	assert written_by_codes
-	for f in written_by_codes:
-		again = labelled.with_names(f, ())
-		assert (again['event'], again['labelledTemplate']) == (f['event'], f['labelledTemplate'])
+	with open(os.path.join(os.path.dirname(__file__), 'support', 'labelled', 'events.json'), encoding='utf-8') as f:
+		by_codes = json.load(f)
+	assert [(f['event'], f['labelledTemplate']) for f in labelled.fixtures_as_written(())] == \
+		[(f['event'], f['labelledTemplate']) for f in by_codes]
 
 
 def test_every_name_of_the_codes_file_with_the_shape_of_a_name_is_read():
