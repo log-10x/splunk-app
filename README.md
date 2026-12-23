@@ -29,7 +29,11 @@ A template record carries the text that every event of one template shares. The 
 
 A field profile on the Receiver lists the fields a source's add-on reads. In the labelled form (`compactFieldsForm: labelled`), each compact event is one line: `~(`, the id of its template (10 letters and digits), the mark `!` of [indexed fields](#what-splunk-stores), the event's time as an epoch, and its values as `code|value` pairs.
 
-A code is two characters from one fixed list of field names, shipped with the engine and the app ([`tools/label-codes.tsv`](tools/label-codes.tsv)). A name the list does not carry is written in full. A key that joins codes with `+` gives each of those fields the pair's value. A `_` pair carries a value that no field names, such as the year in an XML namespace. A value with a space, `"` or `|`, or an empty value, is written in double quotes. Splunk breaks words at `|`, so where the raw text bounds the value of a field the profile names with white space, quotes or XML tags, a search for that value as a whole word, `TERM()` included, finds compact events as it finds raw ones.
+A code is two characters from one fixed list of field names, shipped with the engine and the app ([`tools/label-codes.tsv`](tools/label-codes.tsv)). A name the list does not carry is written in full. A key that joins codes with `+` gives each of those fields the pair's value. A `_` pair carries a value that no field names, such as the year in an XML namespace. A value with a space, `"`, `|` or `=`, or an empty value, is written in double quotes.
+
+The Receiver writes a short list of fields by name instead, such as `EventCode=4663`, when the value has no space, `"`, `|` or `=`. On these fields `TERM(EventCode=4663)` and `| tstats count where index=<index> by PREFIX(eventcode=)` work as typed.
+
+Splunk breaks words at `|`, so where the raw text bounds the value of a field the profile names with white space, quotes or XML tags, a search for that value as a whole word, `TERM()` included, finds compact events as it finds raw ones.
 
 A Windows Security event in XML, with invented values:
 
@@ -41,12 +45,13 @@ A Windows Security event in XML, with invented values:
 is written as:
 
 ```
-~(DtwAbArubl! 1772460311482913000 C3+AE|4663 AD|FS01.corp.example AH|0x8020000000000000 AJ|Microsoft-Windows-Security-Auditing AL|12800 AR|jdoe AP|CORP AT|S-1-5-21-1111111111-2222222222-3333333333-1104 AQ|0x4a2c1 AV+GE|C:\Windows\explorer.exe AU+G1|0x1a2c AX+GS|D:\Shares\Finance\budget-2026.xlsx AZ|File B1|%%4416 B0|0x1 AY+AC|Security AB|4 AF|884213 AI|0 AK|0 AG|54849625-5478-4994-A5BA-3E3B0328C30D AM|1 AO|7316 AW|0x1f4 B2|S:AI _|2004 _|08 AN|2026-03-02T14:05:11.482913Z
+~(DtwAbArubl! 1772460311482913000 EventCode=4663 AE|4663 AD|FS01.corp.example AH|0x8020000000000000 AJ|Microsoft-Windows-Security-Auditing AL|12800 AR|jdoe AP|CORP AT|S-1-5-21-1111111111-2222222222-3333333333-1104 AQ|0x4a2c1 AV+GE|C:\Windows\explorer.exe AU+G1|0x1a2c AX+GS|D:\Shares\Finance\budget-2026.xlsx AZ|File B1|%%4416 AccessMask=0x1 AY+AC|Security AB|4 AF|884213 AI|0 AK|0 AG|54849625-5478-4994-A5BA-3E3B0328C30D AM|1 AO|7316 AW|0x1f4 B2|S:AI _|2004 _|08 AN|2026-03-02T14:05:11.482913Z
 ```
 
 | Pair | Fields at search time |
 |---|---|
-| `C3+AE\|4663` | `EventCode=4663` and `EventID=4663` |
+| `EventCode=4663` | `EventCode` |
+| `AE\|4663` | `EventID` |
 | `AD\|FS01.corp.example` | `Computer` |
 | `AX+GS\|D:\Shares\Finance\budget-2026.xlsx` | `ObjectName` and `object_file_path` |
 | `AV+GE\|C:\Windows\explorer.exe` | `ProcessName` and `process` |
