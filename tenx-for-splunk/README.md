@@ -67,14 +67,16 @@ The template record of `DtwAbArubl` carries the rest of the text once, with the 
 
 ### Measured Licence Bytes
 
-Every event of each set below went through the Receiver with its field profile and was indexed on Splunk Enterprise 10.4.3, one node, beside the same events indexed raw. **Counted by Splunk** is what Splunk's `license_usage.log` counted for the compact events and their template records together, as a share of what it counted for the raw events: 46.2% means 46.2 bytes for every 100 bytes of raw events.
+Every event of each set below went through the Receiver with its field profile and was indexed on Splunk Enterprise 10.4.3, one node. The same events were also indexed raw.
+
+**Counted by Splunk** is the bytes `license_usage.log` counted for the compact events and their template records, as a share of those it counted for the raw events. 47.7% means 47.7 bytes for every 100 bytes of raw events.
 
 | Source | Events | What the set is | Sent as original text | Template records | Counted by Splunk, % of raw |
 |---|---:|---|---:|---:|---:|
-| Windows Security in XML (`XmlWinEventLog`) | 263,199 | 67 event codes from 112 hosts; 95.4% are event 4663, from Splunk's attack_data | 9,734 | 132 | 46.2% |
-| Windows Security as classic text (`WinEventLog`) | 23,724 | 56 event codes from 18 hosts | 4,841 | 60 | 52.3% |
+| Windows Security in XML (`XmlWinEventLog`) | 263,199 | 67 event codes from 112 hosts; 95.4% are event 4663, from Splunk's attack_data | 9,735 | 132 | 47.7% |
+| Windows Security as classic text (`WinEventLog`) | 23,724 | 56 event codes from 18 hosts | 5,153 | 59 | 53.2% |
 | Kubernetes application logs in JSON | 197,430 | The OpenTelemetry demo on Amazon EKS, 36 containers | 2 | 3,332 | 55.6% |
-| Sysmon (`XmlWinEventLog`) | 2,963 | 19 Sysmon event codes from 23 hosts, from Splunk's attack_data | 158 | 53 | 62.1% |
+| Sysmon (`XmlWinEventLog`) | 2,963 | 19 Sysmon event codes from 23 hosts, from Splunk's attack_data | 165 | 53 | 62.6% |
 
 The Receiver sends an event as its original text, at full size, when the pairs would not rebuild its text exactly, such as a value with a line break, or when the compact event would be more than 0.7 of the original's size (`compactFieldsMaxRatio` in the shipped profiles). Splunk searches events sent as original text as raw events ([Events Sent as Text](#events-sent-as-text)). A FortiGate line is already a list of `key=value` pairs, so in the same test the Receiver sent all 250,000 FortiGate traffic events and all 257,477 UTM events of one Boss of the SOC v1 firewall as original text, and Splunk counted them as raw.
 

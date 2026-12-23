@@ -2,7 +2,13 @@
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=hero) app lets Splunk search, chart and alert on [compact](https://doc.log10x.com/run/transform/#compact) events. The 10x Receiver, a container that runs beside Fluent Bit, Fluentd or a heavy forwarder, rewrites each event in a shorter form before Splunk indexes it, so Splunk's licence counts fewer bytes for the same events, and Splunk indexes every event. This app, installed on the search heads and the instances that parse the events, gives the short form its field names and rebuilds the original text. On the test sets below, Splunk counted 46% to 62% of the raw bytes for Windows Security, Sysmon and Kubernetes application logs.
+The open-source [Log10x](https://www.log10x.com/?utm_source=github&utm_medium=readme&utm_campaign=splunk-app&utm_content=hero) app lets Splunk search, chart and alert on [compact](https://doc.log10x.com/run/transform/#compact) events.
+
+The 10x Receiver, a container that runs beside Fluent Bit, Fluentd or a heavy forwarder, rewrites each event in a shorter form before Splunk indexes it, so Splunk's licence counts fewer bytes for the same events, and Splunk indexes every event.
+
+This app, installed on the search heads and the instances that parse the events, gives the short form its field names and rebuilds the original text.
+
+On the test sets below, Splunk counted 48% to 63% of the raw bytes for Windows Security, Sysmon and Kubernetes application logs.
 
 For those sources, a compact event carries the fields the vendor's Splunk add-on reads, written into the event text as short `code|value` pairs. Field searches, `stats` and `tstats` by field, CIM data models and detections that read fields run as typed on the compact events, under the original sourcetype. A search for a word or a phrase of the original text, or a command that reads `_raw`, starts with the `tx` macro, which returns each compact event as the text the Receiver read, byte for byte.
 
@@ -12,14 +18,16 @@ Setup takes the Receiver with the source's field profile, this app, a `tenx_dml`
 
 ## Measured Licence Bytes
 
-Every event of each set below went through the Receiver with its field profile and was indexed on Splunk Enterprise 10.4.3, one node, beside the same events indexed raw. **Counted by Splunk** is what Splunk's `license_usage.log` counted for the compact events and their template records together, as a share of what it counted for the raw events: 46.2% means 46.2 bytes for every 100 bytes of raw events.
+Every event of each set below went through the Receiver with its field profile and was indexed on Splunk Enterprise 10.4.3, one node. The same events were also indexed raw.
+
+**Counted by Splunk** is the bytes `license_usage.log` counted for the compact events and their template records, as a share of those it counted for the raw events. 47.7% means 47.7 bytes for every 100 bytes of raw events.
 
 | Source | Events | What the set is | Sent as original text | Template records | Counted by Splunk, % of raw |
 |---|---:|---|---:|---:|---:|
-| Windows Security in XML (`XmlWinEventLog`) | 263,199 | 67 event codes from 112 hosts; 95.4% are event 4663, from Splunk's attack_data | 9,734 | 132 | 46.2% |
-| Windows Security as classic text (`WinEventLog`) | 23,724 | 56 event codes from 18 hosts | 4,841 | 60 | 52.3% |
+| Windows Security in XML (`XmlWinEventLog`) | 263,199 | 67 event codes from 112 hosts; 95.4% are event 4663, from Splunk's attack_data | 9,735 | 132 | 47.7% |
+| Windows Security as classic text (`WinEventLog`) | 23,724 | 56 event codes from 18 hosts | 5,153 | 59 | 53.2% |
 | Kubernetes application logs in JSON | 197,430 | The OpenTelemetry demo on Amazon EKS, 36 containers | 2 | 3,332 | 55.6% |
-| Sysmon (`XmlWinEventLog`) | 2,963 | 19 Sysmon event codes from 23 hosts, from Splunk's attack_data | 158 | 53 | 62.1% |
+| Sysmon (`XmlWinEventLog`) | 2,963 | 19 Sysmon event codes from 23 hosts, from Splunk's attack_data | 165 | 53 | 62.6% |
 
 The Receiver sends an event as its original text, at full size, when the pairs would not rebuild its text exactly, such as a value with a line break, or when the compact event would be more than 0.7 of the original's size (`compactFieldsMaxRatio` in the shipped profiles). Splunk searches events sent as original text as raw events. A FortiGate line is already a list of `key=value` pairs, so in the same test the Receiver sent all 250,000 FortiGate traffic events and all 257,477 UTM events of one Boss of the SOC v1 firewall as original text, and Splunk counted them as raw.
 
