@@ -29,10 +29,13 @@ BASE = 'search index=* `tenx-events` | regex _raw="%s"' % LABELLED
 # A key as the text holds it: a name written in full, or codes joined with + (one field per code).
 KEY = r'[A-Za-z_][A-Za-z0-9_./+-]*'
 HEADER = re.compile(r'^~\([A-Za-z0-9]{10}!?(?: [0-9][0-9.]*)?')
-# The character between a key and its value.
+# The character between a key and its value, and the one between a field name and its value in a NAME=VALUE pair, whose
+# value is bare.
 SEP = '|'
-PAIR = re.compile(r' (%s)%s' % (KEY, re.escape(SEP)))
-CLOSE = re.compile(r'"(?= %s%s|$)' % (KEY, re.escape(SEP)))
+NAME_SEP = '='
+NAME = r'[A-Za-z_][A-Za-z0-9_.]*'
+PAIR = re.compile(r' (?:(%s)%s|(%s)%s(?!"))' % (KEY, re.escape(SEP), NAME, NAME_SEP))
+CLOSE = re.compile(r'"(?= (?:%s%s|%s%s[^ \t\n\v\f\r"|]+(?: |$))|$)' % (KEY, re.escape(SEP), NAME, NAME_SEP))
 # Fields every event has, which no labelled rule gives.
 OWN = re.compile(r'^(_.*|date_.*|tenx_.*|index|source|sourcetype|host|splunk_server|splunk_server_group|linecount|punct|'
 	r'eventtype|tag|tag::.*|timestartpos|timeendpos)$')
@@ -77,7 +80,7 @@ def default_transforms():
 
 
 def pairs(text):
-	"""[(key, value)] of a labelled event's text; None when the text does not read as one."""
+	"""[(keys, value)] of a labelled event's text, keys the codes or the name of the pair; None when the text does not read as one."""
 	m = HEADER.match(text)
 	if not m:
 		return None
@@ -96,7 +99,7 @@ def pairs(text):
 			end = text.find(' ', pos)
 			end = len(text) if end < 0 else end
 			value, pos = text[pos:end], end
-		out.append((k.group(1), value))
+		out.append(([k.group(2)] if k.group(2) else k.group(1).split('+'), value))
 	return out
 
 
@@ -105,12 +108,13 @@ def expected(text, codes):
 	found = pairs(text)
 	if found is None:
 		return None
-	return dict((codes.get(c, c), v) for k, v in found if k != '_' and v != '' for c in k.split('+'))
+	return dict((codes.get(k, k), v) for keys, v in found if keys != ['_'] and v != '' for k in keys)
 
 
 def unknown_codes(text, codes):
 	"""The codes the keys of an event's text hold that are not in codes."""
-	return set(c for k, _ in pairs(text) or [] if k != '_' for c in k.split('+') if CODE.match(c) and c not in codes)
+	known = set(codes) | set(codes.values())
+	return set(k for keys, _ in pairs(text) or [] for k in keys if CODE.match(k) and k not in known)
 
 
 def quote(name):

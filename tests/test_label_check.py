@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from support import labelled
 import tenx_label_check as check
 
-FIXTURES = json.load(open(os.path.join(os.path.dirname(__file__), 'support', 'labelled', 'events.json'), encoding='utf-8'))
+FIXTURES = labelled.fixtures_as_written()
 CODES = check.names(check.default_transforms())
 
 

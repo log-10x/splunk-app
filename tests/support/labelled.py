@@ -2,13 +2,16 @@
 A reference for labelled compact events, for tests: the writer's pair rule, a reader of the text by the grammar,
 the rebuild from a labelled template, its id, and a model of how Splunk applies the generated search-time rules.
 
-    ~(ID[ TS]( KEY|VALUE)*
+    ~(ID[ TS]( KEY|VALUE| NAME=VALUE)*
 
-A KEY is a name written in full, or codes joined with + (CODE+CODE|value), one field per code with the value.
+A KEY is a name written in full, or codes joined with + (CODE+CODE|value), one field per code with the value. A NAME is
+a name of the codes file that the writer's list holds.
 
-A value is bare when it is not empty and holds no white space, " or |, else in double quotes with no escape; the
-closing quote is the first " followed by the end of the text or by a space, a key and |. The writer refuses a value
-that holds a line break, or a " followed by a space, a key and |.
+A value is bare when it is not empty and holds no white space, ", | or =, else in double quotes with no escape; a listed
+field is written NAME=VALUE when its value is bare and its code stands alone, else by its code. The closing quote of a
+value is the first " followed by the end of the text, by a space, a key and |, or by a space and NAME=VALUE with a bare
+value. The writer refuses a value that holds a line break, or a " followed by a space and either a key and | or a name
+and =.
 """
 import base64
 import configparser
@@ -20,8 +23,13 @@ import re
 APP = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'tenx-for-splunk'))
 KEY = r'[A-Za-z_][A-Za-z0-9_./+-]*'
 SEP = '|'
-KEY_AT = re.compile(r' %s%s' % (KEY, re.escape(SEP)))
-CLOSE = re.compile(r'"(?= %s%s|$)' % (KEY, re.escape(SEP)))
+NAME_SEP = '='
+NAME = r'[A-Za-z_][A-Za-z0-9_.]*'
+KEY_AT = re.compile(r' (?:%s%s|%s%s)' % (KEY, re.escape(SEP), NAME, NAME_SEP))
+PAIR_AT = re.compile(r' (?:(%s)%s|(%s)%s(?!"))' % (KEY, re.escape(SEP), NAME, NAME_SEP))
+CLOSE = re.compile(r'"(?= (?:%s%s|%s%s[^ \t\n\v\f\r"|]+(?: |$))|$)' % (KEY, re.escape(SEP), NAME, NAME_SEP))
+# The fields the Receiver writes as NAME=VALUE by default.
+LISTED = ('EventCode', 'LogonType', 'Logon_Type', 'Status', 'SubStatus', 'AccessMask', 'TicketEncryptionType', 'TicketOptions')
 HEADER = re.compile(r'^~\(([A-Za-z0-9]{10})(?: ([0-9][0-9.]*))?')
 BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 TS = -1
@@ -32,27 +40,83 @@ ADVERSARIAL = ['set A|1', 'set A|1 B|2', 'A|1', ' A|1', 'x A|', 'a" A|1', 'a "A|
 	'set A=1', 'A=1', 'x A=', 'a" A=1', 'q="x" A0="y"', 'a=b=c']
 
 
-def pair(key, value):
-	"""' key|value' as the writer writes it, or None when the writer sends the event whole instead."""
+def codes(path=None):
+	"""{code: name} of the codes file."""
+	path = path or os.path.join(os.path.dirname(APP), 'tools', 'label-codes.tsv')
+	with open(path, encoding='utf-8') as f:
+		return dict(line.rstrip('\n').split('\t') for line in f if line.strip())
+
+
+CODE_NAMES = codes()
+NAME_CODES = dict((n, c) for c, n in CODE_NAMES.items())
+# Every field a list can hold: the names of the codes file with the shape of a NAME.
+LISTABLE = tuple(n for n in NAME_CODES if re.fullmatch(NAME, n) and n != 'tenx_sourcetype')
+
+
+def pair(key, value, listed=LISTED):
+	"""' key|value' or ' name=value' as the writer writes it, or None when the writer sends the event whole instead."""
 	if '\r' in value or '\n' in value:
 		return None
 	if any(c == '"' and KEY_AT.match(value, i + 1) for i, c in enumerate(value)):
 		return None
-	bare = value != '' and not any(c.isspace() or c in '"' + SEP for c in value)
-	return ' %s%s%s' % (key, SEP, value if bare else '"%s"' % value)
+	bare = value != '' and not any(c.isspace() or c in '"' + SEP + NAME_SEP for c in value)
+	name = CODE_NAMES.get(key, key)
+	if bare and name in listed:
+		return ' %s%s%s' % (name, NAME_SEP, value)
+	return ' %s%s%s' % (NAME_CODES.get(key, key), SEP, value if bare else '"%s"' % value)
 
 
-def encode(template_id, pairs, ts=None):
+def encode(template_id, pairs, ts=None, listed=LISTED):
 	"""The event text; None when a pair is refused."""
 	out = ['~(%s' % template_id]
 	if ts is not None:
 		out.append(' ' + ts)
 	for key, value in pairs:
-		text = pair(key, value)
+		text = pair(key, value, listed)
 		if text is None:
 			return None
 		out.append(text)
 	return ''.join(out)
+
+
+def split_listed(pairs, template, listed=LISTED):
+	"""
+	(pairs, template) with each listed field of a joined key as a pair of its own before that key, and the template's
+	references, which count the pairs, moved with them. Whatever its value, so every event of a template has the same pairs.
+	"""
+	out, at = [], {}
+	for i, (key, value) in enumerate(pairs):
+		own = [c for c in key.split('+') if '+' in key and CODE_NAMES.get(c) in listed]
+		out += [(c, value) for c in own]
+		rest = [c for c in key.split('+') if c not in own]
+		if rest:
+			out.append(('+'.join(rest), value))
+		at[i] = len(out) - 1
+	return out, [part if i % 2 == 0 or part == TS else at[part] for i, part in enumerate(template)]
+
+
+def with_names(fixture, listed=LISTED):
+	"""The fixture as the writer writes it with the list."""
+	_, ts, pairs = parse(fixture['event'])
+	pairs, template = split_listed(pairs, fixture['labelledTemplate'], listed)
+	new_id = template_id(template, fixture.get('timestampFormat'))
+	return dict(fixture, id=new_id, labelledTemplate=template,
+		event=encode(new_id, pairs, ts, listed))
+
+
+def fixtures_as_written(listed=LISTED):
+	"""The events of labelled/events.json, each as the writer writes it with the list."""
+	with open(os.path.join(os.path.dirname(__file__), 'labelled', 'events.json'), encoding='utf-8') as f:
+		return [with_names(fixture, listed) for fixture in json.load(f)]
+
+
+def fixtures():
+	"""The events of labelled/events.json as written with an empty list, with the default one and with every name listed."""
+	out = []
+	for listed, label in (((), 'no name listed'), (LISTED, 'default list'), (LISTABLE, 'every name listed')):
+		texts = set(f['event'] for f in out)
+		out += [dict(f, name='%s, %s' % (f['name'], label)) for f in fixtures_as_written(listed) if f['event'] not in texts]
+	return out
 
 
 def parse(text):
@@ -62,7 +126,7 @@ def parse(text):
 		return None
 	pos, pairs = m.end(), []
 	while pos < len(text):
-		k = re.compile(r' (%s)%s' % (KEY, re.escape(SEP))).match(text, pos)
+		k = PAIR_AT.match(text, pos)
 		if not k:
 			return None
 		pos = k.end()
@@ -75,7 +139,7 @@ def parse(text):
 			end = text.find(' ', pos)
 			end = len(text) if end < 0 else end
 			value, pos = text[pos:end], end
-		pairs.append((k.group(1), value))
+		pairs.append((k.group(1) or k.group(2), value))
 	return m.group(1), m.group(2), pairs
 
 
@@ -327,13 +391,6 @@ def add(fields, name, value, mv_add):
 		fields[name] = [value]
 	elif mv_add:
 		fields[name].append(value)
-
-
-def codes(path=None):
-	"""{code: name} of the codes file."""
-	path = path or os.path.join(os.path.dirname(APP), 'tools', 'label-codes.tsv')
-	with open(path, encoding='utf-8') as f:
-		return dict(line.rstrip('\n').split('\t') for line in f if line.strip())
 
 
 def b64(text):

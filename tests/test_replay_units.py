@@ -228,7 +228,7 @@ def without_hash_check(text):
 
 # The labelled branch of both inflate macros, and the comment above them that says what it reads
 # (test_labelled_inflate.py).
-LABELLED_NOTE = '# Labelled events. An event that reads ~(ID[!][ TS]( KEY|VALUE)*, a KEY being a name or codes joined with +, is'
+LABELLED_NOTE = '# Labelled events. An event that reads ~(ID[!][ TS]( KEY|VALUE| NAME=VALUE)*, a KEY being a name or codes joined with +, is'
 LABELLED_TEXT = ('if(tenx_lab==1, case(isnull(tenx_ltext), null(), NOT match(tenx_ltext, "__TENX_TS__"), tenx_ltext, '
 	'isnull(tenx_var_0) OR coalesce(tenx_ts_f, "")=="", null(), true(), replace(tenx_ltext, "__TENX_TS__", '
 	'if(tenx_ts_f=="__TENX_EPOCH__", tenx_var_0, strftime(tenx_ts_utc, tenx_ts_fmt)))), ')

@@ -6,10 +6,11 @@ tenx-for-splunk/default/transforms.conf, props.conf and macros.conf.
     python3 tools/gen_label_rules.py           rewrite the three files
     python3 tools/gen_label_rules.py --check   exit 1 when a file differs from what this writes
 
-A labelled event reads ~(ID[ TS]( KEY|VALUE)*, where KEY is a name written in full or codes joined with +
-(CODE+CODE|value: one field per code, each with the value). The codes transforms each read their share of the codes
-in one pass over the pairs, and one generic transform reads every name written in full. A text that does not start
-with ~( fails each of them at its first character.
+A labelled event reads ~(ID[ TS]( KEY|VALUE| NAME=VALUE)*, where KEY is a name written in full or codes joined with +
+(CODE+CODE|value: one field per code, each with the value). The Receiver writes the fields its option lists as
+NAME=VALUE, NAME being a name of the codes file, where the value is bare. The codes transforms each read their share of
+the codes in one pass over the pairs, and one generic transform reads every name written in full, before either
+separator. A text that does not start with ~( fails each of them at its first character.
 
 An event whose id is followed by ! (~(ID![ TS]( KEY|VALUE)*) is marked: the engine marks the templates its
 compactFieldsIndexed option selects. The search-time pair rules read unmarked events. The index-time rules read marked
@@ -45,15 +46,25 @@ LABELLED = r'^~\('
 MARKED = r'^~\([A-Za-z0-9]{10}!'
 # The character between a key and its value. Splunk breaks words on it, so a search for a value finds it alone.
 SEP = '|'
-S = re.escape(SEP)
-# A quoted value ends at the first " followed by the end of the text or by a space, a key and SEP.
-BODY_CHAR = r'(?:[^"]|"(?! %s%s|$))' % (ANY_KEY, S)
+P = re.escape(SEP)
+# The character between a field name and its value in a NAME=VALUE pair. It does not end a word for TERM() and PREFIX().
+# Only a name of this shape is written so, and only with a bare value.
+NAME_SEP = '='
+NAME = r'[A-Za-z_][A-Za-z0-9_.]*'
+# Either one, after any key at the start of a pair.
+S = '[%s%s]' % (SEP, NAME_SEP)
+BARE = r'[^ \t\n\v\f\r"%s]' % P
+# What follows the closing quote of a value: the end of the text, or a space and the next pair.
+NEXT = r' (?:%s%s|%s%s%s++(?: |$))|$' % (ANY_KEY, P, NAME, NAME_SEP, BARE)
+# A quoted value ends at the first " followed by NEXT.
+BODY_CHAR = r'(?:[^"]|"(?!%s))' % NEXT
 # The same text in runs, for a possessive repeat only: BODY*+ matches what BODY_CHAR*+ does.
-BODY = r'(?:[^"]++|"(?! %s%s|$))' % (ANY_KEY, S)
-BARE = r'[^ \t\n\v\f\r"%s]' % S
-PAIR = r' %s%s(?:"%s*+"|%s++)' % (ANY_KEY, S, BODY, BARE)
-# Either form of a value, never empty: after SEP" the quoted text, after SEP a bare value.
-VALUE_BODY = r'(?<=%s")%s++(?=")|(?<=%s)%s++' % (S, BODY, S, BARE)
+BODY = r'(?:[^"]++|"(?!%s))' % NEXT
+# A separator and its value.
+TAIL = r'%s(?:"%s*+"|%s++)' % (S, BODY, BARE)
+PAIR = r' %s%s' % (ANY_KEY, TAIL)
+# The value of a pair, never empty: after SEP" the quoted text, after a separator a bare value.
+VALUE_BODY = r'(?<=%s")%s++(?=")|(?<=%s)%s++' % (P, BODY, S, BARE)
 VALUE = r'"?(%s)"?(?= |$)' % VALUE_BODY
 # A marked event's head: the search-time head fails on the mark, so they never read a marked event.
 MARK_CHAR = '!'
@@ -84,6 +95,9 @@ IX_STANZA = 'tenx_encoded'
 IX_CLASS = 'TRANSFORMS-tenxl'
 IX_CODES_RULE = 'tenxi'
 IX_ANY_RULE = 'tenxi-any'
+# Writes each NAME=VALUE pair. It runs after the cleaning: a codes transform has by then written an empty field for a code
+# whose name the event holds in such a pair.
+IX_NAME_RULE = 'tenxi-name'
 # The codes are shared among codes transforms by their first character, and a codes transform matches only an event
 # with a nonempty pair of one of its codes. It writes a field for each of its groups, an empty one where the event has
 # no such pair, and a value
@@ -146,6 +160,8 @@ SYSMON_RULE = 'tenx-label-sysmon-registry-value'
 CLASSIC_STANZA = 'source::WinEventLog:Security'
 CLASSIC_CLASS = 'REPORT-00tenxl_classic'
 CLASSIC_NAME = re.compile(r'^[A-Z][A-Za-z0-9_]*\.[A-Za-z0-9_]+$')
+CLASSIC_NAMED_SECTION = r'[A-Z][A-Za-z0-9_]*\.'
+CLASSIC_NAMED = CLASSIC_NAMED_SECTION + r'[A-Za-z0-9_]+'
 CLASSIC_KEYS_RULE = 'tenxl-classic-keys'
 # The add-on's first three steps of src_nt_domain read fields, under this app's names (transforms.conf).
 SRC_NT_DOMAIN_STEPS = ('tenx-caller-domain-as-src-nt-domain', 'tenx-client-domain-as-src-nt-domain',
@@ -242,8 +258,8 @@ def codes_regex(codes, head=HEAD):
 				by_class.append('(?=[%s])(?:%s)' % (second, '|'.join(leaves)))
 		by_first.append('%s(?:%s)' % (first, '|'.join(by_class)))
 	element = '(?:(?=[%s])(?:%s)|%s)' % (''.join(firsts), '|'.join(by_first), CODE_SHAPE)
-	pair = r' (?:(?:%s(?:\+(?=[A-Za-z])|(?=%s)))+|%s)%s(?:"%s*+"|%s++)' % (element, S, ANY_KEY, S, BODY, BARE)
-	define = r'(?(DEFINE)(%s)(%s)(%s))' % (r'[A-Za-z0-9+]*%s"?' % S, VALUE_BODY, r'"?(?= |$)')
+	pair = r' (?:(?:%s(?:\+(?=[A-Za-z])|(?=%s)))+|%s)%s' % (element, P, ANY_KEY, TAIL)
+	define = r'(?(DEFINE)(%s)(%s)(%s))' % (r'[A-Za-z0-9+]*%s"?' % P, VALUE_BODY, r'"?(?= |$)')
 	return r'%s(?:%s)*+%s' % (head, pair, define)
 
 
@@ -344,8 +360,7 @@ def contract_expr():
 
 def quoted_regex():
 	"""Every coded pair whose value starts and ends with a quote, one per match: \\G continues where the last match ended."""
-	pair = r' (?:%s|_)%s(?:"%s*+"|%s++)' % (ANY_KEY, S, BODY, BARE)
-	return r'(?:%s|\G)(?>%s)*? (%s)%s"(?="%s++(?<=")")"%s*+"' % (HEAD_MARKED, pair, CODES_KEY, S, BODY, BODY)
+	return r'(?:%s|\G)(?>%s)*? (%s)%s"(?="%s++(?<=")")"%s*+"' % (HEAD_MARKED, PAIR, CODES_KEY, P, BODY, BODY)
 
 
 def ix_any_regex():
@@ -353,8 +368,14 @@ def ix_any_regex():
 	Every pair whose key is a name written in full and whose value is bare and holds no backslash: a field named by
 	the pair is written as the text holds it, so a value with a space, quote or backslash would not be kept whole.
 	"""
-	skip = r'(?> (?:%s|_)%s(?:"%s*+"|%s++)| %s%s(?:"%s*+"|%s*?\\%s*+))*+' % (CODES_KEY, S, BODY, BARE, KEY, S, BODY, BARE, BARE)
-	return r'(?:%s|\G)%s (?!(?:%s|_)%s)(%s)%s([^ \t\n\v\f\r"%s\\]++)(?= |$)' % (HEAD_MARKED, skip, CODES_KEY, S, KEY, S, S)
+	skip = r'(?> (?:%s|_)%s(?:"%s*+"|%s++)| %s%s(?:"%s*+"|%s*?\\%s*+)| %s%s%s++)*+' % (
+		CODES_KEY, P, BODY, BARE, KEY, P, BODY, BARE, BARE, NAME, NAME_SEP, BARE)
+	return r'(?:%s|\G)%s (?!(?:%s|_)%s)(%s)%s([^ \t\n\v\f\r"%s\\]++)(?= |$)' % (HEAD_MARKED, skip, CODES_KEY, P, KEY, P, P)
+
+
+def ix_name_regex():
+	"""Every NAME=VALUE pair."""
+	return r'(?:%s|\G)(?> %s%s(?:"%s*+"|%s++))*+ (%s)%s(%s++)(?= |$)' % (HEAD_MARKED, ANY_KEY, P, BODY, BARE, NAME, NAME_SEP, BARE)
 
 
 def ix_transforms_block(codes):
@@ -367,6 +388,7 @@ def ix_transforms_block(codes):
 	out += ['[%s]' % IX_GATE, 'STOP_PROCESSING_IF = ' + gate_condition(), '']
 	for name, expr in clean_parts(codes):
 		out += ['[%s]' % name, 'INGEST_EVAL = ' + expr, '']
+	out += ['[%s]' % IX_NAME_RULE, 'REGEX = ' + ix_name_regex(), 'FORMAT = $1::$2', 'REPEAT_MATCH = true', 'WRITE_META = true', '']
 	out += ['[%s]' % IX_QUOTED_GATE, 'STOP_PROCESSING_IF = isnull(%s)' % QUOTED, '']
 	for name, expr in requote_parts(codes):
 		out += ['[%s]' % name, 'INGEST_EVAL = ' + expr, '']
@@ -375,13 +397,14 @@ def ix_transforms_block(codes):
 
 def ix_class_lines(codes):
 	rules = [IX_CONTRACT_RULE] + [n for n, _ in ix_codes_parts(codes)] + [IX_ANY_RULE, IX_QUOTED_RULE]
-	steps = [IX_GATE] + [n for n, _ in clean_parts(codes)] + [IX_QUOTED_GATE] + [n for n, _ in requote_parts(codes)]
+	steps = [IX_GATE] + [n for n, _ in clean_parts(codes)] + [IX_NAME_RULE, IX_QUOTED_GATE] + [n for n, _ in requote_parts(codes)]
 	return ['%s = %s' % (IX_CLASS, ', '.join(rules)), '%s = %s' % (IX_RULESET, ', '.join(steps))]
 
 
 def key_of(codes, name):
+	"""The key and separator of a pair that holds the name: a key with its code, or the name in full."""
 	code = next((c for c, n in written(codes) if n == name), None)
-	return key_holding(code) if code else name
+	return '(?:%s%s|%s%s)' % (key_holding(code), P, re.escape(name), NAME_SEP) if code else re.escape(name) + S
 
 
 def windows_xml_regex(codes):
@@ -391,9 +414,9 @@ def windows_xml_regex(codes):
 	for _, pairs in WINDOWS_XML:
 		branches = []
 		for name, event_codes, skip in pairs:
-			gate = r'(?=%s%s%s"?(?:%s)"?(?= |$))' % (walk, key_of(codes, 'EventCode'), S, '|'.join(event_codes)) if event_codes else ''
+			gate = r'(?=%s%s"?(?:%s)"?(?= |$))' % (walk, key_of(codes, 'EventCode'), '|'.join(event_codes)) if event_codes else ''
 			guard = r'(?!"?(?:%s))' % skip if skip else ''
-			branches.append(gate + walk + key_of(codes, name) + S + guard)
+			branches.append(gate + walk + key_of(codes, name) + guard)
 		fields.append('(?=(?:%s)%s|)' % ('|'.join(branches), VALUE))
 	return DERIVED_HEAD + ''.join(fields)
 
@@ -405,7 +428,7 @@ def windows_xml_format():
 def registry_value_regex(codes):
 	"""A quoted Details value of the form TYPE (DATA): TYPE in $1, DATA in $2, as the add-on's two regexes read it."""
 	walk = r'(?>%s)*? ' % PAIR
-	return DERIVED_HEAD + walk + key_of(codes, 'Details') + r'%s"(\w+)\s\((%s+)\)"(?= %s%s|$)' % (S, BODY_CHAR, ANY_KEY, S)
+	return DERIVED_HEAD + walk + key_of(codes, 'Details') + r'"(\w+)\s\((%s+)\)"(?=%s)' % (BODY_CHAR, NEXT)
 
 
 def classic_names(codes):
@@ -420,18 +443,37 @@ def key_part(name):
 	return name.split('.')[-1]
 
 
-def keys_of(codes, names):
-	"""One key of the names: a code, or a name written in full."""
+def keys_of(codes, names, named):
+	"""
+	The key and separator of a pair of one of the names, each a name of the codes file: a code, or a name that `named`
+	matches. `named` stands for the names in fewer characters, and of the names of the codes file it matches these alone.
+	"""
 	by_name = dict((n, c) for c, n in written(codes))
-	return '(?:%s)' % '|'.join(by_name[n] if n in by_name else re.escape(n) for n in names)
+	matched = [n for n in by_name if re.fullmatch(named, n)]
+	if sorted(matched) != sorted(names):
+		raise ValueError('%s does not stand for %s' % (named, names))
+	return '(?:(?:%s)%s|%s%s)' % ('|'.join(by_name[n] for n in names), P, named, NAME_SEP)
+
+
+def in_sections(sections, keys=r'[A-Za-z0-9_]+'):
+	"""The names Section.Key of the sections."""
+	return r'(?:%s)\.%s' % ('|'.join(sections), keys)
+
+
+def ending(part):
+	return r'[A-Za-z0-9_.]*%s' % part
+
+
+def value_of():
+	return r'(?:"%s*+"|%s++)' % (BODY, BARE)
 
 
 def pair_of(keys):
-	return r' %s%s(?:"%s*+"|%s++)' % (keys, S, BODY, BARE)
+	return ' ' + keys + value_of()
 
 
 def pair_not_of(keys):
-	return r' (?!%s%s)%s%s(?:"%s*+"|%s++)' % (keys, S, ANY_KEY, S, BODY, BARE)
+	return r' (?!%s)%s%s' % (keys, ANY_KEY, TAIL)
 
 
 def ending_with(codes, part):
@@ -445,12 +487,12 @@ def sections_ending_with(codes, heading):
 
 def first_in_sections(codes, sections):
 	"""From the start of the text to the first pair of the sections, which must follow."""
-	keys = keys_of(codes, [n for n in classic_names(codes) if section_of(n) in sections])
-	return r'(?>%s)*+(?= %s%s)' % (pair_not_of(keys), keys, S)
+	keys = keys_of(codes, [n for n in classic_names(codes) if section_of(n) in sections], in_sections(sections))
+	return r'(?>%s)*+(?= %s)' % (pair_not_of(keys), keys)
 
 
 def event_code_in(codes, event_codes):
-	return r'(?>%s)*? %s%s"?(?:%s)"?(?= |$)' % (PAIR, key_of(codes, 'EventCode'), S, '|'.join(event_codes))
+	return r'(?>%s)*? %s"?(?:%s)"?(?= |$)' % (PAIR, key_of(codes, 'EventCode'), '|'.join(event_codes))
 
 
 def classic_keys(codes):
@@ -495,21 +537,23 @@ def classic_key_branches(codes):
 def classic_keys_regex(codes):
 	"""
 	Every pair of a classic name with a value, one per match: group N is the value of the Nth key of
-	classic_keys_format(). Keys are matched by first character, then by the rest.
+	classic_keys_format(). Codes are matched by first character, then by the rest, names by what follows their section.
 	"""
-	every = '(?:%s)' % '|'.join(re.escape(f) + rest_of(r) for f, r in by_first(
-		[key_text(codes, n) for _, names in classic_keys(codes) for n in names]).items())
-	skip = r'(?>%s| %s%s""(?= %s%s|$))*+' % (pair_not_of(every), every, S, ANY_KEY, S)
+	every = '(?:(?:%s)%s|%s%s)' % ('|'.join(re.escape(f) + rest_of(r) for f, r in by_first(
+		[key_text(codes, n) for _, names in classic_keys(codes) for n in names]).items()), P, CLASSIC_NAMED, NAME_SEP)
+	skip = r'(?>%s| %s""(?=%s))*+' % (pair_not_of(every), every, NEXT)
 	branches = classic_key_branches(codes)
-	value = sum(len(b) for _, b in branches) + 1
-	pairs = '|'.join('%s(?:%s)' % (re.escape(first), '|'.join('%s%s"?((?%d))' % (rest_of(rests), S, value) for _, rests in b))
+	keys = [key for key, _ in classic_keys(codes)]
+	value = sum(len(b) for _, b in branches) + len(keys) + 1
+	pairs = '|'.join('%s(?:%s)' % (re.escape(first), '|'.join('%s%s"?((?%d))' % (rest_of(rests), P, value) for _, rests in b))
 		for first, b in branches)
+	pairs += '|%s(?:%s)' % (CLASSIC_NAMED_SECTION, '|'.join('%s%s((?%d))' % (key, NAME_SEP, value) for key in keys))
 	return r'(?:%s|\G)%s (?:%s)"?(?= |$)(?(DEFINE)(%s))' % (DERIVED_HEAD, skip, pairs, VALUE_BODY)
 
 
 def classic_keys_format(codes):
-	"""A key whose codes start with more than one character has a group under each."""
-	keys = [key for _, b in classic_key_branches(codes) for key, _ in b]
+	"""A key has a group under each first character of its codes, and one for its names."""
+	keys = [key for _, b in classic_key_branches(codes) for key, _ in b] + [key for key, _ in classic_keys(codes)]
 	return ' '.join('%s::$%d' % (key, n) for n, key in enumerate(keys, 1))
 
 
@@ -521,10 +565,11 @@ def classic_section_regex(codes, heading, fields, skipped):
 	for _, keys in fields:
 		branches = []
 		for section in sections:
-			own = keys_of(codes, [n for n in names if section_of(n) == section])
-			wanted = [section + '.' + k for k in keys if section + '.' + k in names]
+			own = keys_of(codes, [n for n in names if section_of(n) == section], in_sections([section]))
+			wanted = [k for k in keys if section + '.' + k in names]
 			if wanted:
-				branches.append(r'(?= %s%s)(?>%s)*? %s%s' % (own, S, pair_of(own), keys_of(codes, wanted), S))
+				branches.append(r'(?= %s)(?>%s)*? %s' % (own, pair_of(own), keys_of(codes, [section + '.' + k for k in wanted],
+					in_sections([section], '(?:%s)' % '|'.join(wanted)))))
 		out += '(?=(?:%s)%s|)' % ('|'.join(branches) or '(?!)', VALUE)
 	return out
 
@@ -532,25 +577,25 @@ def classic_section_regex(codes, heading, fields, skipped):
 def classic_security_id_regex(codes, headings):
 	"""The first Security ID at or after the first heading, up to a backslash or |, which may be empty."""
 	sections = sections_ending_with(codes, '(?:%s)_*' % '|'.join(headings))
-	return (DERIVED_HEAD + first_in_sections(codes, sections) + r'(?>%s)*? %s%s"?((?<=%s")[^"\\|]*|(?<=%s)[^\\| ]*)'
-			% (PAIR, keys_of(codes, ending_with(codes, 'Security_ID')), S, S, S))
+	return (DERIVED_HEAD + first_in_sections(codes, sections) + r'(?>%s)*? %s"?((?<=%s")[^"\\|]*|(?<=%s)[^\\| ]*)'
+			% (PAIR, keys_of(codes, ending_with(codes, 'Security_ID'), ending('Security_ID')), P, S))
 
 
 def classic_first_after_regex(codes, heading, key, skipped):
 	"""The value up to its first white space of the first key at or after the first heading."""
 	gate = '(?!%s)' % event_code_in(codes, skipped) if skipped else ''
-	return (DERIVED_HEAD + gate + first_in_sections(codes, sections_ending_with(codes, heading)) + r'(?>%s)*? %s%s"?((?<=%s")[^\s"]++|(?<=%s)%s++)'
-			% (PAIR, keys_of(codes, ending_with(codes, key)), S, S, S, BARE))
+	return (DERIVED_HEAD + gate + first_in_sections(codes, sections_ending_with(codes, heading)) + r'(?>%s)*? %s"?((?<=%s")[^\s"]++|(?<=%s)%s++)'
+			% (PAIR, keys_of(codes, ending_with(codes, key), ending(key)), P, S, BARE))
 
 
 def classic_last_regex(codes, event_codes, key):
-	return DERIVED_HEAD + '(?=%s)' % event_code_in(codes, event_codes) + r'(?:%s)* %s%s%s' % (PAIR, keys_of(codes, ending_with(codes, key)), S, VALUE)
+	return DERIVED_HEAD + '(?=%s)' % event_code_in(codes, event_codes) + r'(?:%s)* %s%s' % (PAIR, keys_of(codes, ending_with(codes, key), ending(key)), VALUE)
 
 
 def classic_object_attrs_regex(codes):
 	"""The first Rule Name with a value."""
-	keys = keys_of(codes, ending_with(codes, 'Rule_Name'))
-	return DERIVED_HEAD + r'(?>%s| %s%s""(?= %s%s|$))*+ %s%s%s' % (pair_not_of(keys), keys, S, ANY_KEY, S, keys, S, VALUE)
+	keys = keys_of(codes, ending_with(codes, 'Rule_Name'), ending('Rule_Name'))
+	return DERIVED_HEAD + r'(?>%s| %s""(?=%s))*+ %s%s' % (pair_not_of(keys), keys, NEXT, keys, VALUE)
 
 
 def classic_privilege_regex(codes):
@@ -560,11 +605,13 @@ def classic_privilege_regex(codes):
 	"""
 	starting = [n for _, n in written(codes) if re.match(r'(?:Privileges|Assigned)(?:_|$)', key_part(n))]
 	exact = [n for n in starting if key_part(n) in ('Privileges', 'Assigned')]
-	return DERIVED_HEAD + r'(?>%s)*+ %s%s%s' % (pair_not_of(keys_of(codes, starting)), keys_of(codes, exact), S, VALUE)
+	named = r'(?:[A-Za-z0-9_.]*\.)?(?:Privileges|Assigned)'
+	return DERIVED_HEAD + r'(?>%s)*+ %s%s' % (pair_not_of(keys_of(codes, starting, named + '(?:_[A-Za-z0-9_]*)?')),
+		keys_of(codes, exact, named), VALUE)
 
 
 def classic_msad_regex(codes):
-	return DERIVED_HEAD + r'(?>%s)*? %s%s"?(4781|4912)"?(?= |$)' % (PAIR, key_of(codes, 'EventCode'), S)
+	return DERIVED_HEAD + r'(?>%s)*? %s"?(4781|4912)"?(?= |$)' % (PAIR, key_of(codes, 'EventCode'))
 
 
 def classic_transforms(codes):
@@ -590,9 +637,12 @@ def classic_class_line(codes):
 
 
 def any_regex(head=HEAD):
-	"""Every pair whose key is a name written in full, matched once per pair: \\G continues where the last match ended."""
-	skip = r'(?> (?:%s|_)%s(?:"%s*+"|%s++)| %s%s""(?= %s%s|$))*+' % (CODES_KEY, S, BODY, BARE, KEY, S, ANY_KEY, S)
-	return r'(?:%s|\G)%s (?!(?:%s|_)%s)(%s)%s%s' % (head, skip, CODES_KEY, S, KEY, S, VALUE)
+	"""
+	Every pair whose key is a name written in full, before either separator, matched once per pair: \\G continues where the
+	last match ended. Two characters before SEP are a code, before NAME_SEP a name.
+	"""
+	skip = r'(?> (?:%s|_)%s(?:"%s*+"|%s++)| %s%s""(?=%s))*+' % (CODES_KEY, P, BODY, BARE, KEY, P, NEXT)
+	return r'(?:%s|\G)%s (?!(?:%s|_)%s)(%s)%s%s' % (head, skip, CODES_KEY, P, KEY, S, VALUE)
 
 
 def transforms_block(codes):
@@ -699,8 +749,28 @@ def transforms(text, codes):
 	return with_block(hand_written(text, codes), transforms_block(codes))
 
 
+# In the tenx-inflate macros, the regex between these two texts reads each pair of a labelled event, in the order of the
+# text, whatever its key: a template names a value by its place among the pairs.
+INFLATE_FROM = '(?: [0-9][0-9.]*)?(?= |$)", ""), "'
+INFLATE_TO = '", urldecode("%0A") . "=\\1"), urldecode("%0A"))'
+
+
+def inflate_regex():
+	"""One pair, its value in $1, as the text of a string in an eval."""
+	regex = ' %s%s"?((?<=%s")%s*+(?=")|(?<=%s)%s++)"?(?= |$)' % (ANY_KEY, S, P, BODY, S, BARE)
+	return regex.replace('"', '\\"')
+
+
+def with_inflate_regex(line):
+	if INFLATE_FROM not in line:
+		return line
+	head, rest = line.split(INFLATE_FROM, 1)
+	return head + INFLATE_FROM + inflate_regex() + INFLATE_TO + rest.split(INFLATE_TO, 1)[1]
+
+
 def macros(text, codes):
-	return with_block(hand_written(text, codes), read_macro() + [''] + clear_macro(codes))
+	lines = [with_inflate_regex(line) for line in hand_written(text, codes)]
+	return with_block(lines, read_macro() + [''] + clear_macro(codes))
 
 
 # (file name, folder of the app, writer)

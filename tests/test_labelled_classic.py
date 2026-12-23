@@ -164,9 +164,9 @@ def pairs_of(text):
 	return pairs
 
 
-def labelled_text(code):
+def labelled_text(code, listed=labelled.LISTED):
 	by_name = dict((n, c) for c, n in labelled.codes().items())
-	text = labelled.encode('AbCdEfGhIj', [(by_name.get(n, n), v) for n, v in pairs_of(raw_text(code))], ts='1764583200000')
+	text = labelled.encode('AbCdEfGhIj', [(by_name.get(n, n), v) for n, v in pairs_of(raw_text(code))], '1764583200000', listed)
 	assert text is not None
 	return text
 
@@ -192,15 +192,21 @@ def fields(text):
 	return dict((k, v) for k, v in out.items() if '.' not in k and not k.startswith('_') and k != 'Message')
 
 
+LISTS = {'no name listed': (), 'default list': labelled.LISTED, 'every name listed': labelled.LISTABLE,
+	'some names of a key listed': [n for n in labelled.LISTABLE if n.startswith('Subject.')]}
+
+
+@pytest.mark.parametrize('listed', LISTS.values(), ids=LISTS)
 @pytest.mark.parametrize('code', sorted(EVENTS))
-def test_a_labelled_event_has_the_fields_of_its_raw_text(code):
-	raw, lab = fields(raw_text(code)), fields(labelled_text(code))
+def test_a_labelled_event_has_the_fields_of_its_raw_text(code, listed):
+	raw, lab = fields(raw_text(code)), fields(labelled_text(code, listed))
 	assert lab == raw
 
 
+@pytest.mark.parametrize('listed', LISTS.values(), ids=LISTS)
 @pytest.mark.parametrize('code', sorted(EVENTS))
-def test_a_marked_event_with_its_pairs_indexed_has_the_fields_of_its_raw_text(code):
-	marked = labelled.marked(labelled_text(code))
+def test_a_marked_event_with_its_pairs_indexed_has_the_fields_of_its_raw_text(code, listed):
+	marked = labelled.marked(labelled_text(code, listed))
 	classes, rules = classes_and_transforms()
 	out = labelled.search_time(classes, rules, marked, labelled.IndexedRules().fields(marked))
 	assert dict((k, v) for k, v in out.items() if '.' not in k and not k.startswith('_') and k != 'Message') == \
