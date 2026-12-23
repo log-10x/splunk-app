@@ -71,7 +71,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - **Fields, data models and detections, no macro.** On a source with a field profile, indexed under its original sourcetype, the add-on's aliases, event types, tags and data models read the compact events as indexed. Splunk's security_content Windows and Sysmon detections, run as written: 149 of 150 return the rows they return on raw, 93 of them with rows and 56 with none. CIM data models: 41 of 41 datasets equal to raw by `tstats` count, and 53 of 53 dataset fields equal by value.
 > - **`tstats` on indexed fields, no macro.** Of 197,430 Kubernetes JSON events sent under `_json`, the Receiver sent 197,428 compact and 2 as original text. On one Splunk Enterprise node, `tstats` by each of 22 Kubernetes keys returned the same rows over the 197,428 compact events as over the same events indexed raw.
 > - **A value as a word, no macro.** Splunk breaks words at `|`, so where the raw text bounds the value of a field the profile names with white space, quotes or XML tags, a search for that value as a whole word, `TERM()` included, finds compact events as it finds raw ones.
-> - **`TERM()` and `PREFIX()` by field, no macro.** The Receiver writes a short list of fields by name, `EventCode` and `LogonType` among them. On these, `TERM(EventCode=4663)` and `| tstats count where index=<index> by PREFIX(eventcode=)` work as typed.
+> - **`TERM()` and `PREFIX()` by field, no macro.** `TERM(EventCode=4663)` and `| tstats count where index=<index> by PREFIX(eventcode=)` work as typed on the fields the Receiver writes by name.
 > - **The `tx` macro, for the original text.** A phrase, a word of the text every event of a template shares, or a command that reads `_raw` takes `tx` after the index and time terms. The rest of the search runs on the rebuilt lines, and a command that reads the text, such as `rex`, `spath`, a phrase search or a regular expression, works on them as on raw events. Rebuilt lines against raw by MD5: Windows XML 263,199 of 263,199, Windows classic 23,724 of 23,724, Kubernetes JSON 197,430 of 197,430, Sysmon 2,963 of 2,963.
 >
 >   ```
@@ -205,7 +205,8 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 1.4.8:
 
-> - The app reads fields the Receiver writes by name, such as `EventCode=4663`, so `TERM(EventCode=4663)` and `| tstats count where index=<index> by PREFIX(eventcode=)` work as typed on compact events.
+> - The app reads fields the Receiver writes by name, such as `EventCode=4663`.
+> - On those fields, `TERM(EventCode=4663)` and `| tstats count where index=<index> by PREFIX(eventcode=)` work as typed.
 > - Upgrade the app before the Receiver that writes these fields.
 
 1.4.7:
