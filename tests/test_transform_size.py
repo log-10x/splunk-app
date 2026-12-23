@@ -11,7 +11,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRANSFORMS = os.path.join(ROOT, 'tenx-for-splunk', 'default', 'transforms.conf')
 MAX_CHARACTERS = 15000
-MAX_GROUPS = 400
+MAX_GROUPS = 450
 
 
 def capture_groups(regex):

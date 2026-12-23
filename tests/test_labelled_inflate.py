@@ -20,7 +20,7 @@ from support import labelled
 from support.spl_model import Model, split_top, visible
 import tenx_dml_builder
 
-FIXTURES = json.load(open(os.path.join(os.path.dirname(__file__), 'support', 'labelled', 'events.json'), encoding='utf-8'))
+FIXTURES = labelled.fixtures()
 LABEL_NAMES = set(labelled.codes().values())
 
 

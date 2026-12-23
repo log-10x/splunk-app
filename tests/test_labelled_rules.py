@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from support import labelled
 
-FIXTURES = json.load(open(os.path.join(os.path.dirname(__file__), 'support', 'labelled', 'events.json'), encoding='utf-8'))
+FIXTURES = labelled.fixtures()
 NAMES = labelled.codes()
 
 
@@ -29,10 +29,10 @@ def expected(pairs):
 
 
 def indexed(pairs):
-	"""expected(pairs) without a value under a name written in full that is quoted or holds a backslash."""
+	"""expected(pairs) without a value under a name outside the codes file that is quoted or holds a backslash."""
 	coded = re.compile(r'[A-Za-z][A-Za-z0-9](?:\+[A-Za-z][A-Za-z0-9])*$')
 	safe = re.compile(r'[^ \t\n\v\f\r"|\\]+$')
-	return expected([(k, v) for k, v in pairs if coded.match(k) or k == '_' or safe.match(v)])
+	return expected([(k, v) for k, v in pairs if coded.match(k) or k == '_' or k in labelled.NAME_CODES or safe.match(v)])
 
 
 @pytest.mark.parametrize('fixture', FIXTURES, ids=[f['name'] for f in FIXTURES])

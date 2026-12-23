@@ -82,12 +82,11 @@ def encode(template_id, pairs, ts=None, listed=LISTED):
 def split_listed(pairs, template, listed=LISTED):
 	"""
 	(pairs, template) with each listed field of a joined key as a pair of its own before that key, and the template's
-	references, which count the pairs, moved with them. A value that is not bare stays under the joined key.
+	references, which count the pairs, moved with them. Whatever its value, so every event of a template has the same pairs.
 	"""
 	out, at = [], {}
 	for i, (key, value) in enumerate(pairs):
 		own = [c for c in key.split('+') if '+' in key and CODE_NAMES.get(c) in listed]
-		own = own if own and NAME_SEP in pair(own[0], value, listed)[:len(CODE_NAMES[own[0]]) + 2] else []
 		out += [(c, value) for c in own]
 		rest = [c for c in key.split('+') if c not in own]
 		if rest:
@@ -101,8 +100,22 @@ def with_names(fixture, listed=LISTED):
 	_, ts, pairs = parse(fixture['event'])
 	pairs, template = split_listed(pairs, fixture['labelledTemplate'], listed)
 	new_id = template_id(template, fixture.get('timestampFormat'))
-	return dict(fixture, name=fixture['name'] + ' names', id=new_id, labelledTemplate=template,
+	return dict(fixture, id=new_id, labelledTemplate=template,
 		event=encode(new_id, pairs, ts, listed))
+
+
+def fixtures():
+	"""The events of labelled/events.json as written with an empty list, with the default one and with every name listed."""
+	with open(os.path.join(os.path.dirname(__file__), 'labelled', 'events.json'), encoding='utf-8') as f:
+		out = json.load(f)
+	texts = set(f['event'] for f in out)
+	for listed, label in ((LISTED, 'default list'), (LISTABLE, 'every name listed')):
+		for f in [dict(with_names(f, listed), name='%s, %s' % (f['name'], label)) for f in out[:]
+				if 'list' not in f['name'].split(', ')[-1]]:
+			if f['event'] not in texts:
+				texts.add(f['event'])
+				out.append(f)
+	return out
 
 
 def parse(text):

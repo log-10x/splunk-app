@@ -146,7 +146,7 @@ class TestTheGeneratedRules:
 		assert [t.strip() for t in props.get(gen.IX_STANZA, gen.IX_CLASS).split(',')] == (['tenxi-contract'] + rules +
 			['tenxi-any', 'tenxi-quoted'])
 		assert [t.strip() for t in props.get(gen.IX_STANZA, gen.IX_RULESET).split(',')] == (['tenxi-gate'] + cleans +
-			['tenxi-quoted-gate'] + requotes)
+			['tenxi-name', 'tenxi-quoted-gate'] + requotes)
 		assert not [k for s in gen.STANZAS if s != gen.IX_STANZA for k in props.options(s) if k in (gen.IX_CLASS, gen.IX_RULESET)]
 		read = []
 		for rule in rules:
