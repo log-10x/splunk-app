@@ -1475,7 +1475,7 @@ FortiGate read it from the line's `type=`. Where the props line of
 [Compact Events Under the Original Sourcetype](#compact-events-under-the-original-sourcetype) is set,
 the event is then indexed under its original sourcetype with its whole text; elsewhere it is indexed
 as `tenx_encoded`. A compact event starts with `~`; an event sent as text never does, so the app
-tells the two apart by that first character.
+tells the two apart by that first character. Like a compact event, it has no `punct`.
 
 The Receiver's Forward output, which Fluent Bit, Fluentd and Vector read back, starts every compact
 event with `~`. A compact event that reaches Splunk without it is returned as it is, as text.
@@ -2200,8 +2200,8 @@ Checked with Splunk Add-on for Microsoft Windows 12.0.0, Splunk Add-on for AWS 8
 With the Windows add-on's index-time XML profile (`XML_INDEXED_EXTRACTIONS_PIPELINE = typing`), raw
 events also carry fields Splunk indexes from the XML. `tx` gives the add-on's search-time fields,
 so three fields that depend on that indexing (`xmlns`, `vendor_privilege`, `privilege_id`) are not
-on expanded events. `linecount` and `punct` are computed by Splunk from the compact text it indexes,
-so on expanded events they differ from the raw event's.
+on expanded events. Splunk computes `linecount` from the compact text it indexes, and an event the
+Receiver sends has no `punct`, so on expanded events the two differ from the raw event's.
 
 Index-time rules (index overrides, masks, `nullQueue` filters and index-time fields) and where they
 apply to compact events are covered in [Where the Receiver Runs](#where-the-receiver-runs) and
@@ -2570,8 +2570,9 @@ so a Windows XML event read from a file with CR LF line ends comes back with LF 
 final LF. A template that cannot rebuild its lines
 exactly (a back-reference, more than one timestamp, or a stored text that does not give its
 template hash) is detected when stored; its events stay compact and carry `tenx_expand_refused` naming the reason, so every
-expanded line is the original line. Splunk computes `linecount` and `punct` from the compact text it
-indexes, so on expanded events they differ from the raw event's. The template records that rebuild
+expanded line is the original line. Splunk computes `linecount` from the compact text it indexes, and
+an event the Receiver sends has no `punct`, so on expanded events the two differ from the raw event's.
+The template records that rebuild
 the lines stay in the `tenx_dml` index; [Keeping History Readable](#keeping-history-readable) covers
 how long to keep them.
 
