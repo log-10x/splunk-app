@@ -55,7 +55,7 @@ def rebuilt(text, n):
 	('CB|"" LogonType=3', [('CommandLine', ''), ('LogonType', '3')]),
 	# names that have the shape of a code, and a name with a dot
 	('vd=root ID=7 AD|ws1', [('vd', 'root'), ('ID', '7'), ('Computer', 'ws1')]),
-	('Logon_Information.Logon_Type=3 AD|ws1', [('Logon_Information.Logon_Type', '3'), ('Computer', 'ws1')]),
+	('Subject.Logon_ID=0x3E7 AD|ws1', [('Subject.Logon_ID', '0x3E7'), ('Computer', 'ws1')]),
 	# : . - and \ in a bare value
 	('Computer=fe80::1-a.b ProcessName=C:\\Windows\\x.exe C3|1',
 		[('Computer', 'fe80::1-a.b'), ('ProcessName', 'C:\\Windows\\x.exe'), ('EventCode', '1')]),
