@@ -67,19 +67,29 @@ jobs:
           done
           echo "health: $s"
           [ "$s" = healthy ]
+          docker exec -u splunk splunk /opt/splunk/bin/splunk show kvstore-status -auth "admin:$SPLUNK_PASSWORD" 2>&1 | grep -i -E "status|port" | head -6 || true
 
       - name: Install the app (steps 2 and 4)
         run: |
           docker cp app/tenx-for-splunk splunk:/opt/splunk/etc/apps/tenx-for-splunk
           docker exec -u root splunk sh -c 'mkdir -p /opt/splunk/etc/apps/tenx-for-splunk/local && printf "[tenx_encoded]\nTRANSFORMS-tenx_type = tenx-original-sourcetype\n" > /opt/splunk/etc/apps/tenx-for-splunk/local/props.conf && chown -R splunk:splunk /opt/splunk/etc/apps/tenx-for-splunk'
-          docker exec -u splunk splunk /opt/splunk/bin/splunk restart
-          for i in $(seq 1 60); do
+          docker restart splunk
+          sleep 20
+          for i in $(seq 1 90); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' splunk 2>/dev/null || echo none)
             c=$(curl -sk -o /dev/null -w '%{http_code}' -u "admin:$SPLUNK_PASSWORD" https://127.0.0.1:8089/services/server/info || true)
-            [ "$c" = 200 ] && break
-            sleep 5
+            [ "$s" = healthy ] && [ "$c" = 200 ] && break
+            sleep 10
           done
-          echo "management port: $c"
+          echo "health: $s, management port: $c"
           [ "$c" = 200 ]
+          for i in $(seq 1 40); do
+            k=$(docker exec -u splunk splunk /opt/splunk/bin/splunk show kvstore-status -auth "admin:$SPLUNK_PASSWORD" 2>&1 | grep -i -E "^\s*status" | head -1 || true)
+            echo "kv store: $k"
+            echo "$k" | grep -qi ready && break
+            sleep 10
+          done
+          echo "$k" | grep -qi ready || docker exec -u root splunk sh -c 'tail -40 /opt/splunk/var/log/splunk/mongod.log; grep -i -E "kvstore|mongod" /opt/splunk/var/log/splunk/splunkd.log | grep -v "KVStoreAdminHandler" | tail -30' || true
 
       - name: Indexes, token and macro (steps 3 and 6), and the raw copy
         run: python3 "$Q/splunk.py" setup
