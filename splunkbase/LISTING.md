@@ -370,6 +370,10 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 | Check | Result |
 |---|---|
+| 1.4.9 unit tests | 4,479 passed |
+| 1.4.9 AppInspect 4.4.0, offline, on the 1.4.9 package: `--mode precert --included-tags cloud` | 0 errors, 0 failures; 5 warnings, 134 successes |
+| 1.4.9 on Splunk Enterprise 10.4.3, one node: `` `tenx-result` `` against the searches of the Overview page, on 2,000 Windows and Sysmon events before their templates loaded | One row, every figure equal to the page's; `verdict` "templates not loaded yet" |
+| 1.4.9 on the same node: `` `tenx-result` `` over a range with no compact event, and with the `tenx-events` macro as shipped | One row, `verdict` "no compact event in range" |
 | 1.4.8 unit tests | 4,471 passed |
 | 1.4.8 AppInspect 4.4.0, offline, on the 1.4.8 package: `--mode precert --included-tags cloud` | 0 errors, 0 failures; 5 warnings, 134 successes |
 | 1.4.8 on Splunk Enterprise 10.4.3, one node, with the Splunk Add-on for Microsoft Windows 12.0.0: Windows Security in XML (263,199 events), Windows Security as classic text (23,724) and Sysmon (2,963), compact with the default list of fields written by name | `license_usage.log`, template records counted: 47.74%, 53.17% and 62.61% of raw. The raw bytes of the last 163,199 XML events are those of the 1.4.0 run |
