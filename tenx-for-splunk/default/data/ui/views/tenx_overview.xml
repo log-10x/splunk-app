@@ -26,10 +26,10 @@
     <latest>$t.latest$</latest>
     <sampleRatio>$ratio$</sampleRatio>
   </search>
-  <!-- Template records indexed in the range, every one read (no sample): a template record takes
+  <!-- Template records indexed in the range, every one read (no sample), and one row also when there is none: a template record takes
        its index time as _time (transforms.conf tenx-dml-time). -->
   <search id="tpl">
-    <query>index=tenx_dml sourcetype=tenx_dml_raw_json | stats sum(eval(len(_raw))) as t | fillnull value=0 t</query>
+    <query>index=tenx_dml sourcetype=tenx_dml_raw_json | stats count sum(eval(len(_raw))) as t | fillnull value=0 t</query>
     <earliest>$t.earliest$</earliest>
     <latest>$t.latest$</latest>
     <done>
