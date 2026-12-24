@@ -109,7 +109,9 @@ jobs:
             echo "::group::$c"; docker logs --tail 120 "$c" 2>&1 || true; echo "::endgroup::"
           done
           echo "::group::splunkd errors"
-          docker exec splunk sh -c 'grep -E " ERROR | WARN  HttpInputDataHandler| tenx" /opt/splunk/var/log/splunk/splunkd.log | tail -80' 2>&1 || true
+          docker exec -u root splunk sh -c 'grep -i -E "tenx|sendalert|kvstore" /opt/splunk/var/log/splunk/splunkd.log | grep -v -i "metrics" | tail -80; echo ---; ls /opt/splunk/var/log/splunk | grep -i -E "tenx|modalert|python" ; for f in /opt/splunk/var/log/splunk/*tenx*; do echo "== $f"; tail -60 "$f"; done' 2>&1 || true
+          docker exec -u splunk splunk /opt/splunk/bin/splunk search '| inputlookup tenx-dml-lookup | stats count' -auth "admin:$SPLUNK_PASSWORD" 2>&1 | tail -5 || true
+          docker exec -u splunk splunk /opt/splunk/bin/splunk search 'index=tenx_dml | head 1 | table _raw sourcetype source' -auth "admin:$SPLUNK_PASSWORD" 2>&1 | cut -c1-800 || true
           echo "::endgroup::"
           echo "::group::one compact event"
           docker exec -u splunk splunk /opt/splunk/bin/splunk search 'index=qs_compact | head 2 | table _raw sourcetype tenx_sourcetype' -auth "admin:$SPLUNK_PASSWORD" 2>&1 | cut -c1-1500 || true

@@ -120,9 +120,16 @@ def checks():
 	compact = scalar('index=qs_compact | eval c=if(match(_raw, "^~"), 1, 0) | stats sum(c) as count')
 	row('events in compact form (above zero)', compact > 0, True)
 	row('template records in tenx_dml (above zero)', scalar('index=tenx_dml sourcetype=tenx_dml_raw_json | stats count') > 0, True)
-	search('| makeresults | sendalert tenx_dml_to_kv param.from=0')
-	time.sleep(20)
-	row('templates stored (above zero)', scalar('| inputlookup tenx-dml-lookup | stats count') > 0, True)
+	print('sendalert rows', search('| makeresults | sendalert tenx_dml_to_kv param.from=0'))
+	t0 = time.time()
+	stored = 0
+	while time.time() - t0 < 420:
+		stored = scalar('| inputlookup tenx-dml-lookup | stats count')
+		if stored > 0:
+			break
+		time.sleep(15)
+	print('templates stored %d, %d s after the load search' % (stored, time.time() - t0), flush=True)
+	row('templates stored (above zero)', stored > 0, True)
 	raw = {r['m'] for r in search('index=qs_raw | eval m=md5(%s) | fields m | fields - _*' % STRIP)}
 	exp = [r['m'] for r in search('index=qs_compact `tx` | eval m=md5(%s) | fields m | fields - _*' % STRIP)]
 	row('events returned through tx', len(exp), want)
