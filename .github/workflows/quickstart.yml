@@ -29,7 +29,13 @@ env:
 
 jobs:
   quickstart:
-    runs-on: ubuntu-latest
+    # Splunk Enterprise 10.4.3 ships a MongoDB that refuses to start on Linux kernel 6.19 and
+    # newer, so the KV store needs a runner with an older kernel.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +73,18 @@ jobs:
           done
           echo "health: $s"
           [ "$s" = healthy ]
-          docker exec -u splunk splunk /opt/splunk/bin/splunk show kvstore-status -auth "admin:$SPLUNK_PASSWORD" 2>&1 | grep -i -E "status|port" | head -6 || true
+          echo "kernel: $(uname -r)"
+          for i in $(seq 1 18); do
+            k=$(docker exec -u splunk splunk /opt/splunk/bin/splunk show kvstore-status -auth "admin:$SPLUNK_PASSWORD" 2>&1 | grep -i -E "^\s*status" | head -1 || true)
+            echo "kv store: $k"
+            echo "$k" | grep -qi -E "ready|failed" && break
+            sleep 10
+          done
+          if echo "$k" | grep -qi failed; then
+            echo "::error::Splunk's KV store failed to start on kernel $(uname -r)"
+            docker exec -u root splunk sh -c 'grep -m1 "cannot start" /opt/splunk/var/log/splunk/mongod.log' || true
+            exit 1
+          fi
 
       - name: Install the app (steps 2 and 4)
         run: |
