@@ -1,0 +1,116 @@
+name: Quickstart from scratch
+
+# Installs the released app on a fresh Splunk Enterprise, sends Windows Security events through
+# Fluent Bit and the Receiver image to the HTTP Event Collector, and compares compact with raw.
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: Tag or branch of the app to install
+        default: v1.4.8
+      receiver:
+        description: Receiver image tag
+        default: 1.1.187
+      splunk:
+        description: Splunk Enterprise image tag
+        default: 10.4.3
+  push:
+    branches: [ci/quickstart-cold-run]
+
+permissions:
+  contents: read
+
+env:
+  APP_REF: ${{ inputs.app_ref || 'v1.4.8' }}
+  RECEIVER: ${{ inputs.receiver || '1.1.187' }}
+  SPLUNK: ${{ inputs.splunk || '10.4.3' }}
+  Q: ${{ github.workspace }}/ci/.github/quickstart
+
+jobs:
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ci
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APP_REF }}
+          path: app
+
+      - name: Secrets and sample events
+        run: |
+          PW="Qs-$(openssl rand -hex 12)"
+          TOK="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          echo "::add-mask::$PW"
+          echo "::add-mask::$TOK"
+          echo "SPLUNK_PASSWORD=$PW" >> "$GITHUB_ENV"
+          echo "HEC_TOKEN=$TOK" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/logs" && chmod 777 "$RUNNER_TEMP/logs"
+          python3 "$Q/gen_events.py" "$RUNNER_TEMP/logs/win.log" 2000
+          echo "EVENTS_FILE=$RUNNER_TEMP/logs/win.log" >> "$GITHUB_ENV"
+          wc -l "$RUNNER_TEMP/logs/win.log"
+
+      - name: Start Splunk Enterprise
+        run: |
+          docker run -d --name splunk -p 8089:8089 -p 8088:8088 \
+            -e SPLUNK_START_ARGS=--accept-license \
+            -e SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com \
+            -e SPLUNK_PASSWORD="$SPLUNK_PASSWORD" \
+            "splunk/splunk:$SPLUNK"
+          for i in $(seq 1 90); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' splunk 2>/dev/null || echo none)
+            [ "$s" = healthy ] && break
+            sleep 10
+          done
+          echo "health: $s"
+          [ "$s" = healthy ]
+
+      - name: Install the app (steps 2 and 4)
+        run: |
+          docker cp app/tenx-for-splunk splunk:/opt/splunk/etc/apps/tenx-for-splunk
+          docker exec -u root splunk sh -c 'mkdir -p /opt/splunk/etc/apps/tenx-for-splunk/local && printf "[tenx_encoded]\nTRANSFORMS-tenx_type = tenx-original-sourcetype\n" > /opt/splunk/etc/apps/tenx-for-splunk/local/props.conf && chown -R splunk:splunk /opt/splunk/etc/apps/tenx-for-splunk'
+          docker exec -u splunk splunk /opt/splunk/bin/splunk restart
+          for i in $(seq 1 60); do
+            c=$(curl -sk -o /dev/null -w '%{http_code}' -u "admin:$SPLUNK_PASSWORD" https://127.0.0.1:8089/services/server/info || true)
+            [ "$c" = 200 ] && break
+            sleep 5
+          done
+          echo "management port: $c"
+          [ "$c" = 200 ]
+
+      - name: Indexes, token and macro (steps 3 and 6), and the raw copy
+        run: python3 "$Q/splunk.py" setup
+
+      - name: Fluent Bit and the Receiver (step 5)
+        run: |
+          docker run -d --name tenx-fluentbit-in --add-host=host.docker.internal:host-gateway \
+            -v "$Q/fluent-bit-in.conf":/fluent-bit/etc/fluent-bit.conf:ro \
+            -v "$Q/tenx-parsers.conf":/fluent-bit/etc/tenx-parsers.conf:ro \
+            -v "$RUNNER_TEMP/logs":/logs fluent/fluent-bit:5.1.5
+          docker run -d --name tenx-fluentbit-back --network container:tenx-fluentbit-in \
+            -e HEC_TOKEN="$HEC_TOKEN" \
+            -v "$Q/fluent-bit-back.conf":/fluent-bit/etc/fluent-bit.conf:ro \
+            -v "$RUNNER_TEMP/logs":/logs fluent/fluent-bit:5.1.5
+          docker run -d --name tenx-receiver --network container:tenx-fluentbit-in "log10x/edge-10x:$RECEIVER" \
+            @run/input/forwarder/fluentbit @apps/receiver receiverOptimize true varMaxRecurIndexes 0 \
+            timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/windows-security-xml.yaml
+          python3 "$Q/splunk.py" wait
+
+      - name: Checks (steps 7 and 8)
+        run: python3 "$Q/splunk.py" checks
+
+      - name: Logs
+        if: always()
+        run: |
+          for c in tenx-receiver tenx-fluentbit-in tenx-fluentbit-back; do
+            echo "::group::$c"; docker logs --tail 120 "$c" 2>&1 || true; echo "::endgroup::"
+          done
+          echo "::group::splunkd errors"
+          docker exec splunk sh -c 'grep -E " ERROR | WARN  HttpInputDataHandler| tenx" /opt/splunk/var/log/splunk/splunkd.log | tail -80' 2>&1 || true
+          echo "::endgroup::"
+          echo "::group::one compact event"
+          docker exec -u splunk splunk /opt/splunk/bin/splunk search 'index=qs_compact | head 2 | table _raw sourcetype tenx_sourcetype' -auth "admin:$SPLUNK_PASSWORD" 2>&1 | cut -c1-1500 || true
+          echo "::endgroup::"
