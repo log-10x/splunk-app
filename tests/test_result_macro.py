@@ -42,9 +42,9 @@ def test_the_percentages_round_as_the_page_s():
 
 def test_one_row_on_every_range():
 	d = definition()
-	# stats count returns a row over no events, and its index passes the filter
+	# stats returns a row over no events, or over missing values, only with count beside the sums
 	assert '| stats count sum(eval(len(_raw))) as t | eval index="tenx_dml"' in d
-	assert '| where events>0 OR index=="tenx_dml" | stats ' in d
+	assert '| where events>0 OR index=="tenx_dml" | stats count sum(events)' in d
 	assert d.endswith('| table ' + FIELDS)
 
 
