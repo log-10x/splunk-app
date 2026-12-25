@@ -5,7 +5,7 @@
     "id": {
       "group": null,
       "name": "tenx-for-splunk",
-      "version": "1.4.8"
+      "version": "1.4.9"
     },
     "author": [
       {

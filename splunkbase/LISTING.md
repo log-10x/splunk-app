@@ -182,7 +182,7 @@ Repository name: `log-10x/splunk-app`. Repository URL: https://github.com/log-10
 
 | Field | Value |
 |---|---|
-| Version | 1.4.8, read from the package |
+| Version | 1.4.9, read from the package |
 | Splunk platform compatibility | 9.4, 10.0, 10.2, 10.4, 10.6, 10.7, 10.8 |
 | CIM | 8.8.0 (labelled compact events on Splunk Enterprise 10.4.3 and 10.6.2.5, plain compact events on Splunk Cloud Platform 10.7) and 8.9.0 (labelled and plain compact events on Splunk Cloud Platform 10.8) |
 | Log10x Receiver | 1.1.184 |
@@ -202,6 +202,11 @@ Splunk Cloud Platform.
 **Release notes**
 
 Paste the block for the version being uploaded. Splunkbase keeps notes per release.
+
+1.4.9:
+
+> - The search `` `tenx-result` `` returns the Overview figures as one row, for scripts and AI clients that cannot open the page.
+> - Overview shows Volume saved and Reduction for a time range that holds events and no template records.
 
 1.4.8:
 
@@ -365,6 +370,13 @@ Paste the block for the version being uploaded. Splunkbase keeps notes per relea
 
 | Check | Result |
 |---|---|
+| 1.4.9 unit tests | 4,479 passed |
+| 1.4.9 AppInspect 4.4.0, offline, on the 1.4.9 package: `--mode precert --included-tags cloud` | 0 errors, 0 failures; 5 warnings, 134 successes |
+| 1.4.9 on Splunk Enterprise 10.4.3, one node: `` `tenx-result` `` against the searches of the Overview page, on synthetic Windows Security events in XML sent through the Receiver 1.1.187: a first run of 100, 2,000 in a range with no template record, and all 2,100 | One row each, every figure equal to the page's; `verdict` "measured" |
+| 1.4.9 on the same node: `license_bytes` over the 2,100 events | 964,611, equal to the characters of the compact events and their template records |
+| 1.4.9 on the same node: `` `tenx-result` `` inside `union`, and run by a user of the role `user` | The same figures; `license_bytes` reads 0 for a role that cannot search `_internal` |
+| 1.4.9 on the same node: `` `tenx-result` `` with its sample limit lowered from 100,000 to 500, five runs | 2,100 events each; `text_saved_pct` 57.6 to 57.9, against 57.8 over every event |
+| 1.4.9 on Splunk Enterprise 10.4.3, one node: `` `tenx-result` `` before the templates loaded, over a range with no compact event, and with the `tenx-events` macro as shipped | One row each; `verdict` "templates not loaded yet" for the first, "no compact event in range" for the others |
 | 1.4.8 unit tests | 4,471 passed |
 | 1.4.8 AppInspect 4.4.0, offline, on the 1.4.8 package: `--mode precert --included-tags cloud` | 0 errors, 0 failures; 5 warnings, 134 successes |
 | 1.4.8 on Splunk Enterprise 10.4.3, one node, with the Splunk Add-on for Microsoft Windows 12.0.0: Windows Security in XML (263,199 events), Windows Security as classic text (23,724) and Sysmon (2,963), compact with the default list of fields written by name | `license_usage.log`, template records counted: 47.74%, 53.17% and 62.61% of raw. The raw bytes of the last 163,199 XML events are those of the 1.4.0 run |
@@ -391,7 +403,7 @@ From the repository root:
 rm -rf /tmp/sbpkg && mkdir -p /tmp/sbpkg
 rsync -a --exclude 'local/' --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.pyo' --exclude '.*' \
   tenx-for-splunk/ /tmp/sbpkg/tenx-for-splunk/
-cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.4.8.tar.gz tenx-for-splunk
+cd /tmp/sbpkg && COPYFILE_DISABLE=1 tar --format ustar -czf tenx-for-splunk-1.4.9.tar.gz tenx-for-splunk
 ```
 
 ### Submitting

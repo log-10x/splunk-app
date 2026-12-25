@@ -237,6 +237,7 @@ API returns them, 6,161,197 bytes of it the `pattern` text.
 | `tenx-message(1)` | Utility macro to display messages in search results |
 | `tx` | Written after a search's index and time terms, in front of its words: searches compact events by what the original lines say (see Usage and [Fields of the Original Sourcetype](#fields-of-the-original-sourcetype)) |
 | `tenx-events` | Where the compact events are: the index and sourcetype `tx` and the dashboards read |
+| `tenx-result` | Typed alone, one row over the search's time range: the event count, the character counts, `text_saved_pct` and `reduction_pct` as on Overview, `not_expanded`, `license_bytes` and `verdict`. A `verdict` of `measured` means every event checked expanded |
 | `tenx-raw-events` | Raw events of the same sources, such as those indexed before the Receiver, that `tx` returns as they are; names none by default (see [Raw Events from Before the Receiver](#raw-events-from-before-the-receiver)) |
 
 #### Search Surfaces

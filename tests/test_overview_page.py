@@ -46,7 +46,8 @@ class TestTemplateRecordsCounted:
 	def test_every_template_record_in_the_range_is_read(self):
 		tpl = search('tpl')
 		assert tpl.findtext('query').startswith('index=tenx_dml sourcetype=tenx_dml_raw_json |')
-		assert 'sum(eval(len(_raw))) as t' in tpl.findtext('query')
+		# stats returns a row over no events only with count beside the sum, and the page's t is that row's
+		assert '| stats count sum(eval(len(_raw))) as t | fillnull value=0 t' in tpl.findtext('query')
 		assert (tpl.findtext('earliest'), tpl.findtext('latest')) == ('$t.earliest$', '$t.latest$')
 		assert tpl.find('sampleRatio') is None
 		assert tpl.find('done/set').attrib == {'token': 'tpl_b'} and tpl.findtext('done/set') == '$result.t$'

@@ -74,6 +74,10 @@ export = system
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
+[macros/tenx-result]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = system
+
 [macros/tenx-raw-events]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
