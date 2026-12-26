@@ -309,11 +309,15 @@ The Overview and Health pages read the `tenx-events` macro; naming the compact i
 
 ## Where the Receiver Runs
 
-**Sources with index-time masks, filters or index routing go through the heavy forwarder.** On
-a heavy forwarder, the heavy forwarder's index-time rules (index overrides, which route events to an index,
-masks such as `SEDCMD` and `_raw` rewrites, and `nullQueue` filters) apply to the raw events before
-compaction, and no HEC token is needed. The compact events carry the masked text, and events a
-filter drops never reach the Receiver. In the other two arrangements, a filter, index route or host
+**Sources with index-time masks, filters or index routing go through the heavy forwarder.** There its
+index-time rules apply to the raw events before compaction, and no HEC token is needed:
+
+- **Masks**, such as `SEDCMD` and `_raw` rewrites: the compact events carry the masked text.
+- **`nullQueue` filters:** events a filter drops never reach the Receiver.
+- **Index overrides**, which route events to an index: name every index the events can be routed to in
+  the route's condition. Events in an index it does not name are forwarded uncompacted.
+
+In the other two arrangements, a filter, index route or host
 rule that reads a field the field profile attaches acts on compact events when written as
 `INGEST_EVAL` on the sourcetype they arrive under; a mask does not (see
 [Index-Time Rules on Compact Events](#index-time-rules-on-compact-events)).
@@ -2368,6 +2372,9 @@ Bit, no root access and no Java there.
 2. It writes the chosen sourcetypes to an ingest actions file destination.
 3. The add-on reads those files and compacts each event, which keeps its time, host, source and index.
 4. The heavy forwarder sends the compact events to the indexers with its own outputs.
+
+**Name every index in the route's condition.** Name each index the events can be routed to. Events in an
+index it does not name are forwarded uncompacted.
 
 **Keep free space on the disk of the file destination.** When that disk is full, Splunk does not write
 the events and does not report it. Set an alert that fires well before the disk is full.

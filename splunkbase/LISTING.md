@@ -91,7 +91,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - **Splunk setup.** One index (`tenx_dml`), one macro, one `props.conf` line where the events are parsed, and one token where events arrive through the HTTP Event Collector.
 > - **Other sourcetypes.** The app's search-time rules read Windows Security, Sysmon, FortiGate and `tenx_encoded` events. A sourcetype on the indexed list, such as `_json` for Kubernetes JSON logs, takes indexed fields; for any other, one `props.conf` line on the search heads gives its compact events their field names.
 > - **Versions.** Splunk Enterprise 9.4 through 10.6 and Splunk Cloud Platform 10.7 and 10.8. Compact events in the labelled form were checked on Splunk Enterprise 10.4.3 and 10.6.2.5 and on Splunk Cloud Platform 10.8.0.2, one node.
-> - **Index-time masking.** SEDCMD and other index-time masks do not act on compact events. A source that needs one runs its Receiver beside a heavy forwarder, which masks first.
+> - **Index-time masking.** SEDCMD and other index-time masks do not act on compact events. A source that needs one runs the add-on `TA-tenx-pipe` on a heavy forwarder, which masks first.
 > - **New kinds of lines.** The template of a line not seen before is stored by the next Consume KV run, every five minutes. Until it is stored, `tx` returns its events in compact form.
 >
 > **Price and removal**
@@ -120,7 +120,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >    ```
 >
 >    Where the CIM macros that name each model's indexes, such as `cim_Authentication_indexes`, list indexes, add the compact index to them.
-> 5. **Deploy the Receiver** ([guide](https://doc.log10x.com/apps/receiver/deploy/)) in the chosen arrangement, started with the arguments `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC` (or the source's own zone, for a labelled source that writes local time without an offset), `timestampMaxPerObject 1` and `groupJoinLines false`, and the source's field profile last, such as `@run/fields/windows-security-xml.yaml`. The README's [Fluent Bit example](https://github.com/log-10x/splunk-app/tree/main/tenx-for-splunk#fluent-bit-beside-the-receiver) gives the multiline parsers of the Windows sources and the outputs that keep each event's host and source.
+> 5. **Deploy the Receiver** ([guide](https://doc.log10x.com/apps/receiver/deploy/)) in the chosen arrangement, started with the arguments `receiverOptimize true`, `varMaxRecurIndexes 0`, `timestampZone UTC` (or the source's own zone, for a labelled source that writes local time without an offset), `timestampMaxPerObject 1` and `groupJoinLines false`, and the source's field profile last, such as `@run/fields/windows-security-xml.yaml`. The add-on `TA-tenx-pipe` sets these arguments itself and takes the profile as its `fields` setting. The README's [Fluent Bit example](https://github.com/log-10x/splunk-app/tree/main/tenx-for-splunk#fluent-bit-beside-the-receiver) gives the multiline parsers of the Windows sources and the outputs that keep each event's host and source.
 > 6. **Set the `tenx-events` macro** to the compact index, under Settings > Advanced search > Search macros:
 >
 >    ```
