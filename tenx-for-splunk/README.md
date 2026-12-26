@@ -2359,8 +2359,10 @@ hook, compiled alerts) read the templates from the KV store.
 ### Receiver Beside a Heavy Forwarder
 
 Where Universal Forwarders send to a heavy forwarder, the add-on `TA-tenx-pipe` can run the Receiver on
-the heavy forwarder, and the Universal Forwarders stay as they are. The heavy forwarder must be a
-Linux x86_64 host. The add-on needs no Docker, no Fluent Bit, no root access and no Java there.
+the heavy forwarder, and the Universal Forwarders stay as they are.
+
+The heavy forwarder must be a Linux x86_64 host. The add-on needs no Docker, no Fluent Bit, no root
+access and no Java there.
 
 1. The heavy forwarder parses the events with its add-ons and applies its index-time rules.
 2. It writes the chosen sourcetypes to an ingest actions file destination.
@@ -2382,8 +2384,8 @@ rule cannot read is indexed as it is, marked `tenx_unwrap=failed`.
 
 These limits apply to this arrangement:
 
-- Neither Splunk nor the add-on deletes the files of the file destination. The page gives a job that
-  does, and a file deleted before the add-on has read it is lost.
+- Neither Splunk nor the add-on deletes the files. The page gives a job that does.
+- A file deleted before the add-on has read it is lost.
 - Fields a rule of the heavy forwarder's own writes with `WRITE_META` are not on the compact events.
 
 ### Universal Forwarder Relay Lines
@@ -2411,6 +2413,7 @@ Universal Forwarder; `license_usage.log` counted 2,404,444 bytes with the attach
 with no Receiver in the run) and 2,404,444 without, the event text in each case, against 12,879,646 bytes for the same events raw. Through `tx`,
 each arm returned the 10,000 events with the raw text less its line ends, time and host (see
 [What Splunk Counts](#what-splunk-counts)).
+
 For another folder, add a stanza for it to `local/props.conf` of the app on the instance that parses the events:
 
 ```

@@ -319,23 +319,23 @@ transitions, viewed from eight zones: every line is the UTC text. A zone in the 
 One question decides it: do the source's raw events depend on a heavy forwarder's index-time masks
 (`SEDCMD`, `_raw` rewrites), `nullQueue` filters or index routing?
 
-- **Yes:** the add-on `TA-tenx-pipe` runs the Receiver on the heavy forwarder. The heavy forwarder applies
-  those rules to the raw events and writes the result to files the add-on reads, so the compact events carry the masked text
-  and filtered events never reach it, and no HEC token is needed. When the disk of those files is full,
-  Splunk does not write the events and does not report it. Steps:
-  [Receiver Beside a Heavy Forwarder](tenx-for-splunk/README.md#receiver-beside-a-heavy-forwarder).
-- **No:** the Receiver runs beside Fluent Bit or Fluentd, which sends to the HTTP Event Collector
-  ([Fluent Bit Beside the Receiver](tenx-for-splunk/README.md#fluent-bit-beside-the-receiver)), or in
-  the add-on `TA-tenx-pipe` on a Linux x86_64 Universal Forwarder
-  ([setup](https://doc.log10x.com/run/input/forwarder/splunkUF/#setup)).
-  There the Receiver reads each event as the host wrote it, and index-time rules apply to raw events
-  only (see
-  [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events)).
+**Yes:** run the add-on `TA-tenx-pipe` on the heavy forwarder, a Linux x86_64 host
+([steps](tenx-for-splunk/README.md#receiver-beside-a-heavy-forwarder)).
 
-The Receiver writes a compact event's fields from the text of the event it receives. On a heavy
-forwarder that is the text after its masks; on the other two arrangements it is the text as the host
-wrote it. [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs) compares the
-three.
+- The heavy forwarder applies those rules to the raw events and writes the result to files.
+- The add-on compacts what the files hold, so compact events carry the masked text.
+- No HEC token is needed.
+- When the disk of those files is full, Splunk does not write the events and does not report it.
+
+**No:** the Receiver reads each event as the host wrote it, in one of two places:
+
+- Beside Fluent Bit or Fluentd, which sends to the HTTP Event Collector
+  ([steps](tenx-for-splunk/README.md#fluent-bit-beside-the-receiver)).
+- In the add-on `TA-tenx-pipe` on a Linux x86_64 Universal Forwarder ([steps](https://doc.log10x.com/run/input/forwarder/splunkUF/#setup)).
+
+There, index-time rules apply to raw events only
+([Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events)).
+[Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs) compares the three.
 
 ### Step 2: Install Splunk App
 
