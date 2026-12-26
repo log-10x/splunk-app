@@ -2361,8 +2361,8 @@ hook, compiled alerts) read the templates from the KV store.
 Where Universal Forwarders send to a heavy forwarder, the add-on `TA-tenx-pipe` can run the Receiver on
 the heavy forwarder, and the Universal Forwarders stay as they are.
 
-The heavy forwarder must be a Linux x86_64 host. The add-on needs no Docker, no Fluent Bit, no root
-access and no Java there.
+The heavy forwarder must run Splunk 10.4.3 on a Linux x86_64 host. The add-on needs no Docker, no Fluent
+Bit, no root access and no Java there.
 
 1. The heavy forwarder parses the events with its add-ons and applies its index-time rules.
 2. It writes the chosen sourcetypes to an ingest actions file destination.
