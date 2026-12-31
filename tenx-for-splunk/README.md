@@ -314,8 +314,7 @@ index-time rules apply to the raw events before compaction, and no HEC token is 
 
 - **Masks**, such as `SEDCMD` and `_raw` rewrites: the compact events carry the masked text.
 - **`nullQueue` filters:** events a filter drops never reach the Receiver.
-- **Index overrides**, which route events to an index: name every index the events can be routed to in
-  the route's condition. Events in an index it does not name are forwarded uncompacted.
+- **Index overrides**, which route events to an index: each compact event keeps the index of its raw event.
 
 In the other two arrangements, a filter, index route or host
 rule that reads a field the field profile attaches acts on compact events when written as
@@ -326,7 +325,7 @@ The Receiver runs in three arrangements, each with its own setup section:
 
 | Arrangement | What happens | Setup |
 |---|---|---|
-| On a heavy forwarder | The heavy forwarder parses the events with its add-ons and writes the chosen sourcetypes to its ingest actions file destination; the add-on `TA-tenx-pipe` compacts them, and the heavy forwarder sends the compact events to the indexers with its own outputs | [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder) |
+| On a heavy forwarder | The heavy forwarder parses the events with its add-ons and sends the chosen sourcetypes to the add-on `TA-tenx-pipe` on the same host; the add-on compacts them, and the heavy forwarder sends the compact events to the indexers with its own outputs | [Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder) |
 | Beside Fluent Bit or Fluentd, sending to the HTTP Event Collector | Fluent Bit reads the logs and hands each record to the Receiver, then sends the template records and compact events to the HTTP Event Collector (HEC) | [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver) |
 | On a Linux x86_64 Universal Forwarder | The forwarder starts the add-on `TA-tenx-pipe`, which reads the log files and hands compact events to the forwarder | [Setup](https://doc.log10x.com/run/input/forwarder/splunkUF/#setup) |
 
@@ -490,7 +489,7 @@ in place of `outputSoftDrop true` sends every line in full text.
 
 These were checked with Fluent Bit 5.1.5 on a Kafka application log (`app_kafka`)
 and on Windows Security events in XML (`XmlWinEventLog`), in the record shape of the HTTP Event
-Collector route and in the file shape of the heavy forwarder's route, with files standing in for
+Collector route and in the line shape of a heavy forwarder's file destination, with files standing in for
 Splunk and the bucket. Budgets were keyed by sourcetype, by index and by host, with a total of 1,500
 events per 60-second window for the application sourcetype:
 
@@ -886,7 +885,7 @@ A search that reads the main index alone counts the lines within the budget.
    three, and [Index-Time Rules on Compact Events](#index-time-rules-on-compact-events) gives what each rule does on compact events.
 
 2. **Install the package file** on the search heads and on the instances that parse compact events
-   (the heavy forwarder, in the first arrangement; see
+   (the heavy forwarder, in the first arrangement, for a sourcetype with a field profile; see
    [What to Install on Each Tier](#what-to-install-on-each-tier)):
    ```bash
    $SPLUNK_HOME/bin/splunk install app tenx-for-splunk-<version>.tar.gz
@@ -1233,7 +1232,7 @@ one sourcetype that take different profiles, such as Windows Security and Sysmon
 **Step 2. Send `tenx_sourcetype` as an indexed field.** Each compact event carries its original
 sourcetype in the indexed field `tenx_sourcetype`: on the route of
 [Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver), the `splunk` output's `event_field`
-sends it, and on the file routes the app's parsing rules set it from each line (see
+sends it, and on relay lines the app's parsing rules set it from each line (see
 [Sources and Routes](#sources-and-routes)).
 
 **Step 3. Add the props line where the compact events are parsed.** On Splunk Enterprise, add it to a
@@ -1984,7 +1983,7 @@ How the Receiver, Fluent Bit and the app behave when one part stops or slows:
 - **Events the Receiver did not hand back.** The ERROR lines `forward output: an event was not
   written`, `forward output closed with events not written` and `forward output closed with events
   not delivered` name them. Alert on these lines in the Receiver's log.
-- **The add-on `TA-tenx-pipe` restarts, or its indexer is down.** Its page describes both under
+- **The add-on `TA-tenx-pipe` on a Universal Forwarder restarts, or its indexer is down.** Its page describes both under
   [Restarts and outages](https://doc.log10x.com/run/input/forwarder/splunkUF/#restarts-and-outages).
 - **The template store loads again.** While the KV store is loaded again after it was emptied or
   restored, `tx` keeps expanding events, and the Health page shows the load.
@@ -2012,7 +2011,7 @@ How the original sourcetype, the attached fields and the event time reach a comp
 | Route | Where the Receiver runs | How `tenx_sourcetype` and the attached fields arrive | `_time` of a compact event |
 |---|---|---|---|
 | Fluent Bit or Fluentd to the HTTP Event Collector ([Fluent Bit Beside the Receiver](#fluent-bit-beside-the-receiver)) | Beside the forwarder; with Fluent Bit, in its network | As HEC indexed fields: with Fluent Bit, the `splunk` output's `event_field` and the event's `fields` | The first timestamp in the original line, or the time Splunk indexed it when the line has none |
-| Heavy forwarder file destination ([Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)) | On the heavy forwarder, in the add-on `TA-tenx-pipe` | `[tenx-record-unwrap]` on the heavy forwarder, from each line | The time the heavy forwarder gave the raw event, marked `tenx_time=sender` |
+| Heavy forwarder ([Receiver Beside a Heavy Forwarder](#receiver-beside-a-heavy-forwarder)) | On the heavy forwarder, in the add-on `TA-tenx-pipe` | `tenx_sourcetype` from `[tenx_pipe_record]` of the add-on, on the heavy forwarder | The time the heavy forwarder gave the raw event, marked `tenx_time=sender` |
 | Universal Forwarder with the add-on `TA-tenx-pipe` ([setup](https://doc.log10x.com/run/input/forwarder/splunkUF/#setup)) | In the add-on | `tenx_sourcetype` from the stanza's `_meta` line | The first timestamp in the original line, or the time Splunk indexed it when the line has none |
 | Universal Forwarder relay lines ([Universal Forwarder Relay Lines](#universal-forwarder-relay-lines)) | Beside Fluent Bit, which writes the files a Universal Forwarder reads | `[tenx-relay-line]` and `[tenx-record-unwrap]` on the indexer or heavy forwarder that parses them | The line's time, marked `tenx_time=sender` |
 
@@ -2076,7 +2075,7 @@ where it has none. A field whose source the Receiver does not attach is not writ
 typed, such an event of 4798, 5156 or 5157 takes `dest` from `Computer` through the alias above, and one
 of 5156 or 5157 takes `app` from the add-on's lookups.  Raw events are never indexed as
 `tenx_encoded`, so the rule does not run on them. The class name sorts after
-`00_tenx_unwrap` and before `tenx_type`, so the rule reads the source the unwrap sets on the file routes
+`00_tenx_unwrap` and before `tenx_type`, so the rule reads the source the unwrap sets on relay lines
 and runs before the event takes its original sourcetype.
 
 On a labelled event, the class `REPORT-000tenxl_win` gives these fields at search time from its pairs
@@ -2365,35 +2364,26 @@ hook, compiled alerts) read the templates from the KV store.
 Where Universal Forwarders send to a heavy forwarder, the add-on `TA-tenx-pipe` can run the Receiver on
 the heavy forwarder, and the Universal Forwarders stay as they are.
 
-The heavy forwarder must run Splunk 10.4.3 on a Linux x86_64 host. The add-on needs no Docker, no Fluent
-Bit, no root access and no Java there.
+The heavy forwarder runs Splunk 10 on a Linux x86_64 host. The add-on needs no Docker, no Fluent Bit,
+no root access and no Java there.
 
-1. The heavy forwarder parses the events with its add-ons and applies its index-time rules.
-2. It writes the chosen sourcetypes to an ingest actions file destination.
-3. The add-on reads those files and compacts each event, which keeps its time, host, source and index.
-4. The heavy forwarder sends the compact events to the indexers with its own outputs.
+1. Install the add-on `TA-tenx-pipe` on the first heavy forwarder the events pass through.
+2. Add two lines for each sourcetype to the add-on's `local/props.conf`:
 
-**Name every index in the route's condition.** Name each index the events can be routed to. Events in an
-index it does not name are forwarded uncompacted.
+   ```
+   [XmlWinEventLog]
+   TRANSFORMS-zzz_tenx = tenx_compact
+   ```
 
-**Keep free space on the disk of the file destination.** When that disk is full, Splunk does not write
-the events and does not report it. Set an alert that fires well before the disk is full.
+3. Restart Splunk on the heavy forwarder.
 
-The steps are on the add-on's page:
-[Heavy forwarder](https://doc.log10x.com/run/input/forwarder/splunkUF/#receiver-beside-a-heavy-forwarder).
+Splunk's S3 output sends the events of those sourcetypes to the add-on on the same host, and the add-on
+hands the compact events back to Splunk. Each event keeps its time, host, source and index.
 
-The heavy forwarder parses the compact events, so it takes this app's `_indexers` package and the
-add-ons of the sourcetypes. The indexers take only the indexes: `tenx_dml` and the compact indexes.
+For a sourcetype with a field profile, the heavy forwarder also takes this app's `_indexers` package.
 
-The rule `[tenx-record-unwrap]` of the `_indexers` package gives each event its host, source, index and
-time, and marks it `tenx_time=sender`. It sets `tenx_sourcetype` to the original sourcetype. A line the
-rule cannot read is indexed as it is, marked `tenx_unwrap=failed`.
-
-These limits apply to this arrangement:
-
-- Neither Splunk nor the add-on deletes the files. The page gives a job that does.
-- A file deleted before the add-on has read it is lost.
-- Fields a rule of the heavy forwarder's own writes with `WRITE_META` are not on the compact events.
+The steps, the removal and the delivery limits are on the add-on's page:
+[Heavy forwarder](https://doc.log10x.com/run/input/forwarder/splunkUF/#heavy-forwarder).
 
 ### Universal Forwarder Relay Lines
 

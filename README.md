@@ -322,12 +322,10 @@ One question decides it: do the source's raw events depend on a heavy forwarder'
 **Yes:** run the add-on `TA-tenx-pipe` on the heavy forwarder, a Linux x86_64 host
 ([steps](tenx-for-splunk/README.md#receiver-beside-a-heavy-forwarder)).
 
-- The heavy forwarder applies those rules to the raw events and writes the result to files.
-- The add-on compacts what the files hold, so compact events carry the masked text.
-- Name every index the events can be routed to in the route's condition. Events in an index it does not
-  name are forwarded uncompacted.
+- The heavy forwarder applies those rules first, so compact events carry the masked text.
+- Each compact event keeps the index of its raw event.
 - No HEC token is needed.
-- When the disk of those files is full, Splunk does not write the events and does not report it.
+- The add-on's page gives the [delivery limits](https://doc.log10x.com/run/input/forwarder/splunkUF/#heavy-forwarder).
 
 **No:** the Receiver reads each event as the host wrote it, in one of two places:
 
@@ -352,7 +350,8 @@ In a shell without a Splunk login, add `-auth <user>:<password>` to the install.
 
 In a distributed deployment, install the app on the search heads and on the indexers or heavy
 forwarders that parse compact events, and restart each before the Receiver starts in step 5; beside
-a heavy forwarder, that heavy forwarder parses them.
+a heavy forwarder, that heavy forwarder parses them, and needs the app only for a sourcetype with a
+field profile.
 The compact sourcetype's parsing settings, `TRUNCATE` and the event time, apply on the instance
 that parses the data. [What to Install on Each Tier](tenx-for-splunk/README.md#what-to-install-on-each-tier) lists every tier.
 
@@ -505,7 +504,7 @@ Where a budget does cover a source, its action decides where the lines over the 
 
 Correlation searches, risk rules and data models read only what Splunk has indexed in an index. Lines in a raw table or a federated dataset are in no index, and dropped lines are gone, so a source that feeds Enterprise Security takes no budget, or the action `compact`. [Lines Over a Budget in a Raw Table or a Federated Dataset](tenx-for-splunk/README.md#lines-over-a-budget-in-a-raw-table-or-a-federated-dataset) gives how Splunk searches each store.
 
-**Index-time masks, filters and index routing.** Sources whose raw events depend on a heavy forwarder's `SEDCMD` masks, `nullQueue` filters or index routing take the add-on `TA-tenx-pipe` on the heavy forwarder. There the heavy forwarder applies those rules to the raw events before compaction. Name every index the events can be routed to in the route's condition; events in an index it does not name are forwarded uncompacted. See [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs) and [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events).
+**Index-time masks, filters and index routing.** Sources whose raw events depend on a heavy forwarder's `SEDCMD` masks, `nullQueue` filters or index routing take the add-on `TA-tenx-pipe` on the heavy forwarder. There the heavy forwarder applies those rules to the raw events before compaction, and each compact event keeps the index of its raw event. See [Where the Receiver Runs](tenx-for-splunk/README.md#where-the-receiver-runs) and [Index-Time Rules on Compact Events](tenx-for-splunk/README.md#index-time-rules-on-compact-events).
 
 **Data models.** For security sources, index compact events under their original sourcetype, as in [Step 4](#step-4-index-compact-events-under-their-original-sourcetype). A search by a field of the profile and a data-model search then read the compact events as indexed, and the `tx` macro returns the text the Receiver read. The [search report](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) gives `needs tx` to each saved search, alert and dashboard panel whose search terms contain a word; a search typed in the search bar runs as written.
 
