@@ -258,8 +258,8 @@ The Receiver's [rate regulator](https://doc.log10x.com/run/receive/rate/) holds 
 | Action | Where the lines go |
 |---|---|
 | `compact` | Splunk, as compact events, optionally to a [compact index](tenx-for-splunk/README.md#lines-above-a-budget-in-a-compact-index) |
-| `tier_down` | A Splunk Cloud Platform [Machine Data Lake raw table](tenx-for-splunk/README.md#lines-over-a-budget-in-a-raw-table-or-a-federated-dataset), in full text |
-| `offload` | The customer's S3 bucket, in full text, in the layout of a [Federated Search dataset](tenx-for-splunk/README.md#lines-over-a-budget-in-a-raw-table-or-a-federated-dataset) |
+| `tier_down` | A Splunk Cloud Platform Machine Data Lake raw table, in full text |
+| `offload` | The customer's S3 bucket, in full text, in the layout of a Federated Search dataset |
 | `drop` | Nowhere: the lines are lost |
 
 ## Security Sources
