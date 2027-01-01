@@ -73,7 +73,7 @@ The raw event is 1,341 bytes and the compact event is 494. Each value travels be
 | `_\|2004 _\|08` | None: the year and month in the XML namespace |
 | `AN\|2026-03-02T14:05:11.482913Z` | `event_time` |
 
-The text that all events of one kind share goes to Splunk once, as a template record in the `tenx_dml` index. `tx` puts it back at search time.
+The text that all events of one kind share goes to Splunk once after each Receiver start, as a template record in the `tenx_dml` index. `tx` puts it back at search time.
 
 ## Searches on Compact Events
 
@@ -81,7 +81,7 @@ On a source with a field profile, these run as typed:
 
 - Searches and `stats` by field, and `tstats` by a field the raw source also indexes.
 - CIM data models and detections. Of 150 Splunk security_content detections, 149 returned the same rows on compact events as on raw events.
-- A search for a field's value as a whole word.
+- A search for a field's value as a whole word, where white space, quotes or XML tags bound the value in the original text.
 
 A field profile is the list of fields a source's Splunk add-on reads. The Receiver ships profiles for Windows Security, Sysmon, Kubernetes JSON and FortiGate.
 
@@ -96,6 +96,7 @@ index=app_logs earliest=-4h `tx` checkout | rex "order=(?<order>\d+)"
 - Write the index and time terms before `tx`, and the search terms after it.
 - Use `tx` for words and phrases, for `rex`, `spath` and other commands that read `_raw`, and for sources without a field profile.
 - Use `tx` for the fields add-ons read from the whole XML text, such as `EventData_Xml`.
+- On Kubernetes JSON logs, use `tx` for the message and the JSON keys outside the profile.
 - Set a time range. `tx` with no narrowing word expands every event in it.
 
 More: [what `tx` runs](tenx-for-splunk/README.md#search-cost-on-compact-events), and [which saved searches need it](tenx-for-splunk/README.md#which-searches-change-when-a-source-moves) before a source moves.
@@ -166,7 +167,9 @@ docker run -d --name tenx-receiver --network container:<Fluent Bit container> lo
   timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/windows-security-xml.yaml
 ```
 
-The last argument is the source's field profile: `windows-security-xml`, `windows-security-classic`, `sysmon`, `kubernetes-json` or `fortigate`. [Receiver-side configuration](#receiver-side-configuration) explains the other options. `TA-tenx-pipe` sets them itself and takes the profile as its `fields` setting.
+The last argument is the source's field profile: `windows-security-xml`, `windows-security-classic`, `sysmon`, `kubernetes-json` or `fortigate`. [Receiver-side configuration](#receiver-side-configuration) explains the other options.
+
+`TA-tenx-pipe` sets them itself and takes the profile as its `fields` setting. On a heavy forwarder, the rules `tenx_compact_sysmon` and `tenx_compact_windows_security_xml` carry their own profile, and `fields` applies to `tenx_compact`.
 
 Then set up the forwarder: [Fluent Bit](tenx-for-splunk/README.md#fluent-bit-beside-the-receiver), or the [other forwarders](https://doc.log10x.com/apps/receiver/compact/splunk/).
 
@@ -178,7 +181,7 @@ Under **Settings > Advanced search > Search macros**, set `tenx-events` to the c
 index=my_compact_index (sourcetype::tenx_encoded OR tenx_sourcetype::*)
 ```
 
-`tx`, Overview and Health read the indexes this macro names.
+`tx`, Overview and Health read the indexes this macro names. On the heavy forwarder route, compact events keep the index of their raw events, so name that index.
 
 - To include raw events indexed before the Receiver, name them in the [`tenx-raw-events` macro](tenx-for-splunk/README.md#raw-events-from-before-the-receiver).
 - Within five minutes of the first events, the app builds the add-on fields `tx` returns. `| tenxreplay` builds them at once.
@@ -197,7 +200,7 @@ index=tenx_dml sourcetype=tenx_dml_raw_json | head 10
 index=my_compact_index `tx` | head 10
 ```
 
-The app stores new templates every five minutes. Until then, `tx` returns an event of a new template in its compact form.
+The app stores new templates every five minutes. Until then, `tx` returns an event of a new template in its compact form. An alert through `tx` therefore looks back more than five minutes.
 
 `| tenxlabelcheck`, run with an admin role, compares the fields of recent compact events at fast and verbose mode.
 
@@ -320,7 +323,7 @@ Searches that stop or return nothing: [Troubleshooting](tenx-for-splunk/README.m
 The [Log10x MCP server](https://github.com/log-10x/log10x-mcp) reads a sample of Splunk events through an AI assistant and runs the engine locally. To add it to Claude Code:
 
 ```bash
-claude mcp add --env SPLUNK_HOST=<host> --env SPLUNK_TOKEN=<token> --transport stdio log10x -- npx -y log10x-mcp
+claude mcp add --env SPLUNK_HOST=https://<search head>:8089 --env SPLUNK_TOKEN=<token> --transport stdio log10x -- npx -y log10x-mcp
 ```
 
 Then ask: "Run a cost POC on our Splunk index `main`."

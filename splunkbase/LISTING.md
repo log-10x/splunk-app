@@ -54,7 +54,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > ~(DtwAbArubl! 1772460311482913000 EventCode=4663 AE|4663 AD|FS01.corp.example AH|0x8020000000000000 AJ|Microsoft-Windows-Security-Auditing AL|12800 AR|jdoe AP|CORP AT|S-1-5-21-1111111111-2222222222-3333333333-1104 AQ|0x4a2c1 AV+GE|C:\Windows\explorer.exe AU+G1|0x1a2c AX+GS|D:\Shares\Finance\budget-2026.xlsx AZ|File B1|%%4416 AccessMask=0x1 AY+AC|Security AB|4 AF|884213 AI|0 AK|0 AG|54849625-5478-4994-A5BA-3E3B0328C30D AM|1 AO|7316 AW|0x1f4 B2|S:AI _|2004 _|08 AN|2026-03-02T14:05:11.482913Z
 > ```
 >
-> `EventCode=4663` is written by name, `AE|4663` gives `EventID`, and `AD|FS01.corp.example` gives `Computer`. The text that every event of this kind shares is indexed once, in an index of its own.
+> `EventCode=4663` is written by name, `AE|4663` gives `EventID`, and `AD|FS01.corp.example` gives `Computer`. The text that every event of this kind shares is indexed once after each Receiver start, in an index of its own.
 >
 > **Licence bytes**
 >
@@ -83,7 +83,7 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 > - Splunk 10, Enterprise or Cloud Platform.
 > - The Log10x Receiver, in one of two forms:
 >   - Beside Fluent Bit or Fluentd: the container `log10x/edge-10x`, release 1.1.184 or later.
->   - On a Splunk forwarder, Linux x86_64: the add-on [`TA-tenx-pipe`](https://doc.log10x.com/run/input/forwarder/splunkUF/).
+>   - On a Universal Forwarder 10, or a heavy forwarder on Splunk 10, Linux x86_64: the add-on [`TA-tenx-pipe`](https://doc.log10x.com/run/input/forwarder/splunkUF/).
 > - For a source with index-time masks such as SEDCMD: the add-on on a heavy forwarder, which masks first.
 >
 > **Price and removal**
@@ -124,7 +124,9 @@ The app name must match `[ui] label` in `default/app.conf` exactly.
 >    receiverOptimize true varMaxRecurIndexes 0 timestampZone UTC timestampMaxPerObject 1 groupJoinLines false @run/fields/windows-security-xml.yaml
 >    ```
 >
->    A source with a field profile that writes local time without an offset takes its own zone in place of UTC. The add-on `TA-tenx-pipe` sets these arguments itself and takes the profile as its `fields` setting.
+>    A source with a field profile that writes local time without an offset takes its own zone in place of UTC.
+>
+>    The add-on `TA-tenx-pipe` sets these arguments itself and takes the profile as its `fields` setting. On a heavy forwarder, the rules `tenx_compact_sysmon` and `tenx_compact_windows_security_xml` carry their own profile, and `fields` applies to `tenx_compact`.
 >
 >    The [Fluent Bit example](https://github.com/log-10x/splunk-app/tree/main/tenx-for-splunk#fluent-bit-beside-the-receiver) has the parsers and outputs for Windows sources.
 > 6. **Set the `tenx-events` macro** to the compact index, under Settings > Advanced search > Search macros:
