@@ -10,11 +10,5 @@ python3 tests/live_event_time/measure.py out <data dir>
 docker rm -f -v tenx-event-time
 ```
 
-- Event time: every compact event's `_time` against the timestamp Splunk itself extracts from
-  the first line of that event's original text, before (the compact sourcetype as 1.1.4 set it)
-  and after.
-- UTC rendering: `fixture.py` writes four templates with a timestamp slot (ISO with
-  milliseconds, comma milliseconds, 12-hour with AM/PM, an RFC 822 zone) and events every ten
-  minutes for 14 hours either side of the 2026 daylight-saving transitions in New York, London,
-  Sydney, Chatham and Adak, plus every six hours through 2026. Each is expanded by the old and the
-  new macro for viewers in eight zones and compared with its UTC text.
+- Event time: each compact event's `_time` against the timestamp Splunk extracts from the first line of its original text.
+- UTC rendering: events around the 2026 daylight-saving changes of five zones, expanded for viewers in eight zones and compared with their UTC text.
