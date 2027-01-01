@@ -79,7 +79,7 @@ The text that all events of one kind share goes to Splunk once, as a template re
 
 On a source with a field profile, these run as typed:
 
-- Searches, `stats` and `tstats` by field.
+- Searches and `stats` by field, and `tstats` by a field the raw source also indexes.
 - CIM data models and detections. Of 150 Splunk security_content detections, 149 returned the same rows on compact events as on raw events.
 - A search for a field's value as a whole word.
 
