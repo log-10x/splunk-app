@@ -276,7 +276,7 @@ Reference: [sources and routes](tenx-for-splunk/README.md#sources-and-routes) an
 | Page | What it shows |
 |------|---------------|
 | **Overview** | Events, volume saved and reduction, per index and source type |
-| **Health** | Whether events arrive, templates are stored and events expand, with the fix for anything that fails |
+| **Health** | Whether events arrive, templates are stored and events expand |
 | **Search** | Splunk's search page |
 | **Alerts** | Compiles a search into a saved search that runs as native SPL ([Save-time alerts](SAVE_TIME_ALERTS.md)) |
 
